@@ -578,6 +578,24 @@
 
 > 规则固化：同一阶段只能有一个“整批登记”；后到者只能登记复核/验收角色，不得写该阶段文件。整批登记必须一次列全该阶段所有任务与独占文件，之后才允许开工。
 
+#### 15.2.8 冲突处置与交接（2026-11-30，用户选择方案 1）
+
+**事实**：5c42ff5 整批改派后，S2 已在同一工作副本上开始 T17（`upgradePlanFile.ts` 13:56、`panel/html.ts` 13:57、`nextAction.ts` 13:57、`status.ts` 13:58，均未提交），形成双写。当前混合态 `npm run compile` 通过（0.31.4）。
+
+**处置（用户确认方案 1）**
+
+- T17 由 **S2 继续完成**并负责提交与 `verify:all`；S1 停写同一文件，只做独立验收，不出补丁。
+- S2 的 T17 一提交，即视为 **S2 释放批次 4**；S2 不得继续顺手做 T15/T16/T18/T14（它们与 T17 共享 `upgradePlanFile.ts`/`nextAction.ts`/`html.ts`，再写会二次双写）。
+- T15、T16、T18、T14 归 **S1**，顺序 T15 →（T16 ∥ T18）→ T14，每项开工前在本节更新状态，合并后再更新 docs/AOCI。
+- 验收口径（S1 对 T17）：
+  1. `plan.json` 写入 `counts {total, eligible, blocked}`，旧计划读取时按同口径现算，`total = candidates + skipped`；
+  2. `quality_next` 的 `plan.eligible/blockedCount/pendingConfirm` 与 `progress` 一致，进度分母只用 `eligible`；
+  3. 面板计划条与明细显示“已落盘 x/eligible 可执行（blocked 阻塞）”，不再用 `total` 当分母；
+  4. `quality_status` 的 `upgradePlan` 暴露 `total/eligible/blocked`，`nextStep` 能说清 blocked 项；
+  5. `npm run verify:all` 绿，且新增断言覆盖 counts 与面板文案。
+
+> 由此形成的写者纪律：**先整批登记，再开工；工作区已有人在研时，只登记验收不改文件；任务释放必须显式写“已提交并释放”，不能默认延续到下一个任务。**
+
 ### 15.3 波次与串并行编排
 
 **P1（0.31.2）**
