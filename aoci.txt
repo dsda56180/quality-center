@@ -1,0 +1,7 @@
+#AOCI-ROOT-MANIFEST: 1
+#Format-Version: cognition-volumes/v1
+#Locale: zh-CN
+#Project: quality-center 是面向 Java/Maven 项目的代码质量与安全扫描工具链：VS Code 插件提供面板，同一套六类扫描器同时以无界面 CLI 与 MCP 服务端供 AI agent 与 CI 调用，并配套 OpenRewrite 修复与依赖升级计划。
+#Global-Invariants: 扫描与修复只有一份实现，面板、CLI 与 MCP 共用 src 下的扫描器与 agentOps，不得各写一套；所有落盘产物集中在 .quality-center/ 且整体被 git 忽略；升级计划只写 plan.json 与 pom.diff，改写 pom 必须带 planId 与 pomHash 校验；CLI 的 stdout 只放结果、进度与日志一律走 stderr；配置默认值以 package.json 的 contributes 为准，不得在多处硬编码。
+#Volume: id=meta kind=meta path=aoci.meta.txt format=meta-v1 depends=- state=enabled
+#Volume: id=code kind=code path=aoci.code.txt format=object-fras-v2 depends=meta state=enabled

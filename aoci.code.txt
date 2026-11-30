@@ -1,0 +1,199 @@
+#AOCI-CODE-VOLUME: 1
+
+===/<repository>/===
+.gitattributes[FC7T]: F:固定文本文件按 LF 检出，保证各平台字节一致 | R:- | A:- | S:AOCI 基线按原始字节比对，CRLF 重写会把整棵源码树判成 stale；二进制由 auto 检测保持原样
+.gitignore[FC5T]: F:忽略构建产物、打包件与运行时扫描输出 | R:- | A:- | S:.quality-center/ 整体忽略，报告与基线都不进版本库；*.vsix 也忽略，发布件只由 CI 生成
+.vscodeignore[FV5T]: F:定义 VSIX 打包时排除的源码、夹具与文档目录 | R:code:package.json | A:- | S:!node_modules/@ast-grep/** 反向放行内置 ast-grep 二进制；src/** 被排除，运行时代码只能来自编译产物，不能读 TS 源码
+AGENTS.md[SG8S]: F:说明 AOCI 认知层在本仓库的接入方式与模型创作约束 | R:code:aoci.txt,code:aoci.meta.txt,code:aoci.code.txt | A:aoci_rules,aoci_overview,aoci_maintain,aoci_update_entry | S:aoci:begin 与 aoci:end 之间由 aoci 生成，改写须保留区块标记否则下一轮被覆盖；索引语义只能由模型读源码后创作，路径与规则不得直接生成语义
+CHANGELOG.md[SV6L]: F:按版本倒序记录主扩展的行为变更与缺陷修复 | R:code:package.json | A:- | S:-
+LICENSE[SZ3T]: F:MIT 许可证全文，版权人为 dongxin | R:- | A:- | S:-
+README.md[SG8L]: F:面向用户说明六类检查能力、安装方式与全部配置项默认值 | R:code:package.json,code:docs/RULES.md,code:docs/OPTIMIZATION-PLAN.md | A:qualityCenter.astgrep.enabled,qualityCenter.rules.mute,qualityCenter.exportForAgent | S:gitleaks、trivy、mvn 需用户自装，插件只在缺失时提示并给一键安装；配置默认值必须与 package.json 的 contributes 同步修改
+package.json[FV8M]: F:VS Code 扩展清单，声明版本、激活事件、视图容器、命令与全部 qualityCenter 配置项 | R:code:src/extension.ts,code:README.md | A:qualityCenter.main,contributes.configuration,engines.vscode | S:main 指向 out/extension.js，必须先编译再打包；新增配置项要在 package.json 与 README 两处同步；版本号是发版脚本的唯一起点
+tsconfig.json[FV5T]: F:TypeScript 编译配置，源码在 src、产物固定输出到 out | R:code:package.json | A:outDir,rootDir,strict | S:产物目录固定 out，扩展 main 与 CLI、MCP 入口都依赖这个路径，改目录会同时断掉打包与安装
+
+===/<repository>/.github/workflows/===
+publish-idea-plugin.yml[OV6T]: F:确定版本号后把 IDEA 插件发布到 JetBrains Marketplace | R:code:idea-plugin/build.gradle.kts | A:publishPlugin,PUBLISH_TOKEN,GITHUB_REF_NAME | S:只在 idea- 开头的 tag release 或手动 workflow_dispatch 触发，其它 tag 的 release 归 publish.yml；版本取 tag 去掉 idea- 前缀，为空直接失败
+publish.yml[OV7T]: F:编译打包 VSIX 并发布到 Open VSX，同时附加到 GitHub Release | R:code:package.json | A:npm run package,ovsx publish,softprops/action-gh-release | S:idea- 开头的 tag 被排除，避免与 IDEA 插件发布重复；打包时把 ASTGREP_NPM_REGISTRY 固定为官方源
+
+===/<repository>/docs/===
+OPTIMIZATION-PLAN.md[SQ7M]: F:定义修复工作的完成契约、风险接受门禁、静态治理与发布就绪度口径 | R:code:docs/PROJECT-STATUS.md,code:docs/RULES.md | A:final-report.json,终态桶,风险卡 | S:本文只是计划口径，现状以 PROJECT-STATUS 为准；批次与建议版本绑定，0.29.0 做完成契约、0.29.1 做构建效率、0.30.0 做就绪度展示
+PROJECT-STATUS.md[SQ7S]: F:归档插件现状、真实验证快照与核心缺口，作为计划的实施基线 | R:code:docs/OPTIMIZATION-PLAN.md | A:- | S:只记录已验证事实，推测与未复现项一律进未决事项；每次变更需在变更记录追加日期与结论
+RULES.md[SS7S]: F:安全规则的能力边界清单，逐条对应扫描器与 fixture 用例 | R:code:src/scanners/qcsec.ts,code:src/scanners/astscan.ts,code:src/scanners/spotbugs.ts | A:PERMISSIVE_CORS,SPRING_CSRF_PROTECTION_DISABLED,qcsec | S:新增规则必须先在本清单立项再补 fixture，矩阵转绿才算完成；没有扫描器承担的规则必须显式标成缺口，不能只埋在扫描器代码里
+
+===/<repository>/idea-plugin/===
+.gitignore[FC4T]: F:忽略 Gradle 构建输出与 IDEA 本地工程文件 | R:- | A:- | S:-
+CHANGELOG.md[SV5S]: F:IDEA 插件独立的版本变更记录 | R:code:idea-plugin/build.gradle.kts | A:- | S:版本小节与 build.gradle.kts 的 pluginVersion 默认值对应；混用 LF 与 CRLF 的文本会让编辑器文档创建抛异常，条目需写清这类行尾原因
+build.gradle.kts[OV7T]: F:配置 IntelliJ Platform 构建、2026.3 目标平台与 Marketplace 发布 | R:code:idea-plugin/gradle.properties,code:idea-plugin/src/main/resources/META-INF/plugin.xml | A:intellijPlatform,pluginVersion,publishPlugin,sinceBuild | S:版本默认 0.1.29，CI 用 -PpluginVersion 覆盖；pluginVerification 固定指向本机 D:/Tools/IntelliJ IDEA 2026.3，换机器该路径不存在；插件自 build 233 起兼容
+gradle.properties[FC4T]: F:设置 Gradle 守护进程内存、并行与缓存开关 | R:- | A:- | S:-
+settings.gradle.kts[FC3T]: F:声明 IDEA 插件根工程名为 quality-center-idea | R:- | A:- | S:-
+
+===/<repository>/idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/actions/===
+Actions.kt[EU5T]: F:声明扫描、深度修复、依赖升级三个工具栏动作并转发给项目服务 | R:code:idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/service/QualityCenterService.kt | A:ScanAction,DeepFixAction,UpgradeAction | S:三个动作的 update 都在 BGT 线程执行，无 project 时置灰；actionPerformed 里不做耗时工作，逻辑统一交给 service
+
+===/<repository>/idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/baseline/===
+Baseline.kt[PD7S]: F:读写 .quality-center/baseline.json，按稳定指纹把已确认忽略的问题从结果中分离 | R:code:idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/model/Models.kt,code:.gitignore | A:issueKey,BaselineSplit,BaselineEntry | S:指纹不含行号以便代码移动后仍匹配；Trivy 用包名加已装版本、Gitleaks 用 message 的 SHA-1 前 16 位；基线文件缺失或损坏时从空基线开始且不报错
+
+===/<repository>/idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/deps/===
+Dependencies.kt[DQ7L]: F:解析 mvn dependency:tree 与 BOM 管理关系，给出依赖版本、冲突与来源 | R:code:idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/util/Maven.kt,code:idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/util/Exec.kt | A:parseDependencyTree,parseBomRefs,indexBomManagement,localRepository | S:同一 GA 多次出现合并成一个节点；managedFrom 与 managedBy 来自树注解，冲突信息只在 -Dverbose 输出里；本地仓库位置从 settings.xml 解析
+
+===/<repository>/idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/fix/===
+Fixer.kt[DQ6M]: F:对 Java 源码做确定性单行改写，重排修饰符并化简布尔字面量比较 | R:code:idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/model/Models.kt | A:reorderModifiers,simplifyBooleanLine,applyAutoFixes,isFixable | S:含字符串、注释或多行的语句一律不改，留给人工或 AI；排序后与原文相同或修饰符不足两个时返回 null 表示无需修改
+
+===/<repository>/idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/model/===
+Models.kt[CG7T]: F:定义扫描来源、风险等级、问题与扫描结果的共享数据模型 | R:- | A:Issue,Severity,ScanResult,Issue.key | S:Severity.from 对未知 id 回退 INFO 而不报错；Issue.key 用竖线拼接来源、规则、位置与消息，用于跨轮次识别同一条问题
+
+===/<repository>/idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/project/===
+ProjectProfile.kt[DC6S]: F:从根 pom 推断 Java、Spring Boot 与 JUnit 版本，供配方过滤使用 | R:code:idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/recipes/Recipes.kt | A:detectProjectProfile,ProjectProfile,recipeAdvice | S:检测 JUnit 时先判 4 以便提示迁移；占位符只展开同名 property；pom 缺失或解析失败返回空画像而不抛异常
+
+===/<repository>/idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/recipes/===
+Recipes.kt[DQ8L]: F:内置 OpenRewrite 配方库，按项目画像过滤并提供动态发现与标签映射 | R:code:idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/project/ProjectProfile.kt,code:idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/util/Maven.kt | A:RECIPE_LIBRARY,applicableRecipes,autoRecipeIds,parseDiscoverOutput,mergeRecipeLibrary | S:默认配方包统一基于 rewrite 8.44.1、对应插件 6.0.5，混用不冲突；声明了条件但项目画像缺失时按不适用处理；discovery 结果按 id 与内置库合并
+
+===/<repository>/idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/report/===
+AgentExport.kt[PA7S]: F:把扫描结果导出为 .quality-center/issues.json 与 report.md 供 AI 直接读取 | R:code:idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/report/Report.kt,code:.gitignore | A:exportForAgent,AgentExportResult | S:文件路径统一转成相对仓库根的 POSIX 形式；id 从 1 连续编号供 AI 回指；导出目录整体被 .gitignore 忽略
+Report.kt[PU6S]: F:把扫描结果渲染成中文 Markdown 报告，含修复建议、CVE 表格与扫描异常段 | R:code:idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/model/Models.kt | A:toMarkdown | S:表格单元格内的竖线转义成反斜杠竖线；时间按本地时区格式化，报告只描述本次扫描结果
+
+===/<repository>/idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/scanner/===
+CheckstyleScanner.kt[IQ7S]: F:调用 maven-checkstyle-plugin 生成 XML 报告并映射成中文 Issue | R:code:idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/util/Maven.kt,code:idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/zh/Localize.kt | A:CheckstyleResult,parseAttributes,toSeverity | S:固定调用插件 3.1.2 版本而不依赖项目自身配置；error 映射 HIGH、warning 映射 MEDIUM、未识别一律 MEDIUM；XML 里的实体必须先反转义再取属性
+GitleaksScanner.kt[IQ7S]: F:调用 gitleaks 输出 JSON 报告并解析成密钥泄露 Issue | R:code:idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/util/Exec.kt | A:GitleaksResult,scan,Exec.resolveBinary | S:先跑 --version 探测可执行文件，探测失败标记 missing 而不是抛错；可执行文件缺失时由面板提示安装，不静默跳过
+ScanRunner.kt[AQ8L]: F:调度多个扫描器并行执行，支持暂停恢复取消并按文件指纹缓存结果 | R:code:idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/scanner/CheckstyleScanner.kt,code:idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/scanner/GitleaksScanner.kt,code:idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/scanner/TrivyScanner.kt,code:idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/scanner/SpotbugsScanner.kt | A:ScanOptions,ScanRunner,scan-cache.json | S:最多两个扫描器并行，避免抢 CPU 与内存；缓存键是文件 size 与 mtime，文件没变直接复用上次结果并跳过 Maven 与 Trivy 调用；暂停只在扫描器边界生效
+SpotbugsScanner.kt[IQ7M]: F:跑 SpotBugs 加 FindSecBugs 分析编译字节码，并把安全类问题升一级 | R:code:idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/util/Maven.kt | A:SpotbugsResult,needsBuild,PLUGIN,FINDSECBUGS | S:固定 spotbugs-maven-plugin 4.7.3.0 与 findsecbugs 1.12.0，因为 4.7.x 是最后能在 JDK 8 上跑的版本；没有编译产物时返回 needsBuild 提示先构建而不是报错
+TrivyScanner.kt[IQ8L]: F:调用 trivy 扫描依赖漏洞，解析 CVE、修复版本与 CVSS 信息 | R:code:idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/util/Exec.kt | A:TrivyOptions,TrivyResult,FALLBACK_DB,SEVERITY_RANK | S:官方 ghcr.io 常不可达，未配置仓库时默认回退 daocloud 镜像；漏洞库 12 小时内视为新鲜，一次更新失败后 6 小时内不再重试；优先扫 target 目录，没有构建产物时退回源码解析并标记依赖清单可能不完整
+
+===/<repository>/idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/service/===
+QualityCenterService.kt[AB9L]: F:项目级服务，串联扫描、深度修复、依赖升级、报告导出与面板状态广播 | R:code:idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/scanner/ScanRunner.kt,code:idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/fix/Fixer.kt,code:idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/upgrade/Upgrader.kt,code:idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/deps/Dependencies.kt | A:scan,deepFix,upgradeDependencies,markdown,exportReport,openIssue | S:耗时任务统一在名为 quality-center-项目名的单个 daemon 线程执行，面板通过 CopyOnWriteArrayList 监听器取状态快照；根目录取第一个 content root，缓存写到系统目录而不是仓库内
+QualityCenterStartupActivity.kt[EQ5T]: F:项目打开后初始化 Maven 临时目录并按设置触发首次扫描 | R:code:idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/service/QualityCenterService.kt,code:idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/util/Maven.kt | A:execute,Maven.init | S:项目处于索引构建状态时直接返回，延迟 3 秒后再判一次；default 项目不处理；扫描放到线程池，不在启动线程里跑
+
+===/<repository>/idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/settings/===
+QualitySettings.kt[FC7S]: F:用项目级 PropertiesComponent 保存插件开关、外部工具路径与修复策略 | R:code:idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/ui/SettingsDialog.kt | A:checkstyleEnabled,trivyOnlyFixed,openRewriteAutoRecipes | S:所有键都带 qualityCenter. 前缀并存在项目级 PropertiesComponent，不写全局 IDE 配置；列表值统一用换行分隔存取
+
+===/<repository>/idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/suggest/===
+Suggestions.kt[DA6M]: F:从扫描结果推导批量修复建议，用一个动作消掉一类问题的根因 | R:code:idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/model/Models.kt | A:Suggestion,FRAMEWORK_PREFIXES,AUTO_FIXABLE_RULES | S:由 Spring Boot BOM 管理的框架包不单独建议升级，避免升级后被 BOM 重新压回旧版本；只有四条规则可自动改写，其余只能给建议
+
+===/<repository>/idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/ui/===
+CatProgressBar.kt[CU6M]: F:自绘猫咪进度条，底部填充表示真实完成度，猫队循环奔跑 | R:code:idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/model/Models.kt | A:CatProgressBar,ScanProgress,StageProgress | S:由 33ms 定时器驱动，跑到右端直接回左侧重新进入以避免可见的回拉动画；组件非不透明且颜色取 JBColor 才能跟随深浅主题
+FilterStrips.kt[CU6M]: F:自绘等级与来源筛选胶囊条，窄宽度下压缩内边距而不裁掉任何一级 | R:code:idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/model/Models.kt | A:SeverityChipStrip,Severity,IssueSource | S:不用 JToggleButton，按钮自带内边距会把高度撑到 30px 以上；高度由字体度量决定，空间不足只缩 padX，五个等级必须全部可见
+MainPanel.kt[EU8L]: F:质量中心主面板，含工具栏、进度、筛选、问题表与建议页，固定头部只让列表滚动 | R:code:idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/ui/CatProgressBar.kt,code:idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/ui/FilterStrips.kt,code:idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/service/QualityCenterService.kt | A:MainPanel,QualityUiState,RULE_RECIPES | S:面板只通过 service 监听器刷新，不直接执行命令；筛选与列宽等界面状态存项目级 PropertiesComponent；分段视图用 JBTabs 而不是默认 TabbedPane
+PreviewDialogs.kt[EU8L]: F:深度修复与依赖升级的预览对话框，展示 diff、风险与跳过原因并逐组确认 | R:code:idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/upgrade/Upgrader.kt,code:idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/service/QualityCenterService.kt | A:DeepFixPreviewInfo,showDeepFixPreview,showUpgradePreview,UpgradeDecision | S:内嵌 diff 渲染失败时立刻退回自绘列表，不能留空白区域；预览可复用上次预演结果避免重复跑 OpenRewrite；进编辑器的文本先统一成 LF 再建文档
+QualityToolWindowFactory.kt[EU4T]: F:注册右侧 Quality Center 工具窗并挂载主面板 | R:code:idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/ui/MainPanel.kt | A:createToolWindowContent | S:内容页设为不可关闭，避免误关后找不到入口；所有项目都显示该工具窗
+SettingsDialog.kt[EU6S]: F:勾选扫描器与自动扫描、选择 OpenRewrite 策略并填写外部工具路径 | R:code:idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/settings/QualitySettings.kt | A:SettingsDialog,QualitySettings | S:只在点确定时把控件值写回 settings，取消不修改任何配置
+ThinScroll.kt[CU4T]: F:提供透明轨道加圆角滑块的细滚动条，贴合新版 IDEA 观感 | R:- | A:ThinScrollBarUI,paintThumb,paintTrack | S:paintTrack 不绘制轨道，滑块圆角与尺寸都按 JBUI.scale 缩放以适配 HiDPI
+
+===/<repository>/idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/upgrade/===
+Upgrader.kt[DB8L]: F:规划并应用 Maven 直接依赖升级，把无法处理的坐标记入跳过清单 | R:code:idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/deps/Dependencies.kt,code:idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/util/Maven.kt | A:planUpgrades,applyUpgrade,UpgradeCandidate,UpgradeContext,SkippedUpgrade | S:候选只来自直接依赖清单，被跳过的坐标连同原因进 SkippedUpgrade；applyUpgrade 以 pom 文本为入参，返回 null 表示无法改写
+
+===/<repository>/idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/util/===
+Exec.kt[RR7S]: F:统一用 shell 执行外部命令，超时结束整棵进程树并回收输出 | R:code:idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/util/TextIO.kt | A:Exec.run,Exec.resolveBinary,Result | S:Windows 上优先用 ComSpec 解析出的绝对路径调 cmd.exe，用裸 cmd.exe 在 PATH 被裁剪时 ProcessBuilder 直接 IOException；stdout 与 stderr 必须并行排空，否则子进程占住输出流会让调用方永远等不到结果
+Maven.kt[RC7T]: F:解析 mvn 可执行文件，并在用户没有 settings.xml 时注入阿里云镜像 | R:code:idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/util/Exec.kt | A:Maven.init,Maven.runMvn,mirrorArgs | S:用户已有 ~/.m2/settings.xml 时不注入镜像，避免覆盖私服与代理设置；只有 PATH 解析失败才回退到裸 mvn
+TextIO.kt[RG5T]: F:先严格按 UTF-8 解码，出现非法字节再回退 GB18030 | R:- | A:TextIO.decode | S:老项目 GBK 字节按 UTF-8 直接读会变乱码，必须先严格解码失败再回退；空字节数组返回空串
+
+===/<repository>/idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/zh/===
+Localize.kt[SL7M]: F:维护各扫描器规则的中文名称、解释与修复建议 | R:code:idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/model/Models.kt | A:Localize,RuleText,CHECKSTYLE_ZH | S:按规则 id 取文案，取不到时保留原始信息；文案里出现自动修复提示的只限真正可自动改写的那几条规则
+
+===/<repository>/idea-plugin/src/main/resources/META-INF/===
+plugin.xml[FE6T]: F:IntelliJ 插件描述符，声明 ID、依赖模块、工具窗、启动活动与工具栏动作 | R:code:idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/ui/QualityToolWindowFactory.kt,code:idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/service/QualityCenterStartupActivity.kt,code:idea-plugin/src/main/kotlin/com/dsda56180/qualitycenter/actions/Actions.kt | A:QualityCenter.ToolsMenu,toolWindow,postStartupActivity,fileDocumentManagerListener | S:依赖 platform 与 java 两个模块；动作组挂在 ToolsMenu 末尾；通知组 QualityCenter 用 BALLOON 且不写日志
+
+===/<repository>/idea-plugin/src/main/resources/media/===
+checkstyle-default.xml[FQ6T]: F:插件内置的 Checkstyle 默认规则集，低噪音聚焦真实缺陷 | R:- | A:Checker,TreeWalker | S:-
+gitleaks.toml[FQ5T]: F:在 gitleaks 默认规则上排除构建产物与依赖目录 | R:- | A:extend,allowlist | S:useDefault 为 true 才能保留官方规则；target、node_modules、.git 走 allowlist 路径正则，避免同一密钥被重复报告
+
+===/<repository>/media/===
+checkstyle-default.xml[FQ6T]: F:仓库根 media 下存放的 Checkstyle 默认规则集副本 | R:- | A:Checker,TreeWalker | S:-
+gitleaks.toml[FQ5T]: F:仓库根 media 下存放的 gitleaks 配置副本，排除构建产物与依赖目录 | R:- | A:extend,allowlist | S:-
+
+===/<repository>/scripts/===
+check-agent-scopes.cjs[XQ4T]: F:校验不同 scope 组合下 AI prompt 的范围边界文案 | R:code:src/agentPrompt.ts | A:buildAgentPrompt | S:直接 require 编译产物 out/agentPrompt.js，没编译会立刻失败
+check-duplicates.cjs[XQ4T]: F:用临时 pom 验证重复依赖识别与可合并建议 | R:code:src/duplicates.ts | A:buildConsolidationSuggestions | S:在临时目录造 fixture 再调用编译产物，不读仓库内真实 pom
+check-panel-html.cjs[XQ4S]: F:断言面板 HTML 的关键结构及其顺序，例如 AI 状态条在消息条之前 | R:code:src/panel/html.ts,code:src/panel/QualityViewProvider.ts | A:getHtml | S:检查项基于字符串位置与顺序，改模板结构必须同步改断言；同时读源码文件核对按钮与状态未回退
+check-projects.cjs[XQ4T]: F:验证多项目工作区的项目发现、标签去重与路径归属 | R:code:src/projectDiscovery.ts | A:discoverProjectsInRoot,assignUniqueLabels,projectForPath | S:用临时目录造工程结构；标签重复时必须自动去重，否则下拉无法区分项目
+check-prompt-facts.mjs[XQ5S]: F:校验 prompt 里的 Java 级别、框架目标与构建门禁只来自 plan 与 pom 推导 | R:code:src/agentPrompt.ts | A:prompt-facts | S:这些值一旦写死成文案，同一段 prompt 会出现两个版本边界且 AI 按先读到的走；运行前必须先编译
+check-report.cjs[XQ4T]: F:断言扫描报告的核心看板在前、明细折叠与分布条格式 | R:code:src/report.ts | A:toMarkdown | S:报告版式靠字符串断言，改结构要同步更新期望
+check-runstate.cjs[XQ4T]: F:验证运行态在 MCP 与 CLI 调用下的状态流转与阶段保护 | R:code:src/runState.ts | A:beginRun,finishRun,readRunState | S:CLI 兜底调用不能结束整轮 AI 运行；阶段切换要区分显式声明与兜底阶段
+deploy.mjs[XV4T]: F:本地一键编译、打包并安装到编辑器，默认安装后自动重启 | R:code:scripts/pack.mjs,code:scripts/install.mjs | A:npm run deploy,editor,no-restart | S:默认目标是 Trae CN；skip-compile 复用已有 out/ 直接打包，skip-platforms 只打当前平台用于本地快速验证
+fetch-astgrep.mjs[XV5T]: F:补齐 ast-grep 各平台原生二进制，让单个 VSIX 跨平台可用 | R:code:package.json | A:TARGETS,ASTGREP_NPM_REGISTRY | S:npm 只装当前平台的可选依赖，CI 在 Linux 打包会漏掉 Windows 与 macOS；默认走 npmmirror，官方源通过环境变量覆盖；Windows ARM 与 musl 允许降级为跳过 AST 层
+install.mjs[XV6M]: F:检测本机编辑器 CLI 并把 VSIX 安装进去，可选安装后重启编辑器 | R:code:scripts/pack.mjs | A:cli,vsix,restart,list | S:优先选 Trae CN；restart 会关闭并重启编辑器，安装过程不能丢失进程 PATH
+pack.mjs[XV7S]: F:在临时干净运行时树里打包 VSIX，并校验 ast-grep 原生模块确实带入 | R:code:scripts/fetch-astgrep.mjs,code:package.json | A:version,skip-platforms,vsce | S:不能用 vsce 的 no-dependencies，否则 ast-grep 的 napi 与 lang-java 打不进包，用户会看到 AST 引擎不可用；打包后必须校验原生模块存在
+release.mjs[XV8M]: F:一键发版，升级版本、生成 CHANGELOG、编译打包、commit 与打 tag 推送并等 Actions 完成 | R:code:package.json,code:CHANGELOG.md,code:.github/workflows/publish.yml | A:npm run release,gh release create,dry-run,no-wait | S:dry-run 只打印计划不改文件也不推送；默认要等到线上版本可查才结束；skip-docs 跳过 README 覆盖度校验
+rule-matrix.mjs[XQ4S]: F:用 fixtures 样例跑真实扫描，把预期规则与实际命中逐条对齐 | R:code:src/cli.ts | A:rules:matrix,no-build,PASS/FAIL/GAP | S:找不到 out/cli.js 直接退出码 2 并提示先 compile；只有 mvn 开 shell，因为 Node 18+ 不能直接 spawn .cmd 而 node 路径含空格会被 shell 截断
+verify-upgrade.mjs[XV5L]: F:升级流程端到端自检，不依赖编辑器 AI，只用 CLI 与 MCP 协议验证确定性部分 | R:code:src/cli.ts,code:src/mcp.ts | A:plan,pom.diff,upgrade check,integrate,isError | S:哈希不符必须拒绍落盘；integrate 必须幂等且能检出漂移；MCP 错误哈希要返回 isError 而不是抛异常
+
+===/<repository>/skills/===
+README.md[SA5T]: F:介绍 agent 接口包的组成、接入方式与退出码、落盘约定 | R:code:skills/manifest.json | A:out/cli.js,mcp,SKILL.md | S:CLI 在扩展目录里就能跑无需另装；fix 只做四条确定性规则且默认预览不落盘
+manifest.json[FA6S]: F:机器可读入口，声明 CLI 命令、退出码、MCP 工具、Skill 清单与输出文件 | R:code:skills/README.md | A:cli.commands,payloadSchema,exitCodes,mcp | S:payloadSchema 固定为 2 且字段只增不减；新增命令或输出文件必须同时登记本文件，否则清单式发现的框架看不到
+
+===/<repository>/skills/quality-center-dependencies/===
+SKILL.md[SA5T]: F:指引 agent 用 CLI 按 CVE 修复版本升级 pom 并校验 | R:code:skills/quality-center-java-upgrade/SKILL.md | A:upgrade plan,upgrade apply,upgrade revert | S:升级交给 agent 按步骤完成并复扫，CLI 不做破坏性改动
+
+===/<repository>/skills/quality-center-java-upgrade/===
+SKILL.md[SA6S]: F:指引 agent 完成 Java 与 Spring 版本升级的分步流程与回退条件 | R:code:skills/quality-center-dependencies/SKILL.md | A:java-upgrade,plan,buildGate | S:跨大版本与构建门禁失败时必须停下来问人，不得自行降级回退
+
+===/<repository>/skills/quality-center-mcp/===
+SKILL.md[SA6T]: F:指引 agent 把 quality-center 接成 MCP 服务端并编排工具调用顺序 | R:code:src/mcp.ts | A:stdio,JSON-RPC,quality_scan | S:用 out/cli.js mcp 启动 stdio 服务；先 scan 再 fix 再复扫，不能跳步
+
+===/<repository>/skills/quality-center-scan/===
+SKILL.md[SA6S]: F:指引 agent 定位 CLI 并跑六类扫描，给出结果解读与退出码含义 | R:code:src/cli.ts | A:qc scan,only,json,fail-on | S:找不到安装时只能提示用户装插件，不得自行下载二进制；stdout 只有结果可放心 2>/dev/null
+
+===/<repository>/skills/quality-center-tools/===
+SKILL.md[SA5T]: F:指引 agent 检查与安装 gitleaks、trivy、mvn 并构建 jar 产物 | R:code:src/tools.ts | A:tools status,tools install,build | S:需要 root 的安装只返回命令不执行；工具缺失不能让扫描静默降级
+
+===/<repository>/src/===
+agentApi.ts[KA8L]: F:给 CLI 与 MCP 用的无界面扫描接口，用显式配置复刻面板的扫描与基线逻辑 | R:code:src/scanner.ts,code:src/baseline.ts,code:src/agentExport.ts | A:runAgentScan,buildPayload,summarize,toolStatuses,exitCodeFor | S:不能依赖 vscode API，只能读显式传入的 options；默认值必须与 package.json 保持一致；issues 同时给相对与绝对路径，相对用于讲解、绝对用于直接编辑
+agentExport.ts[PA7S]: F:把扫描结果写出 issues.json 与 report.md 供 AI 直接读取 | R:code:src/model.ts,code:src/report.ts | A:exportForAgent,formatIssueForCopy | S:导出目录与 IDE 缓存分开避免互相覆盖；id 连续编号供 AI 回指
+agentOps.ts[DA8L]: F:CLI 与 MCP 共用的操作层，把扫描、构建、工具安装、报告与修复做成返回纯数据的函数 | R:code:src/agentApi.ts,code:src/runState.ts | A:scanProject,buildProject,fixProject,rollbackFixProject,readReport,installToolHeadless | S:每次构建都写 build-result.json（成功也写），避免下一步只能靠 build.log 时间猜；无界面安装遇到需 root 的只返回命令不执行；回滚要求文件仍是修复后的内容，手工改过就拒绍覆盖
+agentPrompt.ts[SA8L]: F:生成交给 AI 的启动指令，只指入口、推进顺序与止损条件，不重复事实 | R:code:src/nextAction.ts,code:src/model.ts | A:buildAgentPrompt,buildAgentFacts,AgentScope | S:Java 级别、框架目标、buildGate 只能由 plan.json、upgrade-policy.json 与 pom 推导，写死会出现两个版本边界且 AI 按先读到的走；分组顺序取自计划本身
+aggregate.ts[DA7T]: F:把同文件同规则的多处低危命中合并成一条，减少面板刷屏 | R:code:src/model.ts | A:aggregateIssues,AggregateOutcome | S:只合并 medium 及以下，高危必须逐条可见；命中数不到阈值不合并
+baseline.ts[PD7T]: F:用稳定指纹读写 .quality-center/baseline.json，把已确认忽略的问题分离 | R:code:src/model.ts | A:issueKey,splitByBaseline,addToBaseline,removeFromBaseline | S:指纹不含行号，代码移动后仍能匹配同一问题
+booleans.ts[DQ5T]: F:把 x == true 这类布尔字面量比较化简成等价写法 | R:code:src/fixerCore.ts | A:simplifyBooleanLine | S:只处理单行且不含字符串与注释的判断，无法安全改写时返回 undefined
+cli.ts[EA8L]: F:无界面命令行入口，stdout 只放结果，进度与日志全部走 stderr | R:code:src/agentOps.ts,code:src/agentApi.ts | A:qc scan,qc fix,qc build,qc report,qc next | S:退出码 0 通过、1 达阈值、2 执行失败、3 用法错误；不读 stdin 以免在 agent 环境里阻塞；进程不依赖 vscode API
+dependencies.ts[DQ7L]: F:解析 mvn dependency:tree 与 BOM 管理关系，给出依赖节点与 managed 信息 | R:code:src/exec.ts,code:src/maven.ts | A:parseDependencyTree,parseBomRefs,indexBomManagement,localRepository | S:同一 GA 多次出现合并成一个节点；managedFrom 与 managedBy 来自树注解，冲突信息只在 -Dverbose 输出里；本地仓库位置由 settings.xml 解析
+duplicates.ts[DA6M]: F:识别重复依赖与可合并建议，按导入使用量判断能否移除 | R:code:src/model.ts,code:src/dependencies.ts | A:parseDirectDependencies,countImportUsage,buildConsolidationSuggestions | S:只有完全未被 import 的重复依赖才建议移除，被用到的只提示保留
+exec.ts[RR7M]: F:统一封装外部命令执行、流式输出、进程树终止与二进制解析 | R:code:src/tools.ts | A:run,runStreaming,resolveBinary,killRunningCommands,stripAnsi | S:Windows 上优先用 ComSpec 的绝对路径启动，PATH 被裁剪时裸 cmd.exe 会 IOException；stdout 与 stderr 必须并行消费；插件停用时用 killRunningCommands 清掉残留进程
+explain.ts[DA7M]: F:把构建失败翻译成结构化解释，区分工具缺失、依赖冲突与属性覆盖 | R:code:src/model.ts | A:explainBuildFailure,readBuildState,detectManagedPropertyOverrides | S:判断依据是 build-result.json 与 build.log，两者都缺失时返回未确定而不是猜原因
+extension.ts[EM7M]: F:扩展激活入口，注册视图、命令、状态栏与自动扫描触发 | R:code:src/panel/QualityViewProvider.ts,code:src/agentOps.ts | A:activate,deactivate | S:注册的命令必须与 package.json 的 contributes.commands 一一对应；自动扫描等工作区加载完成后再触发
+finalize.ts[DR8L]: F:结束一轮运行，汇总未完成项并归入失败、隔离、未完成与人工四类 | R:code:src/runState.ts,code:src/agentOps.ts | A:finalizeRun,CarryoverKind,FinalizeResult | S:每条 carryover 必须带原始原因，否则下一轮无法判断能否重试；分流依据来自 build-result 与 runState 而不是推测
+fixer.ts[DQ6T]: F:按可修复规则批量改写源码文件并返回改动统计 | R:code:src/fixerCore.ts | A:isFixable,applyAutoFixes | S:只改 fixerCore 声明的四条规则，其它规则一律不动
+fixerCore.ts[DQ7S]: F:行级修复规划与内容改写核心，维护可修复规则集合 | R:code:src/modifiers.ts,code:src/booleans.ts | A:FIXABLE_RULES,planLineFix,applyFixesToContent | S:可修复集合与面板一键修复共用一份定义；新增规则必须同步提供规划函数与标签，否则面板上会出现无法执行的修复项
+integrate.ts[DA7L]: F:把修复结果与 AI 指令写入项目，支持 auto 与 all 两种整合模式 | R:code:src/agentPrompt.ts | A:integrate,IntegrateMode,IntegrateResult | S:auto 只写插件自己生成的文件，all 才覆盖已有 agent 文档；重复执行必须幂等
+maven.ts[RC6T]: F:初始化 Maven 临时目录并按需注入镜像参数 | R:code:src/exec.ts | A:initMaven,mavenMirrorArgs | S:用户已有 settings.xml 时不注入镜像，以免覆盖私服与代理配置
+mcp.ts[KA9L]: F:实现 MCP 服务端，暴露 quality 系列工具并复用 agentOps 的能力 | R:code:src/agentOps.ts,code:src/runState.ts | A:quality_scan,quality_fix,quality_build,quality_next | S:每次工具调用都要更新 runState 的 actor 与阶段，避免 CLI 兜底调用把整轮 AI 运行结束；工具返回结构化数据而非纯文本；错误以 isError 返回不抛异常
+mcpStatus.ts[KR6M]: F:探测编辑器里的 MCP 服务配置与连接状态，给出缺失或损坏提示 | R:code:src/agentOps.ts | A:probeMcp,McpStatus,McpState | S:状态区分 missing、configured 与 broken，只有 ready 才能在面板显示已连接
+model.ts[CG7T]: F:定义问题来源、严重度、Issue、建议与扫描结果的共享类型与标签 | R:- | A:Issue,Severity,ScanResult,SOURCE_LABEL,SEVERITY_ORDER | S:未知来源与严重度保留原值不丢弃；严重度顺序固定 critical 到 info，面板与报告都按它排序
+modifiers.ts[DQ5T]: F:按 Java 语言规范顺序重排修饰符 | R:code:src/fixerCore.ts | A:MODIFIER_ORDER,reorderModifiers | S:只改写行首修饰符序列，方法体与注解内部不动
+nextAction.ts[DA8L]: F:根据运行态与构建结果推导下一步、阻塞项与交接说明 | R:code:src/runState.ts,code:src/explain.ts | A:buildNextAction,handoffMarkdown,writeHandoff | S:只有报告里的 pom 哈希与当前一致时才认为结果有效，否则要求重跑；交接文档每次覆盖写
+pomInject.ts[DV6S]: F:把插件声明注入 pom 的 build 段，已存在则不重复注入 | R:- | A:injectPluginIntoBuild | S:已有同名插件时返回未修改状态，重复节点会让 Maven 报错
+projectDiscovery.ts[DC7M]: F:发现工作区中的项目、生成稳定 id 并保证标签唯一 | R:code:src/model.ts | A:discoverProjectsInRoot,assignUniqueLabels,readWorkspaceManifest,projectForPath | S:id 由相对路径派生并保持稳定，否则基线会整批失效；标签重名时追加序号
+projectProfile.ts[DC7S]: F:从 pom 推断 Java、框架与 JUnit 版本，供配方过滤 | R:code:src/recipes.ts | A:detectProjectProfile,recipeAdvice | S:占位符只展开同名 property；pom 缺失时返回空画像而不抛错
+recipes.ts[DQ8L]: F:OpenRewrite 配方库与适用性、风险等级定义 | R:code:src/projectProfile.ts | A:RECIPE_LIBRARY,DEFAULT_RECIPE_ARTIFACTS,RECIPE_PLUGIN_VERSION,RISK_LABEL | S:配方包统一基于 rewrite 8.44.1 与对应插件版本，混用不冲突；声明条件但画像缺失时按不适用处理
+report.ts[PA7M]: F:把扫描结果渲染成 Markdown 报告 | R:code:src/model.ts | A:toMarkdown | S:表格内竖线要转义；核心看板在前，明细默认折叠
+ruleFilter.ts[DQ5T]: F:实现单规则静音，支持精确 id 前缀通配与按来源整体静音 | R:code:src/model.ts | A:muteRules,parseMuteList,matches | S:三条写法大小写不敏感，SEC_ 前缀通配只匹配规则 id；只填来源名等价于关闭该扫描器的结果但保留其它扫描器
+runState.ts[PR8L]: F:维护运行态 state.json 与事件日志，是 MCP、CLI 与面板共用的状态源 | R:code:src/agentOps.ts,code:src/panel/QualityViewProvider.ts | A:beginRun,endTool,setPhase,finishRun,runSnapshot,RunActor | S:MCP 与扩展是两个进程，因此用文件做事件总线；state.json 原子写、events.jsonl 追加写；事件带单调 seq，面板据此判断是否真的变化
+sarif.ts[PA5S]: F:把扫描结果导出成 SARIF 2.1.0 与 GitHub Actions 工作流命令 | R:code:src/model.ts | A:toSarif,toWorkflowCommands | S:只输出标准字段不加自定义扩展，否则上传 code scanning 会被拒；严重度映射为 critical 与 high 到 error
+scanDigest.ts[PA6S]: F:生成喂给 AI 的扫描摘要，只给计数与 Top N，明细留在 issues.json | R:code:src/agentApi.ts | A:digestScan,readDigest,ensureScanBaseline | S:全量塞进对话会几万 token，所以默认只给摘要与增量；基线用于和上次对比新增与消失
+scanner.ts[AQ8L]: F:面板侧的扫描编排，采集文件指纹缓存结果并调用六类扫描器 | R:code:src/scanners/checkstyle.ts,code:src/scanners/gitleaks.ts,code:src/scanners/qcsec.ts,code:src/scanners/astscan.ts,code:src/scanners/spotbugs.ts,code:src/scanners/trivy.ts | A:ScanRunner,ScanProgress,fingerprint | S:指纹由文件 size 与 mtime 加配置项拼成，一致就复用结果；遍历跳过 node_modules 与 .git，目录深度上限 20
+setupCheck.ts[DR4T]: F:只读检测项目是否已配齐策略、启动器、Skill 与编辑器适配文件 | R:code:src/integrate.ts | A:detectSetup,SetupState | S:复用 integrate 的 check 模式判定，避免两处口径漂移；只读不落盘
+status.ts[DA6S]: F:合成一屏状态，含工具就绪、最近扫描、升级计划进度与 pom 哈希 | R:code:src/agentOps.ts,code:src/upgradePlanFile.ts | A:projectStatus,ProjectStatus | S:用一次调用替代三次往返以省 token；pom 哈希用于判断已有报告是否过期
+suggest.ts[DA7M]: F:从扫描结果推导修复建议，按框架管理、依赖、重复与密钥分类 | R:code:src/duplicates.ts,code:src/upgradePolicy.ts | A:buildSuggestions,detectSpringBootVersion,pickFixedVersion | S:框架包由 Spring Boot BOM 统一管理，单独升级无效所以不单独建议；只有四条规则能自动改写
+tools.ts[RV7L]: F:维护外部工具清单与各平台的安装方案 | R:code:src/exec.ts | A:EXTERNAL_TOOLS,installPlan,currentPlatform,wingetPath | S:Windows 优先走 winget，没有 winget 时给官网下载链接；需要管理员权限的命令只返回不执行
+upgradeEvents.ts[PR7M]: F:记录升级事件与门禁结果，维护 upgrade-events.jsonl 与升级索引 | R:code:src/upgradePlanFile.ts | A:appendUpgradeEvent,recordUpgradeGate,refreshUpgradeIndex | S:事件与索引 schema 固定为 1；每次 plan、apply、revert 都要追加事件，失败原因也落盘
+upgradePlanFile.ts[DV9L]: F:升级计划文件 V3，把要升什么、升到哪、改成什么样落成可审可回滚的产物 | R:code:src/upgrader.ts,code:src/upgradePolicy.ts,code:src/upgradeEvents.ts | A:createUpgradePlan,applyUpgradePlan,revertUpgradePlan,checkUpgradePlan,unifiedDiff | S:plan 只写 plan.json 与 pom.diff 绝不改 pom.xml；apply 必须带 planId 与 pomHash，哈希不一致就拒绍落盘；apply 后要校验 pomHashAfter，保证落盘结果与预览 diff 一致；分组顺序固定为 framework、family、independent、cross-line
+upgradePolicy.ts[FV7M]: F:升级策略与构建门禁配置，维护默认策略与目标版本推导 | R:code:src/explain.ts | A:loadPolicy,UpgradePolicy,FRAMEWORK_TARGET_TABLE,buildCommandArgs | S:Java 与框架版本优先从 pom 推断，读不到才用默认；门禁级别 compile、package、test 来自 upgrade-policy.json
+upgrader.ts[DV8L]: F:生成直接依赖升级候选并应用改写，框架管理的包不单独升级 | R:code:src/dependencies.ts | A:planUpgrades,applyUpgrade,isFrameworkManaged,DirectDependency | S:只升直接依赖；被 BOM 管理的框架包单独升级无效，进跳过清单并说明原因
+workspaceProjects.ts[DC4T]: F:从 VS Code 工作区发现项目列表并回填标签 | R:code:src/projectDiscovery.ts | A:discoverWorkspaceProjects | S:多根工作区按文件夹逐个发现，没有工作区时退回单项目模式
+zh.ts[SL7M]: F:维护 SpotBugs、Checkstyle 与 Gitleaks 规则的中文名称与建议 | R:code:src/model.ts | A:localizeSpotbugs,localizeCheckstyle,localizeGitleaks,SPOTBUGS_CATEGORY_LABEL | S:按规则 id 映射，未收录的保留原文案；本地化只改可读文本不改严重度
+
+===/<repository>/src/panel/===
+QualityViewProvider.ts[EU9L]: F:面板的 WebView 提供者，负责消息分发、状态刷新与按钮交互 | R:code:src/panel/html.ts,code:src/agentOps.ts | A:QualityViewProvider,openIssue,resolveWebviewView | S:消息全部走分支分发，未知消息忽略而不是抛错；每次重建 webview 都换 nonce 并写进 CSP
+autoFixPreview.ts[CU5S]: F:渲染一键修复的改动预览 HTML | R:code:src/fixerCore.ts | A:buildAutoFixPreviewHtml,AutoFixPreviewInfo | S:预览内容必须先转义再插入，避免源码里的尖括号破坏页面
+deepFixPanel.ts[CU7L]: F:渲染深度修复与依赖升级的预览页，含 diff 与跳过原因 | R:code:src/recipes.ts | A:buildDeepFixPreviewHtml,buildUpgradePreviewHtml,readPatchText | S:补丁读取失败时显示原始错误而不是空白页；升级预览要同时列出被跳过的坐标
+html.ts[CU8L]: F:生成主面板的完整 HTML 与内嵌样式与脚本 | R:code:src/model.ts | A:getHtml,Snapshot,SnapshotIssue | S:所有插入值必须经转义函数，nonce 由调用方传入并写进 CSP；脚本里不能直提拼接未转义的码值
+skippedPreview.ts[CU6M]: F:渲染被跳过的升级项及其原因 | R:- | A:buildSkippedPreviewHtml,SkippedPreviewInfo | S:原因缺失时显示未说明而不是留空
+
+===/<repository>/src/scanners/===
+astscan.ts[DQ8L]: F:用 ast-grep 的 Java 语法树做语义规则匹配，识别 permitAll 敏感路径与日志敏感字段等 | R:code:src/model.ts | A:scanAstgrep,AstscanResult,SENSITIVE_PATHS | S:引擎是 @ast-grep/napi 原生模块，平台不匹配时降级为 skipped 而不阻塞其它扫描器；单文件超过 1.5MB 跳过；正则会在注释与字符串里误报，所以只按 AST 判断
+checkstyle.ts[DQ7S]: F:跑 Checkstyle 并把 XML 结果转成 Issue | R:code:src/exec.ts,code:src/maven.ts | A:scanCheckstyle,resolveConfig,CheckstyleResult | S:项目自带配置优先，没有时才用内置默认；配置路径按 .githooks/checkstyle-config.xml 与 checkstyle.xml 顺序查找
+gitleaks.ts[DQ7T]: F:跑 gitleaks 并解析 JSON 报告为密钥泄露 Issue | R:code:src/exec.ts | A:scanGitleaks,GitleaksResult | S:可执行文件缺失时返回错误位而不是抛异常；用内置 allowlist 配置避免构建产物重复报告
+qcsec.ts[DS8L]: F:配置层与框架语义扫描，把 yml 与 properties 拍平成键路径后按规则匹配组合条件 | R:code:src/model.ts | A:scanQcsec,QCSEC_RULES,QcsecResult | S:纯 Node 实现无外部二进制；yml 用缩进栈还原键路径，列表元素记作 key[]；跳过 node_modules、target、fixtures 等目录；弱口令集合在本文件硬编码，新增需同步规则清单
+spotbugs.ts[DQ7M]: F:跑 SpotBugs 加 FindSecBugs 分析字节码，安全类问题升一级 | R:code:src/maven.ts,code:src/exec.ts | A:scanSpotbugs,SpotbugsResult | S:只用 4.7.x 系列插件以兼容 JDK 8；没有 target/classes 时返回需要先构建的提示
+trivy.ts[DQ8L]: F:跑 trivy 扫依赖漏洞，解析 CVE、修复版本与 CVSS | R:code:src/exec.ts | A:scanTrivy,TrivyOptions,TrivyResult | S:官方镜像不可达时回退 daocloud；漏洞库 12 小时内视为新鲜，失败后 6 小时不再重试；有构建产物时优先扫 target
+
+===/<repository>/tools/===
+install-plugin.ps1[OV6S]: F:把本地构建的 IDEA 插件 zip 安装到 IDEA 并在需要时重启 | R:code:idea-plugin/build.gradle.kts | A:Zip,IdeaHome,NoRestart,ConfigRoot | S:默认 IdeaHome 指向 D:/Tools/IntelliJ IDEA 2026.3，换机器需显式传参；安装前从 disabled_plugins.txt 移除本插件 id；-NoRestart 可跳过重启
