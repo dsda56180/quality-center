@@ -614,6 +614,7 @@ async function upgradeCommand(args: Args): Promise<number> {
       pending: '待落盘',
       partial: '进行中',
       applied: '已完成',
+      stale: '计划已过期',
       drift: '与计划不一致'
     };
     const mark = outcome.state === 'drift' ? '✗' : outcome.state === 'applied' ? '✓' : '·';
@@ -623,6 +624,8 @@ async function upgradeCommand(args: Args): Promise<number> {
     }
     if (outcome.state === 'drift') {
       process.stdout.write(`  期望 ${outcome.expectedHash}\n  实际 ${outcome.actualHash}\n  提示：pom 被手工改过；重新 upgrade plan 后再 apply\n`);
+    } else if (outcome.state === 'stale') {
+      process.stdout.write(`  期望 ${outcome.expectedHash}\n  实际 ${outcome.actualHash}\n  提示：pom 在计划生成后被改过且 0 项落盘；直接 upgrade plan --replace 重新定基线，不必回滚\n`);
     }
     return outcome.ok ? 0 : 1;
   }

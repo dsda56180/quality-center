@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.31.0
+
+- 计划状态拆成 `stale` 与 `drift`：pom 在计划生成后被改过但 **0 项落盘** 时判 `stale`（计划过期），只给一条警告 + “重新生成计划（`--replace`）”，不再作为永久阻塞；已有落盘后再手改 pom 仍判 `drift`，继续拦写入与构建
+- 启动扫描改为按输入复用：`ScanResult` 记录 `inputs`（pomHash / git HEAD / git 工作区改动），`issues.json` 同步落盘；打开项目时输入没变就复用上次结果，变了才重扫，并把“为什么重扫”（pom 被改 / HEAD 变 / 工作区有改动）写进输出日志
+- `quality_upgrade_check`、`upgrade check`、`quality_build`、`quality_next` 同步识别 `stale`：CLI 显示“计划已过期”并提示 `--replace`，构建门禁只对 `drift` 拒绝，`stale` 放行但结果仍标记为不可作计划验收证据
+- 面板“注意”卡新增「计划已过期（pom 已变）」，`verify:upgrade` 新增 stale/drift 与扫描输入复用断言
+
 ## 0.30.1
 
 - 构建检查点补硬上限：`RunState.packageBuilds` 记录本次 run 的 package 次数；达到 4 次后活动计划改用 compile，收尾 package 最多为第 5 次，超过 5 次也强制 compile

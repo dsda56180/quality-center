@@ -1007,7 +1007,9 @@ async function callTool(name: string, params: Record<string, unknown>): Promise<
               ? `还有 ${(outcome.total ?? 0) - (outcome.appliedCount ?? 0)} 个候选未落盘，下一组 ${outcome.nextGroup ?? ''}`
               : outcome.state === 'pending'
                 ? '计划尚未落盘：调用 quality_upgrade_apply 应用'
-                : 'pom 已偏离计划：重新执行 quality_upgrade_plan 或人工核对'
+                : outcome.state === 'stale'
+                  ? '计划已过期（pom 在生成后被改过且 0 项落盘）：调用 quality_upgrade_plan（replace=true）以当前 pom 重新定基线，不要回滚'
+                  : 'pom 已偏离计划：重新执行 quality_upgrade_plan 或人工核对'
       }, outcome.state === 'drift');
     }
     case 'quality_upgrade_revert': {

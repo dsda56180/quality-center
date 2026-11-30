@@ -56,10 +56,22 @@ export interface Suggestion {
   impactLabel?: string;
 }
 
+/** 扫描输入指纹：用来判断「旧结果还成立吗」，不成立才需要重扫 */
+export interface ScanInputs {
+  /** 扫描开始时 pom.xml 的内容哈希，与构建台账、升级计划同一算法 */
+  pomHash: string;
+  /** git HEAD；非 git 工作区或没有 git 时不写 */
+  gitHead?: string;
+  /** git status 的哈希：识别「关掉 IDE 期间改过代码」 */
+  gitStatusHash?: string;
+}
+
 export interface ScanResult {
   startedAt: number;
   finishedAt: number;
   issues: Issue[];
+  /** 本轮扫描对应的输入；缺失表示旧版本写的缓存/台账，下次启动会补扫一次 */
+  inputs?: ScanInputs;
   /** 命中本地基线、当前不展示的问题 */
   ignored: Issue[];
   errors: ScanError[];

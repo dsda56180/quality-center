@@ -97,6 +97,8 @@ export function projectStatus(root: string): ProjectStatus {
     nextStep = '当前计划没有候选：重新全量扫描后再 plan（上一次可能只跑了局部扫描）';
   } else if (!upgradePlan) {
     nextStep = '还没有升级计划：先 quality_upgrade_plan 生成计划，再按 groups 顺序 apply';
+  } else if (upgradePlan.state === 'stale') {
+    nextStep = `计划 ${String(upgradePlan.planId)} 已过期：pom 在计划生成后被改过（0 项落盘），用 upgrade plan --replace 重新定基线，不要回滚`;
   } else if (upgradePlan.state === 'applied') {
     nextStep = `计划 ${String(upgradePlan.planId)} 已全部落盘：跑 quality_build 与 delta 复扫确认`;
   } else {

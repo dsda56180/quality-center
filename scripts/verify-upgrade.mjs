@@ -1115,6 +1115,89 @@ async function main() {
     logRun.code === 0 && logPayload.events?.length > 0 && logPayload.index?.plans?.length > 0
   );
 
+  console.log('\n13) 计划过期 vs 漂移：0 落盘改 pom 只提示，不再永久阻塞');
+  const staleDir = prepare();
+  const stalePlan = JSON.parse(run(['upgrade', 'plan', staleDir, '--json']).out);
+  const stalePom = path.join(staleDir, 'pom.xml');
+  const staleOriginal = fs.readFileSync(stalePom, 'utf8');
+  // 模拟用户 / AI 直接手改 pom（不走 apply）：加一行注释就会换哈希
+  fs.writeFileSync(stalePom, staleOriginal.replace('</project>', '  <!-- 手工改动 -->\n</project>'), 'utf8');
+  const staleCheck = run(['upgrade', 'check', staleDir]);
+  check(
+    '0 落盘改 pom 判 stale 而不是 drift',
+    staleCheck.code === 1 && staleCheck.out.includes('stale'),
+    staleCheck.out.trim()
+  );
+  check(
+    'stale 提示直接 --replace 重新定基线',
+    staleCheck.out.includes('--replace') && /不必回滚/.test(staleCheck.out),
+    staleCheck.out.trim()
+  );
+  const staleNext = JSON.parse(run(['next', staleDir, '--json']).out);
+  check('next 的 state = stale', staleNext.state === 'stale', String(staleNext.state));
+  check(
+    'stale 只占提示位，不占阻塞位',
+    (staleNext.blockers || []).length === 0 &&
+      (staleNext.warnings || []).some((item) => item.code === 'plan-stale'),
+    JSON.stringify({ blockers: staleNext.blockers, warnings: staleNext.warnings })
+  );
+  check(
+    'stale 的唯一动作是重新生成计划',
+    staleNext.action === 'plan' && /upgrade plan . --replace/.test(staleNext.command || ''),
+    staleNext.command
+  );
+  check('stale 仍能识别旧计划的 0 进度', staleNext.plan?.appliedCount === 0 && staleNext.plan?.planId === stalePlan.planId);
+
+  const driftDir = prepare();
+  const driftPlan = JSON.parse(run(['upgrade', 'plan', driftDir, '--json']).out);
+  const driftPom = path.join(driftDir, 'pom.xml');
+  run([
+    'upgrade',
+    'apply',
+    driftDir,
+    '--plan',
+    driftPlan.planId,
+    '--hash',
+    driftPlan.pomHash,
+    '--write',
+    '--group',
+    'framework'
+  ]);
+  // 已有落盘后再手改 pom：这才是有覆盖风险的漂移，必须继续拦
+  fs.appendFileSync(driftPom, '<!-- 落盘后又手改 -->\n', 'utf8');
+  const driftCheck = run(['upgrade', 'check', driftDir]);
+  check(
+    '已有落盘后改 pom 仍是 drift',
+    driftCheck.code === 1 && driftCheck.out.includes('drift'),
+    driftCheck.out.trim()
+  );
+  const driftNext = JSON.parse(run(['next', driftDir, '--json']).out);
+  check(
+    'drift 仍然是阻塞项',
+    driftNext.state === 'drift' && (driftNext.blockers || []).some((item) => item.code === 'pom-drift'),
+    JSON.stringify(driftNext.blockers)
+  );
+
+  // 启动扫描复用判定：同样的输入不重扫，pom 变了才重扫
+  const scanInputs = await import(pathToFileURL(path.join(ROOT, 'out', 'scanInputs.js')).href);
+  const inputsBefore = await scanInputs.currentScanInputs(driftDir);
+  check(
+    '扫描输入指纹等于当前 pom 哈希',
+    inputsBefore.pomHash === sha256(fs.readFileSync(driftPom, 'utf8')),
+    inputsBefore.pomHash
+  );
+  const inputsAfter = await scanInputs.currentScanInputs(driftDir);
+  check('输入未变 → 判定可复用，不再重扫', scanInputs.sameScanInputs(inputsBefore, inputsAfter));
+  fs.appendFileSync(driftPom, '<!-- 再改一次 -->\n', 'utf8');
+  const inputsChanged = await scanInputs.currentScanInputs(driftDir);
+  check('pom 改了 → 判定必须重扫', !scanInputs.sameScanInputs(inputsBefore, inputsChanged));
+  check(
+    '重扫原因写清是 pom 改动',
+    scanInputs.describeInputsChange(inputsBefore, inputsChanged) === 'pom.xml 在扫描后被改过',
+    scanInputs.describeInputsChange(inputsBefore, inputsChanged)
+  );
+  check('旧结果没有登记输入时按“必须重扫”处理', !scanInputs.sameScanInputs(undefined, inputsBefore));
+
   console.log(`\n结果：${passed} 通过，${failures.length} 失败`);
   if (failures.length) {
     failures.forEach((item) => console.log(`  ✗ ${item}`));

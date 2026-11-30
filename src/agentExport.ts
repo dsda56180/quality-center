@@ -68,6 +68,8 @@ export function exportForAgent(root: string, result: ScanResult): AgentExport {
     schemaVersion: '2',
     generatedAt: new Date(result.finishedAt).toISOString(),
     projectRoot: root,
+    // 这份结果对应哪份 pom / 哪个 git 状态：重开 IDE 时据此判断能否复用
+    inputs: result.inputs,
     summary: summarize(result.issues),
     suggestions: result.suggestions,
     buildHint: result.buildHint ?? '',

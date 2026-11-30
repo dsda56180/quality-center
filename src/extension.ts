@@ -197,14 +197,10 @@ export function activate(context: vscode.ExtensionContext): void {
     })
   );
 
-  if (
-    vscode.workspace.getConfiguration('qualityCenter').get<boolean>('scanOnStartup', true) &&
-    !provider.hasLoadedResult()
-  ) {
-    setTimeout(() => {
-      void provider.scanAndPush();
-    }, 1500);
-  }
+  // 启动扫描不再只看「有没有恢复出结果」：结果对应的 pom/工作区变了才扫（原因写日志）
+  setTimeout(() => {
+    void provider.scanOnStartupIfStale();
+  }, 1500);
 }
 
 export function deactivate(): void {

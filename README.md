@@ -18,7 +18,7 @@
 - **扫描控制**：图标工具栏支持开始、暂停、继续、终止；暂停在扫描器边界生效，终止会结束 Maven / Trivy 进程树
 - **固定头部**：工具栏、进度、统计、Tab 与搜索框固定，只有问题列表滚动
 - **静态缺陷**：调用 SpotBugs + FindSecBugs 分析编译后的字节码，发现空指针、资源泄漏、可变对象暴露以及 SQL 注入、命令注入、XSS、路径穿越等安全 sink
-- **零手动触发**：打开项目自动扫描，保存文件后自动增量扫描
+- **零手动触发**：打开项目自动扫描（复用有效结果，输入变了才重扫），保存文件后自动增量扫描
 - **工具缺失可一键安装**：外部工具缺失不再静默跳过，扫描后弹窗 + 面板「安装」入口，装完自动重扫
 - **一键交付 AI**：面板「复制给 AI」生成结构化 Markdown，或「导出报告」保存为 `.md`
 - **扫描报告**：每轮扫描生成 `.quality-center/report.md`；开头是核心看板、严重度/来源分布和 Top 风险，详细问题清单折叠；手动扫描完成后自动在编辑器页签打开，总览右上角「查看报告」可随时重开
@@ -137,7 +137,7 @@ code --install-extension dsda56180.quality-center
 
 | 配置 | 默认值 | 说明 |
 | --- | --- | --- |
-| `qualityCenter.scanOnStartup` | `true` | 打开项目后，只有没有上次扫描结果时才自动扫描；已有结果直接复用，需手动点扫描 |
+| `qualityCenter.scanOnStartup` | `true` | 打开项目后，只在上次结果登记的输入（pom 哈希 / git HEAD / 工作区改动）变了才自动重扫；输入没变直接复用上次结果 |
 | `qualityCenter.scanOnSave` | `true` | 保存文件后自动触发扫描 |
 | `qualityCenter.exportForAgent` | `true` | 每轮扫描后写入 `.quality-center/issues.json` 与 `report.md`，供 AI agent 直接读取 |
 | `qualityCenter.report.openAfterScan` | `true` | 手动扫描完成后在编辑器页签打开 `report.md`；保存触发的扫描不自动打开 |
@@ -228,7 +228,7 @@ AI 已经能读 pom、跑 mvn、改文件；插件不再和模型比“会不会
 | `quality_status` | 一次返回工具就绪、最近扫描计数、升级计划分组进度与 pom hash，需要细节时再调 |
 | `quality_explain` | 把构建失败翻译成原因/影响/建议（属性覆盖 BOM、坐标不存在、依赖解析、编译错误、收敛冲突） |
 | `quality_scan` | 六类扫描；默认摘要 + Top N（`detail=full` 才给全量），`delta=true` 只比新增/消失 |
-| `quality_build` | 按策略 `buildGate` 执行构建，返回 `tests`（executed/skipped）与 `drift`；pom 偏离活动计划时拒绝构建，测试默认不跳过 |
+| `quality_build` | 按策略 `buildGate` 执行构建，返回 `tests`（executed/skipped）与 `drift`；计划已有落盘且 pom 又被手改时拒绝构建（`drift`），计划只是过期（`stale`，0 项落盘）时放行但结果仍标 `drift`，不能当计划验收证据 |
 | `quality_tools_status` | 工具是否就绪、解析到的路径、能否自动安装 |
 | `quality_tools_install` | 按当前系统自动安装 mvn / gitleaks / trivy |
 | `quality_report` | 读取已落盘的 issues.json / report.md，不重新扫描 |
@@ -236,7 +236,7 @@ AI 已经能读 pom、跑 mvn、改文件；插件不再和模型比“会不会
 | `quality_fix_rollback` | 按 `fixId` 回滚确定性修复；修复后又被改过的文件拒绝覆盖 |
 | `quality_upgrade_plan` | 出 Plan V3；默认只回分组概览 + 首组候选（`group=` 取别的组，`detail=full` 要全量），`reuse=true` 同 hash 复用计划 |
 | `quality_upgrade_apply` | 按 `planId + pomHash` 分批落盘（`group` / `packages`），跨线需 `allowCrossLine` |
-| `quality_upgrade_check` | pending / partial / applied / drift，CI 与 AI 收尾都用它 |
+| `quality_upgrade_check` | pending / partial / applied / stale / drift，CI 与 AI 收尾都用它；`stale` 表示计划生成后 pom 被改过且 0 项落盘，直接重新生成计划即可 |
 | `quality_upgrade_revert` | 回到计划前快照；pom 被手工改过时拒绝 |
 | `quality_finalize` | 插件口径收尾：基线/最终计数、按来源变化、首次可见、计划进度、构建/测试与阻塞，写 `final-report.json / .md` |
 | `quality_phase` | AI 显式推进阶段（`static_fix` 等），面板与事件日志据此显示当前阶段 |
@@ -277,7 +277,7 @@ node <扩展目录>/out/cli.js upgrade plan <项目>                     # 只�
 node <扩展目录>/out/cli.js upgrade apply <项目> --plan <id>         # 预览 diff，不动 pom
 node <扩展目录>/out/cli.js upgrade apply <项目> --plan <id> --hash <pomHash> --group framework --write
 node <扩展目录>/out/cli.js upgrade apply <项目> --plan <id> --hash <hashAfter> --only a:b,c:d --write
-node <扩展目录>/out/cli.js upgrade check <项目> --plan <id>         # pending / partial / applied / drift
+node <扩展目录>/out/cli.js upgrade check <项目> --plan <id>         # pending / partial / applied / stale / drift
 node <扩展目录>/out/cli.js upgrade revert <项目> --plan <id>        # 回到计划前快照
 node <扩展目录>/out/cli.js upgrade log <项目>                       # 事件流 + 计划汇总（--plan / --limit / --json）
 node <扩展目录>/out/cli.js integrate <项目> --all                  # 写策略/启动器/Skill 与各编辑器适配器
@@ -365,7 +365,7 @@ SpotBugs 失败时会给出真正的原因（`Failed to execute goal` 段落或 
 
 | 触发时机 | 行为 |
 | --- | --- |
-| 打开项目 | 先展示上次结果，再后台自动扫描六类问题 |
+| 打开项目 | 先展示上次结果；输入（pom / git HEAD / 工作区）没变就不再重扫，变了才后台补扫六类问题，重扫原因写进输出日志 |
 | 保存文件 | 仅当保存的是 java/xml/properties/yml/toml/json 等文件时触发，防抖 1.5 秒 |
 | 点击「安全自动修复」 | 修完自动复扫验证 |
 | 点击「构建并扫描」 | 执行 `mvn -B -DskipTests package` 后自动复扫；构建过程实时显示当前模块/阶段与用时，成功会报出 target 下的 jar 并注明耗时，失败给出末尾几行原因与「查看日志」，可取消 |
@@ -484,6 +484,14 @@ ch.qos.logback:logback-classic 1.2.3 命中高危漏洞，CVSS 7.5，
 4. 无法确定的项（版本不一致、缺少同线修复版本等）会在预览页底部按原因折叠分组列出；
 5. 自动执行 `mvn -DskipTests compile` 门禁，失败会还原 `pom.xml` 并展示失败日志；
 6. 成功后自动重新扫描，确认漏洞已消除；若升级了 Spring Boot，还会询问是否继续执行代码级迁移（rewrite-spring，高风险，先预览再应用）。
+
+### 计划过期（stale）与漂移（drift）
+
+计划按 `pomHash` 对账，pom 变了并不都等于“危险”，要分开看：
+
+- **一项都没落盘**：判 `stale`（计划过期）。面板只留一条提示「计划已过期（pom 已变）」，唯一动作是重新生成计划（`upgrade plan . --replace`），不会把项目长期钉在红色阻塞上；
+- **已有落盘**后又改 pom：判 `drift`（真漂移）。继续 apply 会覆盖手工改动，所以保持阻塞；先 `upgrade check` 看期望/实际哈希，必要时 `upgrade revert`，确认要保留改动再重新生成计划；
+- 两种情况下 `apply` 都会被 `pomHash` 拒绝；构建门禁只在 `drift` 时直接拒绝，`stale` 允许构建但结果仍标记为不可作计划验收证据。
 
 ## 代码质量与密钥的中文说明
 

@@ -1780,6 +1780,8 @@ export function getHtml(nonce: string): string {
     } else if (state.final && state.final.stale && (n.action === 'apply' || n.action === 'confirm')) {
       // 上一轮已折叠为历史，首屏不再解释两轮关系，避免重复
       purpose = '';
+    } else if (n.state === 'stale' && n.action === 'plan') {
+      purpose = 'pom 在计划生成后被改过，当前计划已过期；重新生成计划只写计划文件，不改 pom。';
     } else if (n.action === 'plan') {
       purpose = upgradeFlow
         ? '只显示依赖升级相关内容；先看提醒和待决定项，再生成计划。'
@@ -2138,7 +2140,8 @@ export function getHtml(nonce: string): string {
         var warnTitle = ({
           'property-override': '属性会覆盖框架版本',
           'revert-scope': '回滚范围',
-          'baseline-build-failed': '基线构建未通过'
+          'baseline-build-failed': '基线构建未通过',
+          'plan-stale': '计划已过期（pom 已变）'
         })[w.code] || '注意';
         out += '<div class="wz-gate warn"><div class="wz-gate-head">注意 · ' + esc(warnTitle) + '</div>' +
           '<div class="wz-gate-msg">' + esc(w.message) + '</div>' +

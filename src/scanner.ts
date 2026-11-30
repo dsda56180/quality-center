@@ -16,6 +16,8 @@ import { scanAstgrep } from './scanners/astscan';
 import { scanSpotbugs, SpotbugsResult } from './scanners/spotbugs';
 import { scanTrivy, TrivyResult } from './scanners/trivy';
 import { buildSuggestions } from './suggest';
+import { currentScanInputs } from './scanInputs';
+import type { ScanInputs } from './model';
 
 interface FileStat {
   rel: string;
@@ -245,6 +247,7 @@ export class ScanRunner {
       const data = JSON.parse(fs.readFileSync(file, 'utf8')) as {
         generatedAt?: string;
         projectRoot?: string;
+        inputs?: ScanInputs;
         issues?: Issue[];
         errors?: ScanResult['errors'];
         skipped?: ScanResult['skipped'];
@@ -269,6 +272,7 @@ export class ScanRunner {
       this.lastResult = {
         startedAt: finishedAt,
         finishedAt,
+        inputs: data.inputs,
         issues,
         ignored: [],
         errors: data.errors ?? [],
@@ -338,6 +342,8 @@ export class ScanRunner {
     this.running = true;
     this.cancelled = false;
     const startedAt = Date.now();
+    // 扫描输入在开始时取：中途被改文件不会把「旧结果」登记成当前状态
+    const inputs = await currentScanInputs(root);
     const issues: Issue[] = [];
     const errors: ScanResult['errors'] = [];
     const skipped: ScanResult['skipped'] = [];
@@ -619,6 +625,7 @@ export class ScanRunner {
     this.lastResult = {
       startedAt,
       finishedAt: Date.now(),
+      inputs,
       issues: split.active,
       ignored: split.ignored,
       errors,

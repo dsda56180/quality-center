@@ -344,6 +344,8 @@ export async function buildProject(
 
   let planId: string | undefined;
   let drift = false;
+  /** 计划过期（0 项落盘且 pom 已变）：不拦构建，但结果不能当计划验收证据 */
+  let planStale = false;
   let planCheck:
     | { state?: string; appliedCount?: number; planId?: string; total?: number }
     | undefined;
@@ -352,6 +354,7 @@ export async function buildProject(
     planCheck = checkUpgradePlan(root);
     planId = planCheck.planId;
     drift = planCheck.state === 'drift';
+    planStale = planCheck.state === 'stale';
   } catch {
     // 没有计划：普通构建
   }
@@ -453,7 +456,7 @@ export async function buildProject(
         errors,
         logFile,
         gate,
-        drift,
+        drift: drift || planStale,
         planId,
         tests: readTestSummary(root, !testsEnabled)
       },
@@ -470,7 +473,7 @@ export async function buildProject(
       jars: artifactJars(root),
       tail: '',
       gate,
-      drift,
+      drift: drift || planStale,
       planId,
       tests: readTestSummary(root, !testsEnabled)
     },

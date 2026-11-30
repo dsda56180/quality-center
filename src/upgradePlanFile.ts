@@ -151,10 +151,17 @@ export interface RevertPlanResult {
   reason?: string;
 }
 
+/**
+ * pending   pom 仍是计划生成时的内容，可以直接 apply
+ * partial   已有若干组落盘，pom 等于某一步落盘后的哈希
+ * applied   全部落盘且落盘记录齐全
+ * stale     计划生成后 pom 被改过，且一项都没落盘 —— 计划只是过期，不是风险，重新生成即可
+ * drift     已有落盘，但 pom 又被改过 —— 再写会覆盖手工改动，必须人工确认
+ */
 export interface CheckPlanResult {
   ok: boolean;
   planId: string;
-  state: 'pending' | 'partial' | 'applied' | 'drift';
+  state: 'pending' | 'partial' | 'applied' | 'stale' | 'drift';
   message: string;
   expectedHash: string;
   actualHash: string;
@@ -1201,6 +1208,21 @@ export function checkUpgradePlan(root: string, planId?: string): CheckPlanResult
         expectedHash: plan.pomHashAfter,
         actualHash,
         appliedCount,
+        total,
+        nextGroup,
+        blocked
+      };
+    }
+    if (steps.length === 0) {
+      // 一项都没落盘：计划只是过期，不存在“覆盖手工改动”的风险，属于可重规划而非阻塞
+      return {
+        ok: false,
+        planId: plan.planId,
+        state: 'stale',
+        message: '计划生成后 pom 被改过（0 项落盘），计划已过期：重新生成计划即可',
+        expectedHash: plan.pomHash,
+        actualHash,
+        appliedCount: 0,
         total,
         nextGroup,
         blocked

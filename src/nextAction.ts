@@ -29,6 +29,7 @@ export type NextState =
   | 'clean'
   | 'no-plan'
   | 'empty-plan'
+  | 'stale'
   | 'drift'
   | 'pending'
   | 'partial'
@@ -302,6 +303,35 @@ function computeNextAction(root: string): NextActionPayload {
         state: check.state,
         appliedCount: 0,
         total: 0,
+        groups
+      },
+      pom: status.pom,
+      scan,
+      policy
+    };
+  }
+
+  if (check.state === 'stale') {
+    // 0 项落盘又改了 pom：计划只是过期。这里给“提示”而不是“阻塞”，
+    // 否则每次打开项目都会看到一条永远消不掉的红色门禁（apply 本来就会被 pomHash 拒绝）。
+    warnings.push({
+      code: 'plan-stale',
+      severity: 'warning',
+      message: check.message,
+      suggestion: 'pom 在计划生成后被改过且尚未落盘：重新生成计划，以当前 pom 为基线；不要回滚已验收的 pom'
+    });
+    return {
+      ...base,
+      state: 'stale',
+      title: `计划 ${plan.planId} 已过期（pom 在生成后被改过）`,
+      action: 'plan',
+      command: `${QC} upgrade plan . --replace`,
+      why: '计划记录的是旧 pom，继续 apply 会被 pomHash 门禁拒绝；重新生成计划只写 plan.json 与 pom.diff，不改 pom',
+      plan: {
+        planId: plan.planId,
+        state: check.state,
+        appliedCount: 0,
+        total: check.total ?? 0,
         groups
       },
       pom: status.pom,

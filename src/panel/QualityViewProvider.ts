@@ -15,6 +15,7 @@ import { EXTERNAL_TOOLS, ExternalTool, installLocation, installPlan, InstallPlan
 import { detectProjectProfile, ProjectProfile, recipeAdvice } from '../projectProfile';
 import { toMarkdown } from '../report';
 import { ScanRunner } from '../scanner';
+import { currentScanInputs, describeInputsChange, sameScanInputs } from '../scanInputs';
 import { discoverWorkspaceProjects } from '../workspaceProjects';
 import { DiscoveredProject, projectForPath } from '../projectDiscovery';
 import { mavenMirrorArgs } from '../maven';
@@ -962,6 +963,34 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       default:
         break;
     }
+  }
+
+  /**
+   * 启动时决定要不要扫描：上次结果登记的输入（pomHash / HEAD / 工作区）没变就复用，
+   * 变了才重扫，并把原因写进日志——不再出现「明明有结果却又全量重扫」的黑盒。
+   */
+  async scanOnStartupIfStale(): Promise<void> {
+    const config = vscode.workspace.getConfiguration('qualityCenter');
+    if (!config.get<boolean>('scanOnStartup', true)) {
+      return;
+    }
+    const root = this.runner.root();
+    if (!root) {
+      return;
+    }
+    const existing = this.runner.result;
+    if (!existing) {
+      this.log('启动扫描：还没有可复用的结果');
+      await this.scanAndPush();
+      return;
+    }
+    const inputs = await currentScanInputs(root);
+    if (sameScanInputs(existing.inputs, inputs)) {
+      this.log('启动扫描跳过：结果仍对应现在的 pom 与工作区');
+      return;
+    }
+    this.log(`启动扫描：${describeInputsChange(existing.inputs, inputs)}`);
+    await this.scanAndPush();
   }
 
   /** force=true 表示用户主动开始，忽略「自动扫描暂停」状态 */
