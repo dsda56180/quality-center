@@ -75,6 +75,10 @@ export interface NextActionPayload {
   action: NextActionKind;
   command: string;
   why: string;
+  /** 下一步是否还必须执行；false 只用于确实无可执行项，仍必须 finalize */
+  mustContinue: boolean;
+  /** 本轮未收尾前不允许把回答当成完成 */
+  mustFinalize: boolean;
   progress?: string;
   plan?: {
     planId: string;
@@ -184,6 +188,8 @@ function computeNextAction(root: string): NextActionPayload {
   const base = {
     schemaVersion: '1' as const,
     generatedAt,
+    mustContinue: true,
+    mustFinalize: true,
     blockers,
     warnings
   };
@@ -471,6 +477,8 @@ function computeNextAction(root: string): NextActionPayload {
       title: `计划 ${plan.planId} 已完成并通过构建`,
       action: 'none',
       command: '',
+      mustContinue: false,
+      mustFinalize: true,
       why: '升级计划全部落盘、门禁通过、复扫已覆盖；只有 eligibleRemaining=0 且没有未接受 P0 风险时才允许 finalize；若本次授权包含静态缺陷/密钥，继续对应阶段，不要直接收尾',
       plan: planInfo,
       pom: status.pom,

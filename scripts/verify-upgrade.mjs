@@ -338,12 +338,14 @@ async function main() {
   check('默认不生成 AGENTS.md', !fs.existsSync(path.join(plainDir, 'AGENTS.md')));
   check('默认不生成根 .mcp.json', !fs.existsSync(path.join(plainDir, '.mcp.json')));
   check('默认仍生成数据目录', fs.existsSync(path.join(plainDir, '.quality-center/upgrade-policy.json')));
+  check('默认生成发布策略', fs.existsSync(path.join(plainDir, '.quality-center/release-policy.json')));
   check('默认自带忽略清单', fs.existsSync(path.join(plainDir, '.quality-center/.gitignore')));
 
   const integrateRun = run(['integrate', dir, '--all', '--fallback']);
   check('integrate 退出码 0', integrateRun.code === 0, integrateRun.err.trim());
   for (const rel of [
     '.quality-center/upgrade-policy.json',
+    '.quality-center/release-policy.json',
     '.quality-center/.gitignore',
     '.quality-center/bin/qc.cjs',
     '.quality-center/skills/quality-center-java-upgrade/SKILL.md',
@@ -449,6 +451,7 @@ async function main() {
     'MCP 工具包含 quality_finalize',
     names.includes('quality_finalize') && names.includes('quality_fix_rollback')
   );
+  check('MCP 工具包含 quality_rule_family', names.includes('quality_rule_family'));
 
   const baselineDigest = {
     generatedAt: new Date().toISOString(),
@@ -558,7 +561,9 @@ async function main() {
     'P0 风险接受后写入 accepted-risks.json 且状态不再是 blocked',
     acceptedRisk.status === 'completed' &&
       acceptedRisk.readiness?.level === 'conditional' &&
-      fs.existsSync(path.join(dir, '.quality-center', 'accepted-risks.json')),
+      fs.existsSync(path.join(dir, '.quality-center', 'accepted-risks.json')) &&
+      fs.existsSync(path.join(dir, '.quality-center', 'risk-audit.jsonl')) &&
+      fs.readFileSync(path.join(dir, '.quality-center', 'risk-audit.jsonl'), 'utf8').includes('"event":"accepted"'),
     JSON.stringify({ status: acceptedRisk.status, readiness: acceptedRisk.readiness })
   );
 
@@ -639,6 +644,101 @@ async function main() {
     JSON.stringify({ current: endpointResult.current, counts: endpointResult.counts })
   );
   fs.rmSync(endpointDir, { recursive: true, force: true });
+
+  // 规则族未决定时不能当完成；拒绝后转人工，才允许收尾但仍为 conditional
+  const familyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qc-family-'));
+  fs.mkdirSync(path.join(familyDir, '.quality-center'), { recursive: true });
+  fs.writeFileSync(
+    path.join(familyDir, '.quality-center', 'issues.json'),
+    JSON.stringify({
+      generatedAt: new Date().toISOString(),
+      issues: [
+        { source: 'spotbugs', severity: 'medium', rule: 'SE_NO_SERIALVERSIONID', message: 'serialVersionUID', file: 'A.java', line: 1 },
+        { source: 'spotbugs', severity: 'medium', rule: 'SE_NO_SERIALVERSIONID', message: 'serialVersionUID', file: 'B.java', line: 1 }
+      ],
+      summary: { total: 2, spotbugs: 2, medium: 2 }
+    }, null, 2),
+    'utf8'
+  );
+  fs.writeFileSync(
+    path.join(familyDir, '.quality-center', 'build-result.json'),
+    JSON.stringify({
+      ok: true,
+      at: new Date().toISOString(),
+      tests: { state: 'executed', total: 3, failures: 0, errors: 0, skipped: 0 }
+    }, null, 2),
+    'utf8'
+  );
+  const familyPendingCall = await client.request('tools/call', {
+    name: 'quality_finalize',
+    arguments: { path: familyDir, eligibleRemaining: 0 }
+  });
+  const familyPending = JSON.parse(familyPendingCall.result?.content?.[0]?.text ?? '{}');
+  check(
+    '规则族未决定时 finalize 拒绝收尾',
+    familyPending.status === 'blocked' && familyPending.counts?.eligibleRemaining === 2 &&
+      Array.isArray(familyPending.completion?.items) &&
+      familyPending.completion.items.some((item) => item.kind === 'rule-family' && item.id === 'serial-version'),
+    JSON.stringify({ status: familyPending.status, counts: familyPending.counts, completion: familyPending.completion })
+  );
+  await client.request('tools/call', {
+    name: 'quality_rule_family',
+    arguments: { path: familyDir, familyId: 'serial-version', status: 'rejected', note: '本轮不改序列化版本' }
+  });
+  const familyRejectedCall = await client.request('tools/call', {
+    name: 'quality_finalize',
+    arguments: { path: familyDir, eligibleRemaining: 0 }
+  });
+  const familyRejected = JSON.parse(familyRejectedCall.result?.content?.[0]?.text ?? '{}');
+  check(
+    '规则族拒绝后转人工，可收尾但只能 conditional',
+    familyRejected.status === 'completed' && familyRejected.readiness?.level === 'conditional' &&
+      familyRejected.counts?.eligibleRemaining === 0 &&
+      familyRejected.completion?.manual === 2 &&
+      fs.existsSync(path.join(familyDir, '.quality-center', 'rule-family-decisions.json')),
+    JSON.stringify({ status: familyRejected.status, readiness: familyRejected.readiness, completion: familyRejected.completion })
+  );
+
+  const policyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qc-policy-'));
+  fs.mkdirSync(path.join(policyDir, '.quality-center'), { recursive: true });
+  fs.writeFileSync(
+    path.join(policyDir, '.quality-center', 'issues.json'),
+    JSON.stringify({ generatedAt: new Date().toISOString(), issues: [], summary: { total: 0 } }, null, 2),
+    'utf8'
+  );
+  fs.writeFileSync(
+    path.join(policyDir, '.quality-center', 'build-result.json'),
+    JSON.stringify({
+      ok: true,
+      at: new Date().toISOString(),
+      tests: { state: 'executed', total: 3, failures: 0, errors: 0, skipped: 0 }
+    }, null, 2),
+    'utf8'
+  );
+  const defaultPolicyCall = await client.request('tools/call', {
+    name: 'quality_finalize',
+    arguments: { path: policyDir, eligibleRemaining: 0 }
+  });
+  const defaultPolicy = JSON.parse(defaultPolicyCall.result?.content?.[0]?.text ?? '{}');
+  fs.writeFileSync(
+    path.join(policyDir, '.quality-center', 'release-policy.json'),
+    JSON.stringify({ minExecutedTests: 2, requireTests: true, maxManualItems: 0 }, null, 2),
+    'utf8'
+  );
+  const customPolicyCall = await client.request('tools/call', {
+    name: 'quality_finalize',
+    arguments: { path: policyDir, eligibleRemaining: 0 }
+  });
+  const customPolicy = JSON.parse(customPolicyCall.result?.content?.[0]?.text ?? '{}');
+  check(
+    '测试门槛由 release-policy.json 决定',
+    defaultPolicy.readiness?.level === 'conditional' &&
+      customPolicy.readiness?.level === 'ready' && customPolicy.releaseReady === true &&
+      customPolicy.runClosed === true,
+    JSON.stringify({ default: defaultPolicy.readiness, custom: customPolicy.readiness })
+  );
+  fs.rmSync(familyDir, { recursive: true, force: true });
+  fs.rmSync(policyDir, { recursive: true, force: true });
 
   // 旧扫描结果不得收尾：否则 AI 改完文件直接 finalize，面板永远看不到复扫
   const issuesPath = path.join(dir, '.quality-center', 'issues.json');

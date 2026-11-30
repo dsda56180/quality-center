@@ -7,6 +7,7 @@
  * 的分类准确率达标后，才允许对 batch-auto 族开启自动写入。
  */
 import type { Issue } from './model';
+import type { RuleFamilyDecision } from './ruleFamilyState';
 
 export type RuleFamilyAction =
   | 'informational'
@@ -34,6 +35,8 @@ export interface RuleFamilySummary {
   reason: string;
   /** 影子模式：先分类、先 dry-run，不自动写 */
   shadow: true;
+  /** 用户对整族的接受/拒绝/人工决定；未决定时为空 */
+  decision?: RuleFamilyDecision;
 }
 
 const STATIC_SOURCES = new Set(['spotbugs', 'qcsec', 'astgrep', 'checkstyle']);
@@ -148,7 +151,10 @@ function findFamily(issue: Issue): RuleFamilyDefinition | undefined {
  * 按规则族聚合静态问题。未知规则保留在 backlog，不猜分类、不自动改；
  * CVE / 密钥不进入规则族统计，它们各自有独立流程。
  */
-export function buildRuleFamilies(issues: Issue[]): RuleFamilySummary[] {
+export function buildRuleFamilies(
+  issues: Issue[],
+  decisions: Record<string, RuleFamilyDecision> = {}
+): RuleFamilySummary[] {
   const counts = new Map<string, { family: RuleFamilyDefinition; count: number; rules: Set<string> }>();
   for (const issue of issues) {
     if (!STATIC_SOURCES.has(issue.source)) {
@@ -173,7 +179,8 @@ export function buildRuleFamilies(issues: Issue[]): RuleFamilySummary[] {
       count,
       rules: [...rules].sort(),
       reason: family.reason,
-      shadow: true as const
+      shadow: true as const,
+      decision: decisions[family.id]
     }))
     .sort((a, b) => b.count - a.count);
 }

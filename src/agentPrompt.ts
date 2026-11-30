@@ -522,12 +522,13 @@ export function buildAgentPrompt(root: string, options: AgentPromptOptions = {})
   lines.push(
     '',
     '完成契约（quality_finalize 前逐项核对）：',
-    '1. eligibleRemaining=0：当前策略下还能继续修的项全部处理完；还有 pending 计划项时不要收尾。',
+    '1. eligibleRemaining=0：插件会把未落盘计划项、未决定的静态规则族一起算进可执行项；不要只信 AI 自己声明的 0。',
     '2. P0 风险必须有风险卡：实际改动、影响面、失败表现、A/B/C 方案、回滚、上线前/后验证；用户明确接受并写入 accepted-risks.json 后才可继续，不得用一句“上线前清缓存”代替。',
     '3. 策略阻塞（待授权间接依赖/跨大版本）、人工判断项、已接受风险都要登记并写清原因；它们不是“继续修”，但也不是“已修复”。',
-    '4. 构建未通过、密钥未轮换、测试未执行时不得给 `ready`；最多 `blocked` 或 `conditional`。用户看到的是发布结论，不是“构建成功”。',
-    '5. 静态规则族（影子模式）：先读 final-report.json 的 `ruleFamilies`；每族只向用户确认一次（数量、规则、样本 diff、影响面）。接受后整族批量处理，拒绝后整族登记 `carryover(kind=manual,target=family:<id>)`，不要逐条追问；未确认前禁止批量写。',
-    '6. 构建检查点：每组 apply 后跑 quality_build；活动中计划自动用 compile，第 3/6/9 组和全部落盘时 package。单 run package 超过 5 次或每组都 package，必须先停下说明原因。'
+    '4. 构建未通过、密钥未轮换、测试未执行时不得给 `ready`；最多 `blocked` 或 `conditional`。测试门槛读 `.quality-center/release-policy.json`，缺省 10 个用例。',
+    '5. 静态规则族（影子模式）：先读 final-report.json 的 `ruleFamilies`；每族只向用户确认一次（数量、规则、样本 diff、影响面）。用户接受/拒绝/转人工后，必须调用 `quality_rule_family` 落盘（accepted/rejected/manual），不要只口头答应；拒绝后整族登记 `carryover(kind=manual,target=family:<id>)`，不要逐条追问；未确认前禁止批量写。',
+    '6. 构建检查点：每组 apply 后跑 quality_build；活动中计划自动用 compile，第 3/6/9 组和全部落盘时 package。单 run 成功 package 超过 5 次或每组都 package，必须先停下说明原因。',
+    '7. 收尾时看 `completion` 与 `scopeCoverage`：授权了 static/code/secrets 但 `status=not-run` 的，不得写成“全部完成”；`status=completed` 只代表本轮收尾，发布结论看 `releaseReady`/`readiness`。'
   );
 
   if (autopilot) {

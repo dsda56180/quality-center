@@ -15,6 +15,8 @@ import {
   buildRuleFamilyBacklog,
   type RuleFamilySummary
 } from './ruleFamilies';
+import { readRuleFamilyDecisions } from './ruleFamilyState';
+import { readReleasePolicy, type ReleasePolicy } from './releasePolicy';
 
 export type RiskLevel = 'P0' | 'P1' | 'P2';
 export type RiskAcceptanceStatus = 'pending' | 'accepted' | 'rejected';
@@ -55,6 +57,10 @@ export interface FinalizeResult {
   ok: boolean;
   /** completed 只代表本轮收尾完成，不代表可上线；发布结论看 readiness */
   status?: 'completed' | 'blocked';
+  /** 本轮 run 是否已收尾；与“可上线”分开表达 */
+  runClosed?: boolean;
+  /** 是否达到发布就绪；等价于 readiness.level === ready */
+  releaseReady?: boolean;
   reason?: string;
   baseline?: { at: string; total: number; bySource: Record<string, number> };
   current?: {
@@ -108,6 +114,29 @@ export interface FinalizeResult {
   /** 静态规则族：第一轮只做影子分类与 dry-run，不自动改 */
   ruleFamilies?: RuleFamilySummary[];
   ruleFamilyBacklog?: { source: string; rules: string[]; count: number }[];
+  /** 可执行项账本：不再只靠 AI 声明的 eligibleRemaining */
+  completion?: {
+    eligibleRemaining: number;
+    manual: number;
+    blocked: number;
+    items: {
+      kind: 'plan' | 'rule-family' | 'scope' | 'secrets' | 'policy' | 'manual';
+      id: string;
+      count: number;
+      status: 'eligible' | 'manual' | 'blocked';
+      reason: string;
+    }[];
+  };
+  /** 本次授权范围的覆盖矩阵；缺阶段或还开着项时不能当作已全面完成 */
+  scopeCoverage?: {
+    scope: string;
+    label: string;
+    authorized: boolean;
+    phaseEntered: boolean;
+    openCount: number;
+    status: 'covered' | 'not-run' | 'manual' | 'blocked';
+  }[];
+  releasePolicy?: ReleasePolicy;
   risks?: RiskItem[];
   readiness?: ReadinessResult;
   evidence?: string[];
@@ -139,6 +168,12 @@ const CARRYOVER_KINDS: CarryoverKind[] = ['failed', 'quarantined', 'unfinished',
 const RISK_LEVELS: RiskLevel[] = ['P0', 'P1', 'P2'];
 const RISK_ACCEPTANCE_STATUS: RiskAcceptanceStatus[] = ['pending', 'accepted', 'rejected'];
 const SOURCES = ['checkstyle', 'gitleaks', 'trivy', 'spotbugs', 'qcsec', 'astgrep'];
+const SCOPE_LABEL: Record<string, string> = {
+  upgrade: '依赖升级',
+  code: '代码与编译',
+  secrets: '密钥与泄露',
+  static: '静态与安全扫描'
+};
 
 function cleanText(value: unknown, max: number): string {
   return typeof value === 'string' ? value.trim().slice(0, max) : '';
@@ -271,11 +306,57 @@ function mergeRisks(root: string, input: RiskItem[] | undefined): RiskItem[] {
 function writeAcceptedRisks(root: string, risks: RiskItem[]): void {
   const accepted = risks.filter((item) => item.acceptance.status === 'accepted');
   const file = path.join(root, '.quality-center', 'accepted-risks.json');
+  let previous: RiskItem[] = [];
+  try {
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as { risks?: RiskItem[] };
+    previous = Array.isArray(raw.risks) ? raw.risks : [];
+  } catch {
+    previous = [];
+  }
   fs.writeFileSync(
     file,
     `${JSON.stringify({ schemaVersion: '1', updatedAt: new Date().toISOString(), risks: accepted }, null, 2)}\n`,
     'utf8'
   );
+  appendRiskAudit(root, previous, accepted);
+}
+
+/** append-only 审计：接受、续期、撤销都留痕；accepted-risks.json 只是当前快照 */
+function appendRiskAudit(root: string, previous: RiskItem[], next: RiskItem[]): void {
+  const file = path.join(root, '.quality-center', 'risk-audit.jsonl');
+  const events: Record<string, unknown>[] = [];
+  const before = new Map(previous.map((item) => [item.riskId, item]));
+  const after = new Map(next.map((item) => [item.riskId, item]));
+  const now = new Date().toISOString();
+  for (const item of next) {
+    const old = before.get(item.riskId);
+    if (
+      !old ||
+      old.acceptance.acceptedBy !== item.acceptance.acceptedBy ||
+      old.acceptance.acceptedAt !== item.acceptance.acceptedAt ||
+      old.acceptance.expiresAt !== item.acceptance.expiresAt ||
+      old.acceptance.mitigation !== item.acceptance.mitigation
+    ) {
+      events.push({
+        at: now,
+        event: old ? 'renewed' : 'accepted',
+        riskId: item.riskId,
+        level: item.level,
+        acceptedBy: item.acceptance.acceptedBy,
+        expiresAt: item.acceptance.expiresAt,
+        mitigation: item.acceptance.mitigation,
+        verification: item.acceptance.verification
+      });
+    }
+  }
+  for (const item of previous) {
+    if (!after.has(item.riskId)) {
+      events.push({ at: now, event: 'revoked', riskId: item.riskId, level: item.level, acceptedBy: item.acceptance.acceptedBy });
+    }
+  }
+  if (events.length > 0) {
+    fs.appendFileSync(file, `${events.map((event) => JSON.stringify(event)).join('\n')}\n`, 'utf8');
+  }
 }
 
 function riskExpiry(risks: RiskItem[]): { expired: string[]; expiring: string[] } {
@@ -567,8 +648,7 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
     options.eligibleRemaining !== undefined && Number.isFinite(Number(options.eligibleRemaining))
       ? Math.max(0, Math.floor(Number(options.eligibleRemaining)))
       : undefined;
-  // 不信任 AI 口头“修完了”：未落盘计划项本身就算可执行项；AI 声明的值只能更严格，不能覆盖未完成计划
-  const eligibleRemaining = Math.max(declaredEligible ?? 0, planPending);
+  // 不信任 AI 口头“修完了”：未落盘计划项和未处理的规则族本身就算可执行项；AI 声明的值只能更严格
   const tests = build?.tests as
     | { state?: string; total?: number; failures?: number; errors?: number; skipped?: number }
     | undefined;
@@ -580,10 +660,149 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
     : blocked.length;
   const manual = reportOnlyTotal + Number(remaining?.secrets ?? 0);
   const acceptedRisk = risks.filter((item) => item.acceptance.status === 'accepted').length;
-  const ruleFamilies = buildRuleFamilies(currentRaw.issues as Issue[]);
+  const familyDecisions = readRuleFamilyDecisions(root);
+  const ruleFamilies = buildRuleFamilies(currentRaw.issues as Issue[], familyDecisions);
   const ruleFamilyBacklog = buildRuleFamilyBacklog(currentRaw.issues as Issue[]);
+  const backlogCount = ruleFamilyBacklog.reduce((sum, item) => sum + item.count, 0);
+  const familyEligible = ruleFamilies
+    .filter(
+      (family) =>
+        family.action !== 'informational' &&
+        family.action !== 'manual' &&
+        family.decision?.status !== 'manual' &&
+        family.decision?.status !== 'rejected'
+    )
+    .reduce((sum, family) => sum + family.count, 0);
+  const familyManual = ruleFamilies
+    .filter(
+      (family) =>
+        family.action === 'manual' ||
+        family.decision?.status === 'manual' ||
+        family.decision?.status === 'rejected'
+    )
+    .reduce((sum, family) => sum + family.count, 0);
+  const eligibleRemaining = Math.max(declaredEligible ?? 0, planPending, familyEligible);
+  const releasePolicy = readReleasePolicy(root);
+  const authorizedScopes = state?.scopes?.length ? state.scopes : ['all'];
+  const expandedScopes = authorizedScopes.includes('all')
+    ? ['upgrade', 'code', 'secrets', 'static']
+    : authorizedScopes.filter((scope) => scope !== 'all');
+  const scopeCoverage = expandedScopes.map((scope) => {
+    const openCount =
+      scope === 'upgrade'
+        ? planPending > 0
+          ? planPending
+          : Number(current.bySource.trivy ?? 0)
+        : scope === 'code'
+          ? Number(current.bySource.checkstyle ?? 0)
+          : scope === 'secrets'
+            ? Number(current.bySource.gitleaks ?? 0)
+            : staticCount;
+    const phaseEntered =
+      scope === 'upgrade'
+        ? Boolean(plan)
+        : scope === 'code'
+          ? (state?.declaredPhases ?? []).includes('fix')
+          : scope === 'static'
+            ? (state?.declaredPhases ?? []).includes('static_fix')
+            : true;
+    const status: NonNullable<FinalizeResult['scopeCoverage']>[number]['status'] =
+      openCount === 0
+        ? 'covered'
+        : scope === 'secrets'
+          ? 'blocked'
+          : phaseEntered
+            ? 'manual'
+            : 'not-run';
+    return {
+      scope,
+      label: SCOPE_LABEL[scope] ?? scope,
+      authorized: true,
+      phaseEntered,
+      openCount,
+      status
+    };
+  });
 
   const readiness: ReadinessResult = { level: 'ready', blockers: [], conditions: [], nextActions: [] };
+  const completionItems: NonNullable<FinalizeResult['completion']>['items'] = [];
+  if (planPending > 0) {
+    completionItems.push({
+      kind: 'plan',
+      id: plan?.planId ? String(plan.planId) : 'current-plan',
+      count: planPending,
+      status: 'eligible',
+      reason: '计划中还有未落盘的候选'
+    });
+  }
+  for (const family of ruleFamilies) {
+    if (family.action === 'informational' || family.count <= 0) {
+      continue;
+    }
+    const manualDecision =
+      family.action === 'manual' ||
+      family.decision?.status === 'manual' ||
+      family.decision?.status === 'rejected';
+    completionItems.push({
+      kind: 'rule-family',
+      id: family.id,
+      count: family.count,
+      status: manualDecision ? 'manual' : 'eligible',
+      reason: manualDecision
+        ? `规则族 ${family.label} 已转人工/被拒绝，不再自动批量处理`
+        : `规则族 ${family.label} 可按族确认后批量处理`
+    });
+  }
+  if (backlogCount > 0) {
+    completionItems.push({
+      kind: 'rule-family',
+      id: 'backlog',
+      count: backlogCount,
+      status: 'manual',
+      reason: 'Top10 之外的规则未归类，先登记人工，不做推断'
+    });
+  }
+  const familyManualTotal = completionItems
+    .filter((item) => item.kind === 'rule-family' && item.status === 'manual')
+    .reduce((sum, item) => sum + item.count, 0);
+  const manualRemainder = Math.max(0, reportOnlyTotal - familyManualTotal);
+  if (manualRemainder > 0) {
+    completionItems.push({
+      kind: 'manual',
+      id: 'static-residual',
+      count: manualRemainder,
+      status: 'manual',
+      reason: '未进入规则族或未归类的人工判断项'
+    });
+  }
+  if (Number(remaining?.secrets ?? 0) > 0) {
+    completionItems.push({
+      kind: 'secrets',
+      id: 'secrets',
+      count: Number(remaining?.secrets ?? 0),
+      status: 'blocked',
+      reason: '密钥泄露必须先轮换并清理历史'
+    });
+  }
+  if (blockedPolicy > 0) {
+    completionItems.push({
+      kind: 'policy',
+      id: 'policy',
+      count: blockedPolicy,
+      status: 'blocked',
+      reason: '间接依赖未授权或跨大版本未确认'
+    });
+  }
+  const completion = {
+    eligibleRemaining,
+    manual: completionItems
+      .filter((item) => item.status === 'manual')
+      .reduce((sum, item) => sum + item.count, 0),
+    blocked: completionItems
+      .filter((item) => item.status === 'blocked')
+      .reduce((sum, item) => sum + item.count, 0),
+    items: completionItems
+  };
   if (eligibleRemaining > 0) {
     readiness.blockers.push(`仍有 ${eligibleRemaining} 个当前策略下可执行项未处理`);
   }
@@ -616,10 +835,17 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
   if (reportOnlyTotal > 0) {
     readiness.conditions.push(`${reportOnlyTotal} 项静态/安全项需人工判断，未纳入自动修复`);
   }
+  for (const scope of scopeCoverage) {
+    if (scope.openCount > 0 && scope.status === 'not-run') {
+      readiness.conditions.push(`授权范围「${scope.label}」尚未进入阶段，仍有 ${scope.openCount} 项未覆盖`);
+    }
+  }
   if (testState !== 'executed') {
     readiness.conditions.push(`测试未实际执行（${testState}），不能证明关键路径可用`);
-  } else if (Number(tests?.total ?? 0) < 10) {
-    readiness.conditions.push(`测试仅 ${Number(tests?.total ?? 0)} 个用例，覆盖不足，最高只能到 conditional`);
+  } else if (Number(tests?.total ?? 0) < releasePolicy.minExecutedTests) {
+    readiness.conditions.push(
+      `测试仅 ${Number(tests?.total ?? 0)} 个用例，低于项目发布策略 ${releasePolicy.minExecutedTests}，最高只能到 conditional`
+    );
   }
   if (readiness.blockers.length > 0) {
     readiness.level = 'blocked';
@@ -647,6 +873,11 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
   if (reportOnlyTotal > 0) {
     readiness.nextActions.push('静态/安全项按来源和严重度分批处理；本轮不再自动改的，登记为人工条件');
   }
+  for (const scope of scopeCoverage) {
+    if (scope.openCount > 0 && scope.status === 'not-run') {
+      readiness.nextActions.push(`先进入「${scope.label}」阶段处理 ${scope.openCount} 项，或在范围决策里明确排除`);
+    }
+  }
   if (readiness.level === 'ready') {
     readiness.nextActions.push('P0=0、构建通过、测试覆盖达标、无人工条件；可以进入发布评审');
   }
@@ -654,6 +885,8 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
   const result: FinalizeResult = {
     ok: readiness.level !== 'blocked',
     status: readiness.level === 'blocked' ? 'blocked' : 'completed',
+    runClosed: true,
+    releaseReady: readiness.level === 'ready',
     reason: readiness.blockers.length > 0 ? readiness.blockers.join('；') : undefined,
     baseline,
     current,
@@ -672,6 +905,9 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
     },
     ruleFamilies,
     ruleFamilyBacklog,
+    completion,
+    scopeCoverage,
+    releasePolicy,
     risks,
     readiness,
     evidence: [
@@ -683,7 +919,9 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
       '.quality-center/events.jsonl',
       '.quality-center/mcp-calls.jsonl',
       '.quality-center/fix-result.json',
-      ...(risks.some((item) => item.acceptance.status === 'accepted') ? ['.quality-center/accepted-risks.json'] : []),
+      '.quality-center/rule-family-decisions.json',
+      '.quality-center/release-policy.json',
+      ...(risks.some((item) => item.acceptance.status === 'accepted') ? ['.quality-center/accepted-risks.json', '.quality-center/risk-audit.jsonl'] : []),
       ...(plan ? [`.quality-center/upgrade/${String(plan.planId)}/plan.json`, `.quality-center/upgrade/${String(plan.planId)}/steps.json`] : [])
     ]
   };
@@ -744,8 +982,36 @@ function renderMarkdown(result: FinalizeResult): string {
       ''
     );
   }
-  lines.push('## 本次修复结果', '');
-  if (!result.baseline) {
+  if (result.completion) {
+    lines.push('## 可执行项账本', '');
+    lines.push(
+      `- 可执行：${result.completion.eligibleRemaining}；人工：${result.completion.manual}；阻断：${result.completion.blocked}`
+    );
+    if (result.completion.items.length > 0) {
+      lines.push('', '| 类型 | 对象 | 数量 | 状态 | 原因 |', '| --- | --- | ---: | --- | --- |');
+      for (const item of result.completion.items) {
+        lines.push(`| ${item.kind} | ${item.id} | ${item.count} | ${item.status} | ${item.reason} |`);
+      }
+    }
+    lines.push('');
+  }
+  if (result.scopeCoverage && result.scopeCoverage.length > 0) {
+    lines.push('## 授权范围覆盖', '');
+    lines.push('| 范围 | 已进阶段 | 未处理 | 状态 |', '| --- | --- | ---: | --- |');
+    for (const scope of result.scopeCoverage) {
+      const statusLabel: Record<string, string> = {
+        covered: '已覆盖',
+        'not-run': '未进入阶段',
+        manual: '人工/未完成',
+        blocked: '阻断'
+      };
+      lines.push(
+        `| ${scope.label} | ${scope.phaseEntered ? '是' : '否'} | ${scope.openCount} | ${statusLabel[scope.status] ?? scope.status} |`
+      );
+    }
+    lines.push('');
+  }
+  lines.push('## 本次修复结果', '');  if (!result.baseline) {
     lines.push('> 没有基线快照：本轮无法给出修复前/后对比，只能给当前计数。');
   } else {
     lines.push(`- 基线：${result.baseline.total} 条（${result.baseline.at}）`);
@@ -783,7 +1049,7 @@ function renderMarkdown(result: FinalizeResult): string {
     lines.push('', '## 静态规则族（影子模式）', '');
     lines.push('> 第一轮只分类和 dry-run，不自动写；连续 2 个 run 分类准确率达标后才允许 batch-auto 族自动改。');
     lines.push('');
-    lines.push('| 规则族 | 数量 | 处理方式 | 为什么 |', '| --- | ---: | --- | --- |');
+    lines.push('| 规则族 | 数量 | 处理方式 | 用户决定 | 为什么 |', '| --- | ---: | --- | --- | --- |');
     for (const family of result.ruleFamilies) {
       const actionLabel: Record<string, string> = {
         informational: '信息项',
@@ -794,7 +1060,7 @@ function renderMarkdown(result: FinalizeResult): string {
         backlog: 'backlog'
       };
       lines.push(
-        `| ${family.label}（${family.id}） | ${family.count} | ${actionLabel[family.action] ?? family.action} | ${family.reason} |`
+        `| ${family.label}（${family.id}） | ${family.count} | ${actionLabel[family.action] ?? family.action} | ${family.decision?.status ?? '未决定'} | ${family.reason} |`
       );
     }
     if (result.ruleFamilyBacklog && result.ruleFamilyBacklog.length > 0) {

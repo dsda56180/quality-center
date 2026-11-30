@@ -36,6 +36,7 @@ import { buildNextAction } from './nextAction';
 import { buildAgentFacts, buildAgentPrompt, type AgentScope } from './agentPrompt';
 import { explainBuildFailure } from './explain';
 import { finalizeRun, type CarryoverItem, type RiskItem } from './finalize';
+import { writeRuleFamilyDecision, type RuleFamilyDecisionStatus } from './ruleFamilyState';
 import {
   beginRun,
   beginTool,
@@ -430,6 +431,22 @@ const TOOLS: ToolDef[] = [
     }
   },
   {
+    name: 'quality_rule_family',
+    description:
+      '记录用户对静态规则族的整族决定：accepted（同意按族批量处理）、rejected（整族不做）、manual（转人工）。写入 .quality-center/rule-family-decisions.json；finalize 会读取，未决定不会被当成已完成。每次只记一族，不要逐条规则追问。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: PATH_PROP,
+        familyId: { type: 'string', description: '规则族 ID，例如 SPOTBUGS_MULTITHREADING_CORRECTNESS' },
+        status: { type: 'string', enum: ['accepted', 'rejected', 'manual'] },
+        decidedBy: { type: 'string', description: '谁做的决定，默认 user' },
+        note: { type: 'string', description: '决策理由或边界，最多 300 字' }
+      },
+      required: ['familyId', 'status']
+    }
+  },
+  {
     name: 'quality_finalize',
     description:
       '收尾验收：插件从固定的基线快照、当前 issues.json、计划 steps、build-result 计算修复前/后与按来源变化，写入 .quality-center/final-report.json / final-report.md。AI 直接转述，不要自己数。完成契约：eligibleRemaining 必须为 0；P0 风险未接受时 status=blocked；构建失败或密钥未清理时也 blocked。收尾时把本轮失败/隔离/未完成/人工项通过 carryover 登记，把高风险改动通过 risks 登记，下一轮会先复盘。',
@@ -589,7 +606,17 @@ async function callTool(name: string, params: Record<string, unknown>): Promise<
         top: typeof params.top === 'number' ? params.top : undefined,
         delta: Boolean(params.delta)
       });
-      return asText({ exitCode: scan.exitCode, seconds: Number(scan.seconds.toFixed(1)), ...digest.body });
+      const run = readRunState(root);
+      const staleJar =
+        run?.phase === 'apply' && run?.build?.gate === 'compile' && only?.some((item) => item === 'trivy');
+      return asText({
+        exitCode: scan.exitCode,
+        seconds: Number(scan.seconds.toFixed(1)),
+        ...digest.body,
+        ...(staleJar
+          ? { freshnessWarning: '刚做的是 compile；Trivy 可能读旧 jar。需要验收 CVE 时先 quality_build（package）再复扫。' }
+          : {})
+      });
     }
     case 'quality_build': {
       const timeoutSec = typeof params.timeoutSec === 'number' ? params.timeoutSec : undefined;
@@ -1054,6 +1081,29 @@ async function callTool(name: string, params: Record<string, unknown>): Promise<
         { phase }
       );
       return asText({ ok: true, phase, runId: state?.runId, nextStep: '继续执行该阶段动作，不要只改状态不干活' });
+    }
+    case 'quality_rule_family': {
+      const familyId = typeof params.familyId === 'string' ? params.familyId.trim() : '';
+      const status = params.status as RuleFamilyDecisionStatus;
+      if (!familyId || !['accepted', 'rejected', 'manual'].includes(status)) {
+        return asText({ error: 'familyId 和 status（accepted/rejected/manual）必填' }, true);
+      }
+      const decisions = writeRuleFamilyDecision(root, familyId, status, {
+        decidedBy: typeof params.decidedBy === 'string' ? params.decidedBy : 'user',
+        note: typeof params.note === 'string' ? params.note : undefined
+      });
+      return asText({
+        ok: true,
+        familyId,
+        status,
+        decidedAt: decisions[familyId]?.decidedAt,
+        nextStep:
+          status === 'accepted'
+            ? '按该族批量处理；每批仍要看 diff 与扫描复核'
+            : status === 'manual'
+              ? '登记为人工条件，不再自动批量改'
+              : '该族不再处理；finalize 会把它列为人工/已拒绝'
+      });
     }
     case 'quality_finalize': {
       const result = finalizeRun(root, {

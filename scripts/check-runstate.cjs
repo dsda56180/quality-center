@@ -48,9 +48,16 @@ try {
   const resumed = rs.beginRun(root, 'autopilot', { phase: 'fix' });
   const activePlanResume = resumed.runId === runIdBeforeResume && resumed.planId === 'up-resume-test';
 
-  const checks = { delegatedKeepsRunning, buildRestoresPhase, conciseError, activePlanResume };
+  // 失败的 package 不占成功 package 配额；只有 ok=true 且 gate=package 才累加
+  rs.recordBuild(root, { ok: false, gate: 'package' });
+  const afterFailedPackage = rs.readRunState(root).packageBuilds;
+  rs.recordBuild(root, { ok: true, gate: 'package' });
+  const afterOkPackage = rs.readRunState(root).packageBuilds;
+  const failedPackageNotCounted = afterFailedPackage === 0 && afterOkPackage === 1;
+
+  const checks = { delegatedKeepsRunning, buildRestoresPhase, conciseError, activePlanResume, failedPackageNotCounted };
   console.log(checks, state);
-  if (!delegatedKeepsRunning || !buildRestoresPhase || !conciseError || !activePlanResume) {
+  if (!delegatedKeepsRunning || !buildRestoresPhase || !conciseError || !activePlanResume || !failedPackageNotCounted) {
     process.exit(1);
   }
 } finally {

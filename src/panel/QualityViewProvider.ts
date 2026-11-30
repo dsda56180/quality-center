@@ -328,6 +328,23 @@ function readFinalSummary(
       planApplied: plan.applied !== undefined ? Number(plan.applied) : undefined,
       planTotal: plan.total !== undefined ? Number(plan.total) : undefined,
       status: raw.status === 'blocked' ? 'blocked' : raw.status === 'completed' ? 'completed' : undefined,
+      runClosed: raw.runClosed === true,
+      releaseReady: raw.releaseReady === true,
+      completion: raw.completion && typeof raw.completion === 'object'
+        ? {
+            eligibleRemaining: Number(raw.completion.eligibleRemaining ?? 0),
+            manual: Number(raw.completion.manual ?? 0),
+            blocked: Number(raw.completion.blocked ?? 0)
+          }
+        : undefined,
+      scopeNotRun: Array.isArray(raw.scopeCoverage)
+        ? raw.scopeCoverage
+            .filter((item: Record<string, any>) => item.status === 'not-run' && Number(item.openCount ?? 0) > 0)
+            .map((item: Record<string, any>) => ({
+              label: String(item.label ?? item.scope ?? ''),
+              openCount: Number(item.openCount ?? 0)
+            }))
+        : undefined,
       currentInformational:
         current.informational !== undefined ? Number(current.informational) : undefined,
       currentEffective: current.effectiveTotal !== undefined ? Number(current.effectiveTotal) : undefined,

@@ -484,7 +484,7 @@ export function recordBuild(
     return;
   }
   const packageBuilds =
-    Number(state.packageBuilds ?? 0) + (detail.gate === 'package' ? 1 : 0);
+    Number(state.packageBuilds ?? 0) + (detail.ok && detail.gate === 'package' ? 1 : 0);
   patchRun(
     root,
     {

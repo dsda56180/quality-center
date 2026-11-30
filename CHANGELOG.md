@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.31.1
+
+- 规则族决定持久化：新增 `quality_rule_family` 工具与 `.quality-center/rule-family-decisions.json`，支持整族 `accepted/rejected/manual`；`finalize` 读取决定，未决定的族仍计入可执行项，拒绝后转人工并允许收尾（`conditional`）
+- 可执行项账本：`final-report.json` 增加 `completion`，把未落盘计划、静态规则族、backlog、密钥/策略阻断逐项列出；`eligibleRemaining` 取“AI 声明 / 计划剩余 / 未决定规则族”三者最大值，不再只信单一数字
+- 授权范围覆盖矩阵：`scopeCoverage` 显示 upgrade/code/secrets/static 是否已进入阶段、还有多少项未处理；未进入阶段的授权范围只作为条件项，不冒充已完成
+- 项目级发布策略：新增 `.quality-center/release-policy.json`（`minExecutedTests` / `requireTests` / `maxManualItems`），`integrate` 生成默认文件；测试门槛不再硬编码为 10
+- 风险审计：`accepted-risks.json` 仍为当前快照，新增 append-only `.quality-center/risk-audit.jsonl`，记录接受、续期、撤销；风险事件与当前快照分离
+- 收尾语义拆分：`status=completed` 只表示本轮 run 收尾，另给 `runClosed` 与 `releaseReady`；面板同步显示“本轮收尾/发布就绪”，避免把“收尾完成”读成“可上线”
+- 构建计数修正：`packageBuilds` 只统计 `ok=true && gate=package`，失败 package 不再消耗成功配额；`quality_scan` 在 apply 阶段仅 compile 后扫 Trivy 时返回 `freshnessWarning`，提示可能读旧 jar
+- 验证：`verify:runstate` 增加失败 package 不计数断言；`verify:upgrade` 增加规则族未决定/拒绝、发布策略、风险审计、`quality_rule_family` 工具与 integrate 默认发布策略断言；`npm run verify:all` 161 通过
+
 ## 0.31.0
 
 - 计划状态拆成 `stale` 与 `drift`：pom 在计划生成后被改过但 **0 项落盘** 时判 `stale`（计划过期），只给一条警告 + “重新生成计划（`--replace`）”，不再作为永久阻塞；已有落盘后再手改 pom 仍判 `drift`，继续拦写入与构建

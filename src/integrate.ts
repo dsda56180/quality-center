@@ -37,6 +37,7 @@ export interface IntegrateResult {
 
 const SKILL_REL = path.join('.quality-center', 'skills', 'quality-center-java-upgrade', 'SKILL.md');
 const POLICY_REL = path.join('.quality-center', 'upgrade-policy.json');
+const RELEASE_POLICY_REL = path.join('.quality-center', 'release-policy.json');
 const CLI_REL = path.join('.quality-center', 'bin', 'qc.cjs');
 
 const BEGIN = '<!-- quality-center:begin (generated, do not edit inside) -->';
@@ -84,6 +85,7 @@ const NESTED_GITIGNORE = [
   '',
   '# 需要提交的内容（显式放行）',
   '!upgrade-policy.json',
+  '!release-policy.json',
   '!bin/',
   '!bin/**',
   '!skills/',
@@ -345,6 +347,15 @@ export function integrate(root: string, options: IntegrateOptions): IntegrateRes
     record(policyFile, 'created');
     notes.push('已写入默认策略：请按项目实际约束调整 frameworkTargets / forbiddenPackages / buildGate');
   }
+
+  record(
+    path.join(root, RELEASE_POLICY_REL),
+    writeManaged(
+      path.join(root, RELEASE_POLICY_REL),
+      `${JSON.stringify({ minExecutedTests: 10, requireTests: true, maxManualItems: 0 }, null, 2)}\n`,
+      check
+    )
+  );
 
   record(path.join(root, CLI_REL), writeManaged(path.join(root, CLI_REL), LAUNCHER_CJS, check));
   record(path.join(root, '.quality-center', 'bin', 'qc.cmd'), writeManaged(path.join(root, '.quality-center', 'bin', 'qc.cmd'), LAUNCHER_CMD, check));

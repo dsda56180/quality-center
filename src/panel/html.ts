@@ -128,6 +128,14 @@ export interface Snapshot {
     totalChange: number;
     /** completed 只代表本轮收尾完成；发布结论看 readiness */
     status?: 'completed' | 'blocked';
+    runClosed?: boolean;
+    releaseReady?: boolean;
+    completion?: {
+      eligibleRemaining: number;
+      manual: number;
+      blocked: number;
+    };
+    scopeNotRun?: { label: string; openCount: number }[];
     currentInformational?: number;
     currentEffective?: number;
     counts?: {
@@ -1986,6 +1994,13 @@ export function getHtml(nonce: string): string {
         countsLine = '<div class="wz-result-why">可执行项 ' + f.counts.eligibleRemaining +
           ' · 策略阻塞 ' + f.counts.blockedPolicy + ' · 人工判断 ' + f.counts.manual +
           ' · 已接受风险 ' + f.counts.acceptedRisk + '</div>';
+        if (f.scopeNotRun && f.scopeNotRun.length) {
+          countsLine += '<div class="wz-result-why">未进阶段：' +
+            f.scopeNotRun.map(function (item) { return item.label + ' ' + item.openCount + ' 项'; }).join('；') +
+            '</div>';
+        }
+        countsLine += '<div class="wz-result-why">本轮收尾：' + (f.runClosed ? '已收尾' : '未收尾') +
+          ' · 发布就绪：' + (f.releaseReady ? '是' : '否') + '</div>';
       }
       var readinessHtml = '';
       if (f.readiness) {
