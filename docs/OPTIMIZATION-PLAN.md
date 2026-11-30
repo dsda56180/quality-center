@@ -611,7 +611,7 @@
 - **T14 计划生命周期**：`index.json` 新增 `active/eligible/blocked/total/supersededAt/supersededBy`；新计划落盘后给旧活动计划写 `superseded.json`，索引状态优先级为 `reverted → superseded → applied → partial → pending`；读取/复用排除 superseded；面板只铺开活动计划 + 最近 2 个，其余折叠，旧计划 log/revert 仍可读。
 - **T18 复用可见化**：扫描卡显示“结果 HH:mm:ss · 输入未变（复用）”或“重扫中：pom.xml 在扫描后被改过 / 源文件有改动 / 源文件数量变化”；非 git 仓库用 `pomHash + 源文件最大 mtime + 文件数` 兜底，不再只能靠日志判断。
 - **验证**：`verify:upgrade` 新增 counts 同源、next 分母、stale/drift diffSummary、rebase、active/superseded、非 git mtime 兜底、MCP rebasePlanId 与 status eligible/blocked 断言，180 通过 0 失败；`verify:panel` 新增 `planHistory/planEligibleDenominator/planDiffCard/scanInputNote`，全部 true；`npm run verify:all` 全绿。
-- **未完成的真实项目复核**：上述断言使用临时合成项目；`nfdh-sms-backend-qcverify-20261125-v3` 尚未用 0.32.0 复扫，T17 的真实“22 候选 / 17 skipped / 5 可执行”、T15 的 Boot/guava/dependencyManagement 三类差异、T14 的 17 个旧计划迁移仍需在验证项目上跑一次后才能标“真实项目验收通过”。
+- **真实项目复核（已完成）**：`nfdh-sms-backend-qcverify-20261125-v3` 已用 0.32.0 完整复扫，495 项、六类扫描 `errors=[]`；真实 T17 为 `total 39 / eligible 22 / blocked 17 / pendingConfirm 5`，文档旧示例 `0/5` 已更正为 `0/22` 口径；T15 前 3 条为 Boot `2.4.2→2.7.18`、新增 `<dependencyManagement>`、`guava.version=33.7.2-jre`；T14 真实索引 17 个计划收敛为 active 1、superseded 14，stale 分支 history 17 条；旧索引无生命周期字段时由 `nextAction` 只读回填最新 pending/partial 为 active。修复见 `3c0dc0c`、`0cdd1d1`、`f25dc44`，`npm run verify:all` 183 通过 0 失败。最新 VSIX SHA256 `81F1C0E5...`，已安装到 Trae CN 并自动重启。
 
 ### 15.3 波次与串并行编排
 

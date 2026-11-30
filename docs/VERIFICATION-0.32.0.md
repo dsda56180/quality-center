@@ -73,10 +73,23 @@ node -e "const {refreshUpgradeIndex}=require('./out/upgradeEvents.js');console.l
 | 缺口 | 复确认结论 | 证据 |
 | --- | --- | --- |
 | 1. 多计划 active | **已修复** | `upgradeEvents.ts:335` 改为 `active = 未回滚 && 未替代 && (pending || partial)`；`:361-371` 对旧索引多 pending/partial 只保留最新一支。真实项目 `1/17 active`（`up-20261127-174138`）；合成两个 `applied` 计划后两者 `active=false`，不再计入“活动” |
-| 2. 旧索引无 `active` 不回填 | **仍成立** | `readUpgradeIndex()` 仍是纯读（`:385-387`）；把副本 `index.json` 的 `active/superseded*` 全剥离（等价 0.31.x 索引）后，`next.plan.history` 每项 `active` 为 `undefined`，面板 `activeRows=0`，当前计划不标“当前”。刷新只在 `create/reuse/rebase/apply/revert` 写路径触发，只读面板不会自愈 |
-| 3. stale/drift 无 history | **已修复**（`0cdd1d1`，15:01） | `planHistory` 从 `planInfo` 上提到分支外并挂到 empty-plan/stale/drift；`verify-upgrade.mjs` 新增“stale 仍带计划历史”断言。真实 stale 计划 `history` 17 条、active 1 条；`npm run verify:all` 182 通过 0 失败 |
+| 2. 旧索引无 `active` 不回填 | **已修复**（`f25dc44`，15:10） | `nextAction.ts` 的 `planHistory` 在索引没有 `active/superseded` 标记时，按 `createdAt` 取最新的 pending/partial 作为只读回填的 active；真实项目副本剥离全部生命周期字段后，`next.plan.history` 17 条、active 1 条，面板不再空白 |
+| 3. stale/drift 无 history | **已修复**（`0cdd1d1`，15:01） | `planHistory` 从 `planInfo` 上提到分支外并挂到 empty-plan/stale/drift；`verify-upgrade.mjs` 新增“stale 仍带计划历史”断言。真实 stale 计划 `history` 17 条、active 1 条；`npm run verify:all` 183 通过 0 失败 |
+| 4. T17 `pendingConfirm` 未单列 | **已修复**（`f25dc44`，15:10） | `status.upgradePlan` 增 `pendingConfirm`，面板 meta 显示“5 需跨版本确认”；真实 status 输出 `total 39 / eligible 22 / blocked 17 / pendingConfirm 5`，`0/22` 与 `0/5` 的口径差异保留为文档更正说明 |
 
 补充更正：首轮“15/17 active”结论基于 `e3cf218` 的旧构建，现已被 `3c0dc0c` 推翻；真实项目索引也在 14:55 被一次写路径刷新为 `superseded 14 / reverted 2 / pending 1`。
 
-仍未变化：T17 真实数字 `0/22 可执行（17 阻塞 / 5 需确认）` 与文档 `0/5` 仍不符，`pendingConfirm` 未进面板；发布状态仍停在 `0.28.21`，Trae CN 仍未装 0.32.0。
+仍未变化：发布状态仍停在 `0.28.21`（无 `v0.32.0` tag/Release，Open VSX latest 未更新），本批只完成本地构建与安装，不等于正式发版。
+
+## 安装、重启与真实项目复扫（2026-11-30 15:06）
+
+- 最新构建：`quality-center-0.32.0.vsix`，15.27 MB，SHA256 `81F1C0E57E013D65FC4A01A5B6557979E3F1D08DDB75837CD48F5928BF5CD35C`，包含 `3c0dc0c`、`0cdd1d1`、`f25dc44`。
+- Trae CN 已通过 `node scripts/install.mjs --restart` 安装并自动重启；进程启动于 15:06:40，扩展目录 `dsda56180.quality-center-0.32.0` 的 `out/upgradeEvents.js`、`out/nextAction.js`、`out/status.js` 均含最新修复标记。
+- 真实项目 `nfdh-sms-backend-qcverify-20261125-v3` 完整复扫：`495` 项，critical 8 / high 97 / medium 288 / low 102；checkstyle 0、gitleaks 8、trivy 110、spotbugs 338、qcsec 20、astgrep 19；`errors=[]`。CLI 退出码 1 是 `--fail-on` 阈值触发，不是扫描失败。
+- 复扫输入：`pomHash=sha256:5905faa0...`、`sourceFileCount=236`、`sourceMaxMtime=1796021049241`、`gitHead=9d4abfea...`。
+- 真实计划仍为旧 schema：`up-20261127-174138`，`total 39 / eligible 22 / blocked 17 / pendingConfirm 5`；计划期望 `pomHash=sha256:19bc9a19...`，实际 `sha256:5905faa0...`，`applied 0`、`stale`。
+- 真实 T15 前 3 条：Spring Boot `2.4.2→2.7.18`、新增 `<dependencyManagement>`、`guava.version=33.7.2-jre`。
+- 真实 T14：17 个计划中 active 仅 `up-20261127-174138`，superseded 14；stale `next.plan.history` 17 条。
+- 边界：真实项目只做复扫与计划检查，未跑构建门禁、apply、finalize；59 个未提交文件仍在工作区，Redis 改动未上线。
+
 
