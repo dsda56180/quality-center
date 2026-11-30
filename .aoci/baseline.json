@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-30T02:13:55Z",
-  "updated_at": "2026-11-30T06:15:38Z",
+  "updated_at": "2026-11-30T07:11:46Z",
   "files": {
     ".gitattributes": {
       "role": "index",
@@ -59,9 +59,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "b15cfe924caba785feccdd430f9a5bb16830721612ca193b6acdcfb1fcb4c876",
-      "size": 55271,
-      "normalized_sha256": "b15cfe924caba785feccdd430f9a5bb16830721612ca193b6acdcfb1fcb4c876"
+      "sha256": "90729c9a8f537110bc6aa31c38075a9b3767bc3b99f77e448acc1a5be956477c",
+      "size": 56214,
+      "normalized_sha256": "90729c9a8f537110bc6aa31c38075a9b3767bc3b99f77e448acc1a5be956477c"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -77,21 +77,27 @@
     },
     "docs/OPTIMIZATION-PLAN.md": {
       "role": "index",
-      "sha256": "67a512318069a02bc2b481f48b17829c210951ccf8b8f3c4ca3947f2155ba650",
-      "size": 54002,
-      "normalized_sha256": "67a512318069a02bc2b481f48b17829c210951ccf8b8f3c4ca3947f2155ba650"
+      "sha256": "87755f4ae76761456488637017c7d3f5e334b1fdecdfc80d9e4db7d7938fffd3",
+      "size": 54372,
+      "normalized_sha256": "87755f4ae76761456488637017c7d3f5e334b1fdecdfc80d9e4db7d7938fffd3"
     },
     "docs/PROJECT-STATUS.md": {
       "role": "index",
-      "sha256": "e13cf3374bc3a7dfb128410a25cada41b26d09e0ab0faf6b1adbaa52a2f75e78",
-      "size": 29641,
-      "normalized_sha256": "e13cf3374bc3a7dfb128410a25cada41b26d09e0ab0faf6b1adbaa52a2f75e78"
+      "sha256": "1d8dad599cc588d5b7b4b06dc2ecfbd40de60b7b152097852eba534d1103b49e",
+      "size": 29761,
+      "normalized_sha256": "1d8dad599cc588d5b7b4b06dc2ecfbd40de60b7b152097852eba534d1103b49e"
     },
     "docs/RULES.md": {
       "role": "index",
       "sha256": "f706e9483dd9ad1c2974259f8d458a94f50c4fd1cf3a646a273c7afcc6f799f8",
       "size": 21918,
       "normalized_sha256": "f706e9483dd9ad1c2974259f8d458a94f50c4fd1cf3a646a273c7afcc6f799f8"
+    },
+    "docs/VERIFICATION-0.32.0.md": {
+      "role": "index",
+      "sha256": "bc03842b8f113e18ca7450d32bcdf049620bcd8d144271e2c76f28008cf4e146",
+      "size": 8717,
+      "normalized_sha256": "bc03842b8f113e18ca7450d32bcdf049620bcd8d144271e2c76f28008cf4e146"
     },
     "docs/risk-cards/R-REDIS-SERIALIZER-01.md": {
       "role": "index",
@@ -485,9 +491,9 @@
     },
     "out/nextAction.js.map": {
       "role": "observe",
-      "sha256": "2185153d97b6b202f62b31dd0ba7ebf6d1770c448fc0c38dbc6976df70d592cb",
-      "size": 21068,
-      "normalized_sha256": "2185153d97b6b202f62b31dd0ba7ebf6d1770c448fc0c38dbc6976df70d592cb"
+      "sha256": "88aebfac3d78906a43dc0ea2c06eed66f2a4e9383ca0a5fb385dd8589358beaf",
+      "size": 21774,
+      "normalized_sha256": "88aebfac3d78906a43dc0ea2c06eed66f2a4e9383ca0a5fb385dd8589358beaf"
     },
     "out/panel/QualityViewProvider.js.map": {
       "role": "observe",
@@ -509,9 +515,9 @@
     },
     "out/panel/html.js.map": {
       "role": "observe",
-      "sha256": "306cb52cff1133d7cd4315655101dcc98e2f89120e20a6c4cf4eeb5c0b30c833",
-      "size": 3321,
-      "normalized_sha256": "306cb52cff1133d7cd4315655101dcc98e2f89120e20a6c4cf4eeb5c0b30c833"
+      "sha256": "df302b1d2a103c2bbe56dba7f29406d502b4ffe5908b2b21762d82cfdac9beaf",
+      "size": 3323,
+      "normalized_sha256": "df302b1d2a103c2bbe56dba7f29406d502b4ffe5908b2b21762d82cfdac9beaf"
     },
     "out/panel/skippedPreview.js.map": {
       "role": "observe",
@@ -653,9 +659,9 @@
     },
     "out/status.js.map": {
       "role": "observe",
-      "sha256": "c1dca5c82d10dd7994b3db1788d5aeae330c6ec69174a221e7ae0defd4aad429",
-      "size": 4180,
-      "normalized_sha256": "c1dca5c82d10dd7994b3db1788d5aeae330c6ec69174a221e7ae0defd4aad429"
+      "sha256": "72e01dca214d97d2769c4ccd79a7665d08f00482039b23ce417d378c8dff9e95",
+      "size": 4343,
+      "normalized_sha256": "72e01dca214d97d2769c4ccd79a7665d08f00482039b23ce417d378c8dff9e95"
     },
     "out/suggest.js.map": {
       "role": "observe",
@@ -671,15 +677,15 @@
     },
     "out/upgradeEvents.js.map": {
       "role": "observe",
-      "sha256": "11fb0e558f09b8c768f8458d73a2e534bfc0ed96699e98fa6b26c09f64ef9032",
-      "size": 8505,
-      "normalized_sha256": "11fb0e558f09b8c768f8458d73a2e534bfc0ed96699e98fa6b26c09f64ef9032"
+      "sha256": "1de9d526c1617a296367669fe5d95cfaa5e64e4f1f823bbe2ee155cbe2748742",
+      "size": 9170,
+      "normalized_sha256": "1de9d526c1617a296367669fe5d95cfaa5e64e4f1f823bbe2ee155cbe2748742"
     },
     "out/upgradePlanFile.js.map": {
       "role": "observe",
-      "sha256": "64b99bb6072f92170243d707c22333b37be9c858f8e41c475813b2c5f8e47bb9",
-      "size": 46085,
-      "normalized_sha256": "64b99bb6072f92170243d707c22333b37be9c858f8e41c475813b2c5f8e47bb9"
+      "sha256": "443d5a9479ad971b1be2c10225219a6e3c3b04d7a62968a20202abaf5f835305",
+      "size": 47916,
+      "normalized_sha256": "443d5a9479ad971b1be2c10225219a6e3c3b04d7a62968a20202abaf5f835305"
     },
     "out/upgradePolicy.js.map": {
       "role": "observe",
@@ -809,9 +815,9 @@
     },
     "scripts/verify-upgrade.mjs": {
       "role": "index",
-      "sha256": "80aa6505cc84176f6353be7c3b7086f222014427862434593abb471c7aa7057f",
-      "size": 67068,
-      "normalized_sha256": "51fa748df555c0cfd0af14c9b234c88eb7a10e8f854fe87e99f6d95abfabe6f6"
+      "sha256": "5273b8f991ef71f9209007c3191f3cde5cbf95d5542b267700075808a62fbb78",
+      "size": 68262,
+      "normalized_sha256": "11bd5efe5616969ba484778d00513bc1b4b2837d9896ddbe13ac76a115fa8fee"
     },
     "skills/README.md": {
       "role": "index",
@@ -989,9 +995,9 @@
     },
     "src/nextAction.ts": {
       "role": "index",
-      "sha256": "1989dee5fe8c557669305d373e65c463ebc5e44f08d6e8156f0ef34b5cd4f8f8",
-      "size": 32035,
-      "normalized_sha256": "14940ec10b735a630103407ba337aae093a9cf9677dcbdb0ba78e0515eca8d39"
+      "sha256": "ab1576a072c7245a24ee6758855f4becf14ecbe58057ee2e286011d86c307ae5",
+      "size": 32659,
+      "normalized_sha256": "0ede864281b77ba0bbf81260c2390a54d53df2e1c438cb14efa943552fedff6b"
     },
     "src/panel/QualityViewProvider.ts": {
       "role": "index",
@@ -1013,9 +1019,9 @@
     },
     "src/panel/html.ts": {
       "role": "index",
-      "sha256": "475bfdf919e31fc3716080b9d79e8d0f26d659233a517f5c286bccffe8d65f22",
-      "size": 172000,
-      "normalized_sha256": "475bfdf919e31fc3716080b9d79e8d0f26d659233a517f5c286bccffe8d65f22"
+      "sha256": "85e32f02ae0ab4335940d67f8ecebea2b807b0e91bbc7a7b525ef87a70df3c48",
+      "size": 172158,
+      "normalized_sha256": "85e32f02ae0ab4335940d67f8ecebea2b807b0e91bbc7a7b525ef87a70df3c48"
     },
     "src/panel/skippedPreview.ts": {
       "role": "index",
@@ -1157,9 +1163,9 @@
     },
     "src/status.ts": {
       "role": "index",
-      "sha256": "3436a33af160469de4002b06a4b2fe709b0320bbdd146ab9a315a10487a139ce",
-      "size": 5251,
-      "normalized_sha256": "3436a33af160469de4002b06a4b2fe709b0320bbdd146ab9a315a10487a139ce"
+      "sha256": "4c4ee52708ab393d4fbb95a51b69f5f629870836641474d673290fe15192aee0",
+      "size": 5400,
+      "normalized_sha256": "4c4ee52708ab393d4fbb95a51b69f5f629870836641474d673290fe15192aee0"
     },
     "src/suggest.ts": {
       "role": "index",
@@ -1175,15 +1181,15 @@
     },
     "src/upgradeEvents.ts": {
       "role": "index",
-      "sha256": "7ee8ba3437af42336a4dd5d87580662282dfbd00f5f37b6716be1676f7ca01e8",
-      "size": 11576,
-      "normalized_sha256": "7ee8ba3437af42336a4dd5d87580662282dfbd00f5f37b6716be1676f7ca01e8"
+      "sha256": "4232ec69566f954af74104c38793bf21a4aef018d50f48d87be7e3d5c9af328a",
+      "size": 12316,
+      "normalized_sha256": "4232ec69566f954af74104c38793bf21a4aef018d50f48d87be7e3d5c9af328a"
     },
     "src/upgradePlanFile.ts": {
       "role": "index",
-      "sha256": "ee4bfe8cd3e9e03e48ad71820e25111bfbac97db13e1c9715e6388b0b127c2ac",
-      "size": 52481,
-      "normalized_sha256": "3f4fb06c63cceeb8e6ca4b9a2310b62c7c838779495fe8dc762beda2f8cd3fcf"
+      "sha256": "f1b5a963190c457990b8d44471dd62551da84e8afcd11b4c967963f06e1d1aaa",
+      "size": 54337,
+      "normalized_sha256": "01e6752d8a8986db27f0360ebe2a3fd2af41bbc251a22281dca2fb40397ee333"
     },
     "src/upgradePolicy.ts": {
       "role": "index",
