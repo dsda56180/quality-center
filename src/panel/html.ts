@@ -1837,7 +1837,8 @@ export function getHtml(nonce: string): string {
       // 上一轮已折叠为历史，首屏不再解释两轮关系，避免重复
       purpose = '';
     } else if (n.state === 'stale' && n.action === 'plan') {
-      purpose = 'pom 在计划生成后被改过，当前计划已过期；重新生成计划只写计划文件，不改 pom。';
+      // 警告卡已经写清“为什么过期、怎么处理”，这里不再重复一句同样的话
+      purpose = '';
     } else if (n.action === 'plan') {
       purpose = upgradeFlow
         ? '只显示依赖升级相关内容；先看提醒和待决定项，再生成计划。'
@@ -2268,7 +2269,7 @@ export function getHtml(nonce: string): string {
         : '修复正在执行，修改类操作暂不可用；完成后自动恢复。') + '</div>'
       : '';
     var writeKeys = {
-      scan: 1, createPlan: 1, upgradeNext: 1, buildGate: 1, revertPlan: 1,
+      scan: 1, createPlan: 1, rebasePlan: 1, upgradeNext: 1, buildGate: 1, revertPlan: 1,
       fixAll: 1, deepFix: 1, upgradeDeps: 1, openPolicy: 1, 'install-mvn': 1
     };
     function btn(key, text, primary, extraClass, disabled) {
@@ -2280,6 +2281,7 @@ export function getHtml(nonce: string): string {
         ' data-wz="' + key + '">' + esc(text) + '</button>';
     }
     var scopeBar = '';
+    var planStale = !!(n && n.state === 'stale' && n.plan);
     if (hasData) {
       // 范围选择决定“允许 AI 碰哪些类别”；这里再把类别里的真实可执行量拆开，避免全选被当成全修
       var staticAutoCount = (state.issues || []).filter(function (item) {
@@ -2361,12 +2363,14 @@ export function getHtml(nonce: string): string {
       scopeBar = '<div class="wz-ai"><div class="wz-scope-row">' +
         '<button id="scopeCopyBtn" class="wz-scope-run" data-wz="copyScopes"' +
         (validPick.length && (initialTotals.auto || initialTotals.ai) ? '' : ' disabled') +
-        ' title="' + esc(initialTotals.auto || initialTotals.ai
+        ' title="' + esc((planStale
+          ? '当前计划已过期：点击后先按当前 pom 升级计划（保留原目标版本），再把新计划交给 AI；'
+          : '') + (initialTotals.auto || initialTotals.ai
           ? '按当前范围给 AI：' + (initialTotals.auto ? '预计自动写入 ' + initialTotals.auto + ' 项；' : '') +
             (initialTotals.ai ? '静态缺陷可逐条尝试，AI 先给 diff，确认后才写入；' : '') +
             initialTotals.confirm + ' 项需确认，' + initialTotals.report + ' 项只报告' +
             (initialTotals.auth ? '，另有 ' + initialTotals.auth + ' 项待授权' : '')
-          : '当前范围没有可自动写入项；密钥只能报告位置，需先人工轮换') + '">AI 处理</button>' +
+          : '当前范围没有可自动写入项；密钥只能报告位置，需先人工轮换')) + '">AI 处理</button>' +
         '<details class="wz-scope-picker"><summary><span class="pick-label">范围</span>' +
         '<span id="scopePickSummary">' + pickText + '</span>' +
         '<span class="wz-scope-caret" aria-hidden="true"></span></summary>' +
@@ -2511,9 +2515,14 @@ export function getHtml(nonce: string): string {
     if (crossLineCount && n.plan && n.plan.nextGroup !== 'cross-line' && primaryHint) {
       primaryHint += ' 另有 ' + crossLineCount + ' 项跨大版本待确认，执行到该组前会停。';
     }
-    // 当前计划把 AI 范围处理作为主入口；手动写入降为“其他操作”，不再抢蓝色主按钮
+    // 计划过期时不能再拿旧计划继续写：把“升级计划”提到主操作
     var manualHint = '';
-    if ((n.action === 'apply' || n.action === 'confirm' || n.action === 'plan') && n.plan) {
+    if (planStale && n.action === 'plan') {
+      primary = btn('rebasePlan', '升级计划（保留目标版本）', true);
+      primaryHint = '只按当前 pom 重算基线，保留原计划的目标版本；只写计划文件，不改 pom。';
+      secondary.unshift(btn('createPlan', '重新生成计划（重新推导版本）', false));
+      manualHint = primaryHint;
+    } else if ((n.action === 'apply' || n.action === 'confirm' || n.action === 'plan') && n.plan) {
       manualHint = primaryHint;
       var manualKey = n.action === 'plan' ? 'createPlan'
         : decisionCount ? 'openPolicy'
@@ -2539,7 +2548,8 @@ export function getHtml(nonce: string): string {
         (secondaryNote ? '<div class="wz-secondary-hint">' + esc(secondaryNote) + '</div>' : '')
       : '';
     var aiScopeBlock = !hubMode && hasData && scopeBar
-      ? '<div class="wz-section-label">AI 处理 · 先选范围</div>' +
+      ? '<div class="wz-section-label">' +
+        (planStale ? 'AI 处理 · 计划已过期，会自动先升级计划' : 'AI 处理 · 先选范围') + '</div>' +
         scopeBar.replace('<div class="wz-ai">', '<div class="wz-ai wz-ai-primary">')
       : '';
     var deep = state.deepScan;
@@ -2691,6 +2701,9 @@ export function getHtml(nonce: string): string {
     } else if (key === 'createPlan') {
       routePick = 'upgrade';
       vscode.postMessage({ type: 'createUpgradePlan' });
+    } else if (key === 'rebasePlan') {
+      routePick = 'upgrade';
+      vscode.postMessage({ type: 'rebasePlan' });
     } else if (key === 'upgradeNext') {
       routePick = 'upgrade';
       vscode.postMessage({ type: 'upgradeNext' });

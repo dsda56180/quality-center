@@ -36,6 +36,7 @@ import {
   planCandidateToUpgrade,
   readIssues,
   readUpgradePlan,
+  rebaseUpgradePlan,
   revertUpgradePlan
 } from '../upgradePlanFile';
 import { recordUpgradeGate } from '../upgradeEvents';
@@ -908,6 +909,9 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
         break;
       case 'createUpgradePlan':
         await this.createPlanOnly();
+        break;
+      case 'rebasePlan':
+        await this.rebasePlanOnly();
         break;
       case 'explainSkipped':
         // 兼容旧版预览页残留按钮：不再跳独立页，直接打开同页可选择的升级预览
@@ -2383,6 +2387,44 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
   }
 
   /**
+   * 计划过期时优先 rebase：保留原计划的目标版本，只按当前 pom 重算基线。
+   * 与“重新生成计划”不同，后者会按当前扫描结果重新推导目标版本。
+   */
+  private async rebasePlanOnly(): Promise<void> {
+    const root = this.runner.root();
+    if (!root) {
+      void vscode.window.showInformationMessage('还没有打开项目。');
+      return;
+    }
+    let check: ReturnType<typeof checkUpgradePlan>;
+    try {
+      check = checkUpgradePlan(root);
+    } catch {
+      void vscode.window.showInformationMessage('当前还没有升级计划，先生成计划。');
+      return;
+    }
+    if (check.state !== 'stale') {
+      void vscode.window.showInformationMessage(
+        `当前计划${check.state === 'pending' ? '仍有效' : '状态为 ' + check.state}，不需要升级。`
+      );
+      return;
+    }
+    try {
+      const rebased = rebaseUpgradePlan(root, check.planId, { source: 'panel' });
+      this.log(`升级计划：${check.planId} → ${rebased.plan.planId}，保留 ${rebased.plan.candidates.length} 项目标版本`);
+      void vscode.window.showInformationMessage(
+        `计划已升级：${check.planId} → ${rebased.plan.planId}；` +
+        `保留 ${rebased.plan.candidates.length} 项目标版本，未改 pom。`
+      );
+    } catch (error) {
+      void vscode.window.showErrorMessage(
+        `升级计划失败：${error instanceof Error ? error.message : String(error)}`
+      );
+    }
+    this.push();
+  }
+
+  /**
    * 向导主入口：只升级当前一组，组后立刻跑策略门禁。
    * 成功自动提示下一组；失败保留现场，并把 Maven 报错翻译成原因/影响/建议。
    */
@@ -2888,6 +2930,39 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
     if (scopes.includes('all') || allScopes.every((scope) => scopes.includes(scope))) {
       scopes = ['all'];
     }
+    // 计划过期时不能把旧计划直接交给 AI：先 rebase 到当前 pom，再生成指令。
+    // 仅 stale（0 项落盘）可自动升级；drift（已有落盘又被改）必须由用户重新决定基线。
+    let rebaseNote = '';
+    if (scopes.includes('all') || scopes.includes('upgrade')) {
+      let check: ReturnType<typeof checkUpgradePlan> | undefined;
+      try {
+        check = checkUpgradePlan(root);
+      } catch {
+        check = undefined;
+      }
+      if (check?.state === 'drift') {
+        void vscode.window.showWarningMessage(
+          '当前升级计划与 pom 已偏离，不能直接交给 AI；先重新生成计划或回滚，再复制指令。'
+        );
+        return;
+      }
+      if (check?.state === 'stale') {
+        try {
+          const rebased = rebaseUpgradePlan(root, check.planId, { source: 'panel' });
+          this.log(
+            `交给 AI 前升级计划：${check.planId} → ${rebased.plan.planId}，保留 ${rebased.plan.candidates.length} 项目标版本`
+          );
+          rebaseNote =
+            `\n计划基线已更新：旧计划 ${check.planId} 已按当前 pom 升级为 ${rebased.plan.planId}，` +
+            `保留 ${rebased.plan.candidates.length} 项目标版本；请以新计划为准，不要引用旧 planId。\n`;
+        } catch (error) {
+          void vscode.window.showErrorMessage(
+            `交给 AI 前升级计划失败：${error instanceof Error ? error.message : String(error)}`
+          );
+          return;
+        }
+      }
+    }
     const severityValues: Severity[] = ['critical', 'high', 'medium', 'low', 'info'];
     const minSeverity: Severity = severityValues.includes(rawMinSeverity as Severity)
       ? rawMinSeverity as Severity
@@ -2960,8 +3035,12 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       '- git 只能回滚代码，不能回滚已经发生的运行时故障、数据写入、缓存格式变化或外部调用；所以“语义不可逆”项必须先确认，不能拿 git 当免责理由。'
     ].join('\n');
     await vscode.env.clipboard.writeText(
-      buildAgentPrompt(root, { mode: 'autopilot', scopes, minSeverity, repairMode }) + previousBlock + confirmBlock
+      buildAgentPrompt(root, { mode: 'autopilot', scopes, minSeverity, repairMode }) +
+      rebaseNote + previousBlock + confirmBlock
     );
+    if (rebaseNote) {
+      this.push();
+    }
     const labelText = scopes.map((scope) => label[scope]).join(' + ');
     const severityText = minSeverity === 'info' ? '全部严重度' : `${severityLabel[minSeverity]}及以上`;
     void vscode.window.showInformationMessage(
