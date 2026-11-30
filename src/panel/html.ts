@@ -763,12 +763,21 @@ export function getHtml(nonce: string): string {
     margin-top: 5px; padding-top: 5px; border-top: 1px dashed var(--vscode-panel-border);
     font-family: var(--vscode-editor-font-family, monospace); font-size: 10px;
   }
-  .wz-gate-diff .wz-diff-head { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; opacity: .75; margin-bottom: 2px; }
+  .wz-gate-diff .wz-diff-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 3px; color: var(--vscode-descriptionForeground); }
+  .wz-gate-diff .wz-diff-head > span { opacity: .8; }
   .wz-diff-more {
-    flex: none; padding: 0; border: 0; background: none; cursor: pointer;
-    font-size: 9px; color: var(--vscode-textLink-foreground); opacity: 1;
+    flex: none; min-height: 24px; padding: 2px 10px; border-radius: 3px;
+    border: 1px solid var(--vscode-textLink-foreground);
+    background: var(--vscode-textLink-foreground);
+    color: var(--vscode-editor-background); cursor: pointer;
+    font-family: var(--vscode-font-family); font-size: 11px; font-weight: 600; line-height: 1.5;
   }
-  .wz-diff-more:hover { text-decoration: underline; }
+  .wz-diff-more:hover {
+    border-color: var(--vscode-textLink-activeForeground, var(--vscode-textLink-foreground));
+    background: var(--vscode-textLink-activeForeground, var(--vscode-textLink-foreground));
+    color: var(--vscode-editor-background);
+    text-decoration: none;
+  }
   .wz-diff-row { display: flex; gap: 4px; align-items: baseline; overflow-wrap: anywhere; }
   .wz-diff-row > span:first-child { opacity: .7; flex: none; }
   .wz-diff-row code { padding: 0 2px; border-radius: 2px; background: rgba(127,127,127,.12); }
@@ -2639,6 +2648,16 @@ export function getHtml(nonce: string): string {
     if (reportLinkEl) {
       reportLinkEl.addEventListener('click', function () {
         vscode.postMessage({ type: 'openReport' });
+      });
+    }
+    // 差异卡不在 #msgbar 的委托范围内，必须直接绑定，否则点击像没反应
+    var planDiffLinkEl = el.querySelector('[data-msg="openPlanDiff"]');
+    if (planDiffLinkEl) {
+      planDiffLinkEl.type = 'button';
+      planDiffLinkEl.addEventListener('click', function (event) {
+        event.preventDefault();
+        event.stopPropagation();
+        vscode.postMessage({ type: 'openPlanDiff' });
       });
     }
     // 直接绑定每个按钮：webview 内委托偶尔拿不到 closest，这里不赌

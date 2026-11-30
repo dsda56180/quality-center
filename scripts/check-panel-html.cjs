@@ -184,6 +184,14 @@ const checks = {
     h.includes('data-msg="openPlanDiff"') && h.includes('查看全部'),
   planDiffFull: provider.includes('openPlanDiff') && provider.includes("'vscode.diff'") &&
     provider.includes('pom.after.xml') && provider.includes('pom.mismatch.diff'),
+  planDiffClickBound: h.includes('el.querySelector(\'[data-msg="openPlanDiff"]\')') &&
+    h.includes("type: 'openPlanDiff'") && h.includes('planDiffLinkEl.type = \'button\''),
+  planDiffContrast: h.includes('background: var(--vscode-textLink-foreground);') &&
+    h.includes('color: var(--vscode-editor-background)') &&
+    h.includes('font-weight: 600') &&
+    h.includes('border: 1px solid var(--vscode-textLink-foreground)') &&
+    h.includes('.wz-gate-diff .wz-diff-head > span { opacity: .8; }') &&
+    !h.includes('.wz-gate-diff .wz-diff-head { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; opacity: .75;'),
   planSnapshots: planFile.includes("path.join(dir, 'pom.before.xml')") &&
     planFile.includes("path.join(dir, 'pom.after.xml')") &&
     planFile.includes('export function planMismatchPatch'),
