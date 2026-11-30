@@ -303,6 +303,21 @@
 
 验证：`npm run verify:all` 141 通过，0 失败；新增 P0 未接受、P0 接受、`eligibleRemaining>0`、`SPRING_ENDPOINT` informational 四个断言。
 
+### 批次 2/3 实施状态（2026-11-30，0.30.0）
+
+| ID | 状态 | 证据 |
+| --- | --- | --- |
+| T06 | 已完成（影子模式） | `src/ruleFamilies.ts` 数据表覆盖 Top10 规则族；`shadow=true`，首轮只 dry-run；`scripts/check-rule-families.cjs` 校验分类与 backlog |
+| T07 | 已完成 | final-report/面板展示族名、数量、处理方式；prompt 要求每族一次确认，拒绝写 `carryover(manual, family:<id>)`，不逐条追问 |
+| T08 | 已完成 | `chooseBuildGate`：活动计划每组 compile；第 3/6/9 组与全部落盘 package；单测覆盖 |
+| T09 | 已完成 | 一 run 一 plan 沿用既有 plan reuse；活动计划存在时 12h 内复用 runId/基线；`verify:runstate` 新增 `activePlanResume` |
+| T10 | 已完成 | 测试未执行或少于 10 个用例时最高 `conditional`；关键路径补齐后才可能 `ready` |
+| T11 | 已完成 | 面板红/黄/绿、阻断/条件/nextActions，显示规则族与 backlog |
+| T12 | 已完成 | 接受风险必须带 `expiresAt`；过期降级 `blocked`，7 天内到期进入条件项；`verify:upgrade` 新增过期断言 |
+| T13 | 持续执行 | 每次提交在 PROJECT-STATUS / 本文件追加日期、版本、哈希、验证结论 |
+
+验证：`npm run verify:all` 142 通过，0 失败；新增规则族、构建检查点、run 续跑、风险过期断言。
+
 ### 批次 2：P1 少打断与构建效率（建议 0.29.1）
 
 | ID | 任务 | 交付物 | 验收标准 |
@@ -363,3 +378,4 @@
 | --- | --- | --- | --- |
 | 2026-11-30 | 基准 `0.28.21` / `401480a` | 建立最终方案：完成契约、风险门禁、三级就绪度、Redis P0 处置、静态族治理、T01–T13 任务清单 | 方案基于当次代码、真实项目数据与序列化探针结果 |
 | 2026-11-30 | `0.29.0` / `0afbe3d` | 落地批次 1：T01 完成契约、T02 P0 风险卡/接受门禁、T03 报告重写、T05 informational；T04 风险卡归档但仍 pending | `npm run verify:all` 141 通过；P0 未接受/已接受/eligible>0/endpoint 均有断言 |
+| 2026-11-30 | `0.30.0` / `457805f` | 落地批次 2/3：T06 规则族影子分类、T07 族级确认、T08 构建检查点、T09 续跑复用、T10 测试门禁、T11 面板、T12 风险到期 | `npm run verify:all` 142 通过；新增规则族/构建检查点/续跑/过期断言 |
