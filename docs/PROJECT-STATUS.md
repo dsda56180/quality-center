@@ -220,6 +220,7 @@ SpotBugs 结构：
 - 计划与扫描的“过期”判定已拆开：`stale`（0 落盘，只提示重规划）与 `drift`（已有落盘，继续阻塞）；验证项目 `up-20261127-174138` 由“永久红色阻塞”变为 `stale`。
 - 启动扫描改为按 `inputs` 复用，输入未变不再全量重扫；旧结果缺 `inputs` 时补扫一次。
 - 仍未解决：17 个计划的归属、进度分母、差异呈现、复用可见性、过期后的意图保留（见 4.6，已立项批次 4：T14–T18）。
+- 快照时插件仓库工作区另有**未提交的并行在研改动**（`finalize.ts` 约 286 行变动，含 completion/scopeCoverage；新增 `releasePolicy.ts`、`ruleFamilyState.ts`；另涉及 `agentPrompt.ts`、`ruleFamilies.ts`、`runState.ts`、`check-runstate.cjs` 等，合计约 +490/−21）。这些改动不属于本快照、未提交、未验收，本文件不据此调整结论。
 
 ## 7. 归档规则
 
