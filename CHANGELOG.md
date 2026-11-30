@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.32.1
+
+- 运行态防误报：面板不再把“状态仍为 running、但阶段已结束且长时间无工具活动”的轮次显示成“正在执行”，改为“本轮未收尾 · 空闲 N”
+- 状态一致：状态卡与消息栏共用同一判定；消息栏按 actor 显示 `AI（MCP）` / `CLI`，不再把 CLI 轮次误标成 AI
+- CLI 阶段：`cli:scan` / `cli:build` 进入 `baseline_scan` / `baseline_build`（或复扫/静态修复），不再停在 `idle` 造成“执行中 + 空闲”同屏
+- 验证：`verify:runstate` 增加 CLI 扫描阶段断言，`verify:panel` 增加“未收尾不冒充执行中”和 actor 标签断言
+
 ## 0.32.0
 
 - 计划计数同源：`plan.json` 新增 `counts {total, eligible, blocked}`；旧计划由 `checkUpgradePlan` 现算，进度分母只用 eligible，skipped 与策略阻断统一计入 blocked

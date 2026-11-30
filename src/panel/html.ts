@@ -1515,8 +1515,8 @@ export function getHtml(nonce: string): string {
 
   function uiPhaseForTool(tool, run) {
     if (!tool) return run.phase;
-    if (tool === 'quality_build') return run.baselineTotal === undefined ? 'baseline_build' : (run.planId ? 'apply' : 'static_fix');
-    if (tool === 'quality_scan') return run.baselineTotal === undefined ? 'baseline_scan' : 'rescan';
+    if (tool === 'quality_build' || tool === 'cli:build') return run.baselineTotal === undefined ? 'baseline_build' : (run.planId ? 'apply' : 'static_fix');
+    if (tool === 'quality_scan' || tool === 'cli:scan') return run.baselineTotal === undefined ? 'baseline_scan' : 'rescan';
     if (tool === 'quality_fix' || tool === 'cli:fix') return 'fix';
     if (tool === 'quality_upgrade_plan') return 'plan';
     if (tool === 'quality_upgrade_apply' || tool === 'quality_upgrade_check' || tool === 'quality_upgrade_revert') return 'apply';
@@ -1532,11 +1532,15 @@ export function getHtml(nonce: string): string {
     var run = state.run;
     var actor = (run && run.actor) || {};
     var age = run && run.updatedAt ? Math.max(0, Math.floor((Date.now() - Date.parse(run.updatedAt)) / 1000)) : 0;
-    var working = !!(run && run.status === 'running' && age < 1800);
+    var liveTask = !!(state.scanning || state.deepFix);
+    var terminalPhase = !!(run && ['done', 'idle', 'paused'].indexOf(run.phase) >= 0);
+    var working = !!(run && run.status === 'running' && age < 1800 &&
+      (liveTask || (!run.stalled && !terminalPhase)));
+    var stale = !!(run && run.status === 'running' && !working && run.needsContinue);
     var blocked = !!(run && run.status === 'blocked');
     var confirm = !!(run && run.status === 'needs_confirm');
     var done = !!(run && run.status === 'done' && actor.kind === 'mcp' && age < 600);
-    if (!run || (!working && !blocked && !confirm && !done)) {
+    if (!run || (!working && !blocked && !confirm && !done && !stale)) {
       el.className = 'aistatus';
       el.innerHTML = '';
       return;
@@ -1551,7 +1555,10 @@ export function getHtml(nonce: string): string {
       done: '已完成', blocked: '已阻塞', needs_confirm: '待确认', paused: '已暂停', idle: '空闲'
     })[phase] || phase || '执行中';
     var who = actor.kind === 'mcp' ? 'AI（' + (actor.client || 'MCP') + '）' : actor.kind === 'cli' ? 'CLI' : '外部';
-    var title = blocked ? '⛔ AI 已阻塞' : confirm ? '⏸ 等待你确认' : done ? '✅ AI 已完成' : '🤖 ' + who + '正在执行';
+    var idleText = age < 60 ? age + ' 秒' : Math.floor(age / 60) + ' 分钟';
+    var title = blocked ? '⛔ AI 已阻塞' : confirm ? '⏸ 等待你确认' : done ? '✅ AI 已完成'
+      : stale ? '⏳ 本轮未收尾 · 空闲 ' + idleText
+        : '🤖 ' + who + '正在执行';
     var current = AI_PHASES.findIndex(function (p) { return p[0] === phase; });
     var steps = AI_PHASES.map(function (p, i) {
       var cls = 'ai-step';
@@ -1563,6 +1570,7 @@ export function getHtml(nonce: string): string {
     if (run.phase === 'done' && working) meta += ' · 阶段未更新';
     if (run.lastTool) meta += ' · 最近工具 ' + esc(run.lastTool);
     var warnings = '';
+    if (stale) warnings += '<div class="ai-warn">⚠ 已 ' + idleText + ' 没有新的工具活动；本轮未收尾，但没有正在执行的任务。</div>';
     if (run.stalled && working) warnings += '<div class="ai-warn">⚠ 已较长时间没有工具活动，AI 可能卡住。</div>';
     if (run.lastToolError) warnings += '<div class="ai-warn">⚠ 最近一次工具失败：' + esc(shortError(run.lastToolError)) + '</div>';
     (run.blocked || []).slice(0, 3).forEach(function (b) {
@@ -1641,9 +1649,11 @@ export function getHtml(nonce: string): string {
     var run = state.run;
     if (run && (run.needsContinue || run.status === 'running' || run.status === 'blocked' || run.status === 'needs_confirm')) {
       var age = run.updatedAt ? Math.max(0, Math.floor((Date.now() - Date.parse(run.updatedAt)) / 1000)) : 0;
-      var working = run.status === 'running' && age < 1800;
+      var terminalPhase = !!(['done', 'idle', 'paused'].indexOf(run.phase) >= 0);
+      var working = run.status === 'running' && age < 1800 &&
+        (busy || (!run.stalled && !terminalPhase));
       var blockErr = run.lastToolError ? ' · ' + esc(shortError(run.lastToolError)) : '';
-      var idleMin = (typeof run.idleMinutes === 'number') ? run.idleMinutes : Math.floor(age / 60);
+      var idleText = age < 60 ? age + ' 秒' : Math.floor(age / 60) + ' 分钟';
       var runTail = run.runId ? ' · run ' + esc(String(run.runId).slice(-8)) : '';
       if (working) {
         var phase = run.phase === 'done' ? uiPhaseForTool(run.lastTool, run) : run.phase;
@@ -1651,17 +1661,20 @@ export function getHtml(nonce: string): string {
           baseline_build: '基线构建', baseline_scan: '基线扫描', fix: '确定性修复', plan: '依赖计划',
           apply: '依赖落盘', static_fix: '静态修复', rescan: '复扫', finalize: '收尾'
         })[phase] || phase || '执行中';
+        var actorName = (run.actor && run.actor.kind === 'mcp')
+          ? 'AI（' + ((run.actor && run.actor.client) || 'MCP') + '）'
+          : (run.actor && run.actor.kind === 'cli') ? 'CLI' : '外部';
         add('info',
-          '🤖 AI（' + esc((run.actor && run.actor.client) || 'MCP') + '）正在执行 · ' + phaseText +
+          '🤖 ' + esc(actorName) + '正在执行 · ' + phaseText +
           (run.lastTool ? ' · ' + esc(run.lastTool) : ''),
           focus('查看详情', 'aistatus'));
       } else if (run.status === 'blocked') {
         add('error', '⛔ AI 已阻塞 · ' + esc(run.lastTool || '等待处理') + blockErr, focus('查看详情', 'aistatus'));
       } else if (run.status === 'needs_confirm') {
         add('warn', '⏸ AI 等待你确认 · ' + esc(run.lastTool || '继续执行'), focus('查看详情', 'aistatus'));
-      } else if (run.needsContinue && idleMin >= 30) {
+      } else if (run.needsContinue) {
         add('warn',
-          '⏳ 本轮未收尾 · 空闲 ' + idleMin + ' 分钟' + runTail + '（事实已就绪不等于收尾；继续会复用该 run 与基线）',
+          '⏳ 本轮未收尾 · 空闲 ' + idleText + runTail + '（没有正在执行的任务；继续会复用该 run 与基线）',
           action('继续本轮', 'continueRun', '复用当前 runId 与基线，不新建、不重建') + focus('查看详情', 'aistatus'));
       }
     }

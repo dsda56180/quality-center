@@ -179,7 +179,10 @@ const checks = {
   planDiffCard: h.includes('function planDiffHtml') && h.includes('wz-diff-row') &&
     h.includes("b.code === 'pom-drift'") && h.includes("w.code === 'plan-stale'"),
   scanInputNote: h.includes('scanInputText') && h.includes('wz-scan-input') &&
-    h.includes("state.scanInputNote")
+    h.includes("state.scanInputNote"),
+  honestIdle: h.includes('本轮未收尾 · 空闲') && h.includes('没有正在执行的任务') &&
+    h.includes('run.needsContinue') && h.includes('terminalPhase'),
+  actorAwareBusy: h.includes('actorName') && h.includes("run.actor.kind === 'mcp'")
 };
 console.log(checks);
 if (Object.values(checks).some((value) => !value)) {

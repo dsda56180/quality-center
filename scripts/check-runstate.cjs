@@ -4,6 +4,16 @@ const path = require('path');
 const rs = require('../out/runState.js');
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'qc-runstate-'));
+const cliRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'qc-runstate-cli-'));
+let cliScanPhase = false;
+try {
+  rs.setRunActor({ kind: 'cli' });
+  rs.beginRun(cliRoot, 'manual', { phase: 'idle' });
+  rs.beginTool(cliRoot, 'cli:scan', { root: cliRoot });
+  cliScanPhase = rs.readRunState(cliRoot)?.phase === 'baseline_scan';
+} finally {
+  fs.rmSync(cliRoot, { recursive: true, force: true });
+}
 try {
   rs.setRunActor({ kind: 'mcp', client: 'Trae' });
   rs.beginRun(root, 'autopilot', { phase: 'fix' });
@@ -55,7 +65,7 @@ try {
   const afterOkPackage = rs.readRunState(root).packageBuilds;
   const failedPackageNotCounted = afterFailedPackage === 0 && afterOkPackage === 1;
 
-  const checks = { delegatedKeepsRunning, buildRestoresPhase, conciseError, activePlanResume, failedPackageNotCounted };
+  const checks = { delegatedKeepsRunning, buildRestoresPhase, conciseError, activePlanResume, failedPackageNotCounted, cliScanPhase };
 
   // 未收尾：没有 closedAt 就是开着，不能被当作完成
   const beforeFinish = rs.runSnapshot(root);

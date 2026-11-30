@@ -342,8 +342,10 @@ function phaseForTool(tool: string, state: RunState): RunPhase | undefined {
     case 'quality_agent_brief':
       return 'baseline_build';
     case 'quality_build':
+    case 'cli:build':
       return state.baselineTotal === undefined ? 'baseline_build' : state.planId ? 'apply' : 'static_fix';
     case 'quality_scan':
+    case 'cli:scan':
       return state.baselineTotal === undefined ? 'baseline_scan' : 'rescan';
     case 'quality_fix':
     case 'cli:fix':
@@ -540,7 +542,7 @@ export function runSnapshot(root: string): RunSnapshot | undefined {
   }
   const updated = Date.parse(state.updatedAt) || 0;
   const ageSeconds = Math.max(0, Math.floor((Date.now() - updated) / 1000));
-  const longTool = state.lastTool && /^(quality_build|quality_scan|quality_fix|quality_upgrade_apply|quality_upgrade_plan)$/.test(state.lastTool);
+  const longTool = state.lastTool && /^(quality_build|quality_scan|quality_fix|quality_upgrade_apply|quality_upgrade_plan|cli:build|cli:scan|cli:upgrade)$/.test(state.lastTool);
   const stalledAfter = longTool ? 600 : 90;
   const active = ['running', 'idle', 'paused'].includes(state.status) && ageSeconds < 30 * 60;
   const closed = isRunClosed(state);
