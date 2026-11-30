@@ -309,7 +309,7 @@
 | --- | --- | --- |
 | T06 | 已完成（影子模式） | `src/ruleFamilies.ts` 数据表覆盖 Top10 规则族；`shadow=true`，首轮只 dry-run；`scripts/check-rule-families.cjs` 校验分类与 backlog |
 | T07 | 已完成 | final-report/面板展示族名、数量、处理方式；prompt 要求每族一次确认，拒绝写 `carryover(manual, family:<id>)`，不逐条追问 |
-| T08 | 已完成 | `chooseBuildGate`：活动计划每组 compile；第 3/6/9 组与全部落盘 package；单测覆盖 |
+| T08 | 已完成 | `chooseBuildGate`：活动计划每组 compile；第 3/6/9 组与全部落盘 package；`packageBuilds>=4` 后活动计划改 compile，收尾最多第 5 次 package；单测覆盖 |
 | T09 | 已完成 | 一 run 一 plan 沿用既有 plan reuse；活动计划存在时 12h 内复用 runId/基线；`verify:runstate` 新增 `activePlanResume` |
 | T10 | 已完成 | 测试未执行或少于 10 个用例时最高 `conditional`；关键路径补齐后才可能 `ready` |
 | T11 | 已完成 | 面板红/黄/绿、阻断/条件/nextActions，显示规则族与 backlog |
@@ -379,3 +379,4 @@
 | 2026-11-30 | 基准 `0.28.21` / `401480a` | 建立最终方案：完成契约、风险门禁、三级就绪度、Redis P0 处置、静态族治理、T01–T13 任务清单 | 方案基于当次代码、真实项目数据与序列化探针结果 |
 | 2026-11-30 | `0.29.0` / `0afbe3d` | 落地批次 1：T01 完成契约、T02 P0 风险卡/接受门禁、T03 报告重写、T05 informational；T04 风险卡归档但仍 pending | `npm run verify:all` 141 通过；P0 未接受/已接受/eligible>0/endpoint 均有断言 |
 | 2026-11-30 | `0.30.0` / `457805f` | 落地批次 2/3：T06 规则族影子分类、T07 族级确认、T08 构建检查点、T09 续跑复用、T10 测试门禁、T11 面板、T12 风险到期 | `npm run verify:all` 142 通过；新增规则族/构建检查点/续跑/过期断言 |
+| 2026-11-30 | `0.30.1` / `8f1a494` | 补 T08 硬上限：`RunState.packageBuilds` 计数，达到 4 次后活动计划改 compile，收尾最多第 5 次 package | `npm run verify:all` 142 通过；新增 packageBuilds 触顶断言 |
