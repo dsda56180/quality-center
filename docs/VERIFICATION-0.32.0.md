@@ -23,9 +23,9 @@ SHA256 `190EAC76A8C6D9170CDA77647F6EC73EFC49490F515B31C030F212ADC8C1D90A`，16,0
 
 安装侧也还没跟上：Trae CN 扩展目录只有 `dsda56180.quality-center-0.31.1` 与 `-0.31.4`，没有 0.32.0（IDEA 插件目录停在 11-24，与本批无关）。
 
-## T14 计划生命周期：部分通过
+## T14 计划生命周期：首个验收时部分通过（缺口 1 已被后续提交修复，见文末复确认）
 
-1. **`active` 语义偏宽**。`refreshUpgradeIndex()` 里 `active: !revertedJson && !supersededJson`，副本实测旧项目刷新后 15/17 个计划 `active=true`，面板会显示“计划历史 · 活动 15 个”，与“只列活动计划”的设计相反；只有 rebase（会写 `superseded.json`）后才收敛为唯一 active。
+1. **`active` 语义偏宽**（当时的 `e3cf218`）。`refreshUpgradeIndex()` 里 `active: !revertedJson && !supersededJson`，副本实测旧项目刷新后 15/17 个计划 `active=true`，面板会显示“计划历史 · 活动 15 个”，与“只列活动计划”的设计相反；只有 rebase（会写 `superseded.json`）后才收敛为唯一 active。**已在 `3c0dc0c` 修复。**
 2. **旧索引不回填**。真实项目 `index.json` 无 `active` 字段，刷新前 `next.plan.history` 为空，面板整块计划历史不渲染。
 3. **stale/drift 分支丢历史**。`nextAction.ts` 只在 pending/partial/applied 分支构造 `history`；stale/drift 的 `plan` 对象没有该字段——恰恰在“计划已过期、需要替换”时看不到历史与归属。`html.ts` 有 `n.plan.history &&` 守卫，不会崩，但整块消失。
 
@@ -65,3 +65,18 @@ node -e "const {refreshUpgradeIndex}=require('./out/upgradeEvents.js');console.l
 2. T14：`active` 只保留“最新未回滚计划”（其余按 `pending` 历史折叠）；`history` 在所有 next 分支都带；旧索引在只读路径上现算或回填。
 3. T17：`pendingConfirm` 单列（面板与 `status.upgradePlan`），并决定是否从 `eligible` 剔除；同步修正文档 `0/5` 示例。
 4. T15：`items` 按 pom 节点/属性归并，避免同一行刷屏。
+
+## 复确认（2026-11-30 15:00，对象 `3c0dc0c`）
+
+复核时 HEAD 已前进到 `3c0dc0c`（另一会话 14:58 已推，`fix(batch4): 旧计划索引收敛单活动计划，差异摘要优先结构/框架/guava`），工作区另有未提交改动（`src/nextAction.ts`、`scripts/verify-upgrade.mjs`），`out/` 已按在研代码编译（14:59）。
+
+| 缺口 | 复确认结论 | 证据 |
+| --- | --- | --- |
+| 1. 多计划 active | **已修复** | `upgradeEvents.ts:335` 改为 `active = 未回滚 && 未替代 && (pending || partial)`；`:361-371` 对旧索引多 pending/partial 只保留最新一支。真实项目 `1/17 active`（`up-20261127-174138`）；合成两个 `applied` 计划后两者 `active=false`，不再计入“活动” |
+| 2. 旧索引无 `active` 不回填 | **仍成立** | `readUpgradeIndex()` 仍是纯读（`:385-387`）；把副本 `index.json` 的 `active/superseded*` 全剥离（等价 0.31.x 索引）后，`next.plan.history` 每项 `active` 为 `undefined`，面板 `activeRows=0`，当前计划不标“当前”。刷新只在 `create/reuse/rebase/apply/revert` 写路径触发，只读面板不会自愈 |
+| 3. stale/drift 无 history | **HEAD 未修，在研已修** | HEAD 的 `nextAction.ts` 仍只在 `planInfo` 分支挂 `history`；工作区未提交版本把 `planHistory` 上提到分支外并挂到 empty-plan/stale/drift，`verify-upgrade.mjs` 新增“stale 仍带计划历史”断言。真实 stale 计划在当前 `out/` 上 `history` 已为 17 条、active 1 条 |
+
+补充更正：首轮“15/17 active”结论基于 `e3cf218` 的旧构建，现已被 `3c0dc0c` 推翻；真实项目索引也在 14:55 被一次写路径刷新为 `superseded 14 / reverted 2 / pending 1`。
+
+仍未变化：T17 真实数字 `0/22 可执行（17 阻塞 / 5 需确认）` 与文档 `0/5` 仍不符，`pendingConfirm` 未进面板；发布状态仍停在 `0.28.21`，Trae CN 仍未装 0.32.0。
+
