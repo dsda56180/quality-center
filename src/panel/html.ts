@@ -201,6 +201,9 @@ export interface Snapshot {
   task?: { label: string; stage: string; startedAt: number } | null;
   scanStartedAt?: number | null;
   scanProgress?: { done: number; total: number; active: string[] };
+  /** 扫描卡：上次结果是否直接复用，以及重扫原因 */
+  scanInputNote?: string;
+  scanReused?: boolean;
   paused?: boolean;
   finishedAt: number | null;
   issues: SnapshotIssue[];
@@ -756,6 +759,14 @@ export function getHtml(nonce: string): string {
     margin-top: 7px; padding: 6px 8px; border: 1px solid var(--vscode-panel-border);
     border-radius: 4px; font-size: 10px; line-height: 1.5; overflow-wrap: anywhere;
   }
+  .wz-gate-diff {
+    margin-top: 5px; padding-top: 5px; border-top: 1px dashed var(--vscode-panel-border);
+    font-family: var(--vscode-editor-font-family, monospace); font-size: 10px;
+  }
+  .wz-gate-diff .wz-diff-head { opacity: .75; margin-bottom: 2px; }
+  .wz-diff-row { display: flex; gap: 4px; align-items: baseline; overflow-wrap: anywhere; }
+  .wz-diff-row > span:first-child { opacity: .7; flex: none; }
+  .wz-diff-row code { padding: 0 2px; border-radius: 2px; background: rgba(127,127,127,.12); }
   .wz-gate.block {
     border-color: var(--vscode-editorError-foreground, #f85149);
     background: rgba(248, 81, 73, .07);
@@ -972,6 +983,13 @@ export function getHtml(nonce: string): string {
   .wz-fixplan-fold { flex: none; font-size: 9px; color: var(--vscode-descriptionForeground); }
   .wz-fixplan-fold::before { content: '展开'; }
   .wz-fixplan[open] .wz-fixplan-fold::before { content: '收起'; }
+  .wz-plan-history { margin-top: 6px; font-size: 10px; color: var(--vscode-descriptionForeground); }
+  .wz-plan-history > summary { cursor: pointer; }
+  .wz-plan-history-row { display: flex; gap: 6px; align-items: baseline; padding: 2px 0 2px 10px; }
+  .wz-plan-history-id { font-family: var(--vscode-editor-font-family, monospace); }
+  .wz-plan-history-state { flex: none; opacity: .8; }
+  .wz-plan-active { color: var(--vscode-textLink-foreground); }
+  .wz-plan-history-more { margin-left: 10px; }
   .wz-plan > summary::before { content: '▸ '; color: var(--vscode-descriptionForeground); }
   .wz-plan[open] > summary::before { content: '▾ '; }
   .msg.clamp {
@@ -1150,7 +1168,7 @@ export function getHtml(nonce: string): string {
   const SUG_LABEL = { framework: '框架', dependency: '依赖', duplicate: '收敛', secret: '密钥', manual: '人工' };
   const SEV_LABEL = { critical: '严重', high: '高危', medium: '中危', low: '低危', info: '提示' };
   const SEV_ORDER = ['critical', 'high', 'medium', 'low', 'info'];
-  let state = { run: null, projects: [], activeProject: null, scanning: false, paused: false, deepFix: null, deepScan: null, task: null, scanStartedAt: null, scanProgress: { done: 0, total: 0, active: [] }, finishedAt: null, issues: [], ignored: [], suggestions: [], errors: [], skipped: [], upgradeEnabled: true, scanOptions: { checkstyle: true, gitleaks: true, trivy: true, spotbugs: true, qcsec: true, astgrep: true, scanOnSave: true, rewriteScan: false, recipes: [], autoRecipes: true, showAllRecipes: false }, recipeLibrary: [], recipesDiscovering: false, projectProfile: {} };
+  let state = { run: null, projects: [], activeProject: null, scanning: false, paused: false, deepFix: null, deepScan: null, task: null, scanStartedAt: null, scanInputNote: '', scanReused: false, scanProgress: { done: 0, total: 0, active: [] }, finishedAt: null, issues: [], ignored: [], suggestions: [], errors: [], skipped: [], upgradeEnabled: true, scanOptions: { checkstyle: true, gitleaks: true, trivy: true, spotbugs: true, qcsec: true, astgrep: true, scanOnSave: true, rewriteScan: false, recipes: [], autoRecipes: true, showAllRecipes: false }, recipeLibrary: [], recipesDiscovering: false, projectProfile: {} };
   let activeTab = 'all';
   /** 修复范围多选；跨渲染保留，默认全选（等同于“全面修复”） */
   let scopePick = ['upgrade', 'consolidation', 'code', 'secrets', 'static'];
@@ -1728,7 +1746,15 @@ export function getHtml(nonce: string): string {
     });
     var decisionCount = policySkipped.length;
     var appliedCount = n.plan ? Number(n.plan.appliedCount || 0) : 0;
+    var eligibleCount = n.plan ? Number(n.plan.eligible || n.plan.total || 0) : 0;
+    var blockedCount = n.plan ? Number(n.plan.blockedCount || 0) : 0;
     var totalCount = n.plan ? Number(n.plan.total || 0) : 0;
+    var scanAtText = (n.scan && n.scan.generatedAt)
+      ? '结果 ' + new Date(n.scan.generatedAt).toLocaleTimeString('zh-CN', { hour12: false })
+      : '';
+    var scanInputText = state.scanInputNote
+      ? (scanAtText ? scanAtText + ' · ' : '') + state.scanInputNote
+      : scanAtText;
     var busy = !!state.scanning || !!state.deepFix;
     // 新扫描回到“总览 → 选路线”；旧计划做了一半则直接留在依赖升级路线，避免丢掉上下文
     var scanKey = (n.scan && n.scan.generatedAt) || (state.finishedAt ? String(state.finishedAt) : '');
@@ -1771,7 +1797,8 @@ export function getHtml(nonce: string): string {
       }
       meta = hubMode
         ? ''
-        : '升级计划 ' + n.plan.appliedCount + '/' + n.plan.total +
+        : '升级计划 ' + appliedCount + '/' + eligibleCount + ' 可执行' +
+          (blockedCount ? '（' + blockedCount + ' 阻塞）' : '') +
           (issueTotal ? ' · 当前问题 ' + issueTotal : '') +
           (decisionCount ? ' · ' + decisionCount + ' 项待决定' : '');
     }
@@ -1858,15 +1885,44 @@ export function getHtml(nonce: string): string {
       fixPlan = '<details class="wz-fixplan"><summary class="wz-fixplan-head">' +
         '<span class="wz-fixplan-caret" aria-hidden="true"></span><strong>升级计划明细</strong>' +
         '<span class="wz-fixplan-fold"></span>' +
-        '<span class="fix-count">' + (n.plan ? n.plan.total + ' 依赖' : depCount + ' 漏洞') +
+        '<span class="fix-count">' + (n.plan ? totalCount + ' 项 · ' + eligibleCount + ' 可执行' + (blockedCount ? ' · ' + blockedCount + ' 阻塞' : '') : depCount + ' 漏洞') +
         (n.plan && n.plan.cveTotal ? ' · ' + n.plan.cveTotal + ' 漏洞' : '') +
         (decisionCount ? ' · ' + decisionCount + ' 待决定' : '') +
         '</span></summary><div class="wz-fixbody">' +
         '<div class="wz-fixsection"><div class="wz-fixsection-head"><span class="fix-tag">依赖升级</span>' +
         '<span class="fix-impact">' + (n.plan
-          ? n.plan.total + ' 个依赖 · ' + (n.plan.cveTotal || 0) + ' 漏洞 · ' + n.plan.appliedCount + '/' + n.plan.total
+          ? totalCount + ' 项 · ' + (n.plan.cveTotal || 0) + ' 漏洞 · 已落盘 ' + appliedCount + '/' + eligibleCount
           : depCount + ' 条漏洞 · 未生成计划') + '</span></div>' + depBody + '</div>' +
         '</div></details>';
+    }
+    var planHistoryHtml = '';
+    if (n.plan && n.plan.history && n.plan.history.length) {
+      var history = n.plan.history.slice().sort(function (a, b) {
+        return String(b.createdAt || b.planId).localeCompare(String(a.createdAt || a.planId));
+      });
+      var activeRows = history.filter(function (h) { return h.active; });
+      var recentRows = history.filter(function (h) { return !h.active; }).slice(0, 2);
+      var restRows = history.filter(function (h) { return !h.active; }).slice(2);
+      function historyRow(h) {
+        var stateLabel = ({
+          pending: '待落盘', partial: '进行中', applied: '已完成',
+          reverted: '已回滚', superseded: '已替代'
+        })[h.state] || h.state;
+        return '<div class="wz-plan-history-row">' +
+          '<span class="wz-plan-history-id">' + esc(h.planId) + '</span>' +
+          '<span class="wz-plan-history-state">' + esc(stateLabel) + '</span>' +
+          '<span>' + (h.applied || 0) + '/' + (h.eligible || 0) + ' 可执行</span>' +
+          (h.active ? '<span class="wz-plan-active">当前</span>' : '') +
+          '</div>';
+      }
+      planHistoryHtml = '<details class="wz-plan-history"><summary>计划历史 · 活动 ' + activeRows.length +
+        ' 个 · 另列最近 2 个</summary>' +
+        activeRows.map(historyRow).join('') + recentRows.map(historyRow).join('') +
+        (restRows.length
+          ? '<details class="wz-plan-history-more"><summary>更早 ' + restRows.length + ' 个计划（已折叠）</summary>' +
+            restRows.map(historyRow).join('') + '</details>'
+          : '') +
+        '</details>';
     }
     var crossLineGroup = n.plan && n.plan.groups
       ? n.plan.groups.filter(function (group) { return group.name === 'cross-line'; })[0]
@@ -2116,6 +2172,7 @@ export function getHtml(nonce: string): string {
       overview = '<div class="wz-overview"><div class="wz-overview-head"><strong>扫描结果总览</strong>' +
         '<span class="head-right"><span>' + issueTotal + ' 项问题</span>' +
         '<button class="wz-report-link" data-msg="openReport" title="在编辑器页签打开本次扫描报告">查看报告</button></span></div>' +
+        (scanInputText ? '<div class="wz-overview-note wz-scan-input">' + esc(scanInputText) + '</div>' : '') +
         (overviewCells ? '<div class="wz-overview-grid">' + overviewCells + '</div>' : '') +
         (overviewNotes.length ? '<div class="wz-overview-note">' + esc(overviewNotes.join(' · ')) + '</div>' : '') +
         '</div>';
@@ -2131,6 +2188,16 @@ export function getHtml(nonce: string): string {
         '</div>';
     } else if (blankState === 'clean') {
       emptyBody = '<div class="wz-empty">没有待修复项，不需要生成计划；改过依赖或代码后再复扫，避免拿旧结果决策。</div>';
+    }
+    function planDiffHtml() {
+      var diff = n.plan && n.plan.diffSummary;
+      if (!diff || !diff.items || !diff.items.length) return '';
+      var rows = diff.items.slice(0, 3).map(function (item) {
+        return '<div class="wz-diff-row"><span>' + esc(item.file) + ':' + item.line + '</span>' +
+          '<code>' + esc(item.old || '（空）') + '</code><span>→</span><code>' + esc(item.new || '（空）') + '</code></div>';
+      }).join('');
+      return '<div class="wz-gate-diff"><div class="wz-diff-head">计划差异 ' + diff.hunks + ' 个 hunk' +
+        (diff.truncated ? ' · 仅列前 ' + diff.items.length + ' 处' : '') + '</div>' + rows + '</div>';
     }
     function buildGate(includeDependency) {
       var out = '';
@@ -2148,12 +2215,13 @@ export function getHtml(nonce: string): string {
         })[b.code] || '当前不能继续';
         var blockTip = b.suggestion;
         if (b.code === 'policy-blocked' && n.plan &&
-          Number(n.plan.appliedCount || 0) >= Number(n.plan.total || 0)) {
+          Number(n.plan.appliedCount || 0) >= Number(n.plan.eligible ?? n.plan.total ?? 0)) {
           blockTip = '直接依赖已处理完；在待决定项里按项授权，或接受剩余风险。';
         }
         out += '<div class="wz-gate block"><div class="wz-gate-head">阻塞 · ' + esc(blockTitle) + '</div>' +
           '<div class="wz-gate-msg">' + esc(b.message) + '</div>' +
           (blockTip ? '<div class="wz-gate-tip">建议：' + esc(blockTip) + '</div>' : '') +
+          (b.code === 'pom-drift' ? planDiffHtml() : '') +
           '</div>';
       });
       (n.warnings || []).slice(0, 2).forEach(function (w) {
@@ -2167,6 +2235,7 @@ export function getHtml(nonce: string): string {
         out += '<div class="wz-gate warn"><div class="wz-gate-head">注意 · ' + esc(warnTitle) + '</div>' +
           '<div class="wz-gate-msg">' + esc(w.message) + '</div>' +
           (w.suggestion ? '<div class="wz-gate-tip">建议：' + esc(w.suggestion) + '</div>' : '') +
+          (w.code === 'plan-stale' ? planDiffHtml() : '') +
           '</div>';
       });
       if (includeDependency && decisionCount && !policyBlocked) {
@@ -2489,7 +2558,7 @@ export function getHtml(nonce: string): string {
       + finalBlock
       + routeHead + gate + emptyBody + lockNote
       + (hubMode ? choiceHub : primaryRow + aiScopeBlock + secondaryRow)
-      + (upgradeFlow ? fixPlan : '')
+      + (upgradeFlow ? fixPlan + planHistoryHtml : '')
       + deepBlock
       + historyBlock;
     var severitySelectEl = el.querySelector('#sevPick');

@@ -19,6 +19,7 @@ import {
   readUpgradePlan,
   UpgradePlanFile
 } from './upgradePlanFile';
+import { readUpgradeIndex } from './upgradeEvents';
 
 const QC = 'node .quality-center/bin/qc.cjs';
 
@@ -86,6 +87,31 @@ export interface NextActionPayload {
     state: string;
     appliedCount: number;
     total: number;
+    /** 真正可落盘的候选数：进度分母只用它 */
+    eligible?: number;
+    /** skipped + 当前策略阻断 */
+    blockedCount?: number;
+    /** stale/drift 的补丁差异摘要 */
+    diffSummary?: {
+      file: string;
+      hunks: number;
+      items: { file: string; line: number; old: string; new: string }[];
+      truncated: boolean;
+    };
+    /** 计划生命周期：活动计划优先，旧计划标 superseded；面板只铺开活动 + 最近 2 个 */
+    history?: {
+      planId: string;
+      state: string;
+      active: boolean;
+      createdAt: string;
+      applied: number;
+      total: number;
+      eligible: number;
+      blocked: number;
+      supersededAt?: string;
+    }[];
+    /** cross-line 候选：可落盘但需确认，单独标注 */
+    pendingConfirm?: number;
     /** 非 manage 候选数：直接声明或由 BOM/父 POM 管理的依赖 */
     directCount?: number;
     nextGroup?: PlanGroup;
@@ -331,6 +357,11 @@ function computeNextAction(root: string): NextActionPayload {
   const steps = readPlanSteps(root, plan.planId);
   const appliedNames = new Set(steps.flatMap((step) => step.packages));
   const groups = groupStatuses(plan, appliedNames);
+  const planTotals = check.counts ?? {
+    total: plan.candidates.length + plan.skipped.length,
+    eligible: check.total ?? plan.candidates.length,
+    blocked: plan.skipped.length
+  };
   const buildState = readBuildState(root);
   const buildMatchesPom = buildState?.pomHash === status.pom.hash;
   const lastStepAt = steps.length > 0 ? steps[steps.length - 1].at : plan.createdAt;
@@ -382,7 +413,10 @@ function computeNextAction(root: string): NextActionPayload {
         planId: plan.planId,
         state: check.state,
         appliedCount: 0,
-        total: check.total ?? 0,
+        total: planTotals.total,
+        eligible: planTotals.eligible,
+        blockedCount: planTotals.blocked,
+        diffSummary: check.diffSummary,
         groups
       },
       pom: status.pom,
@@ -409,7 +443,10 @@ function computeNextAction(root: string): NextActionPayload {
         planId: plan.planId,
         state: check.state,
         appliedCount: check.appliedCount ?? 0,
-        total: check.total ?? 0,
+        total: planTotals.total,
+        eligible: planTotals.eligible,
+        blockedCount: planTotals.blocked,
+        diffSummary: check.diffSummary,
         groups
       },
       pom: status.pom,
@@ -422,8 +459,24 @@ function computeNextAction(root: string): NextActionPayload {
     planId: plan.planId,
     state: check.state,
     appliedCount: check.appliedCount ?? 0,
-    total: check.total ?? 0,
+    total: check.counts?.total ?? check.total ?? 0,
+    eligible: check.counts?.eligible ?? check.total ?? 0,
+    blockedCount: check.counts?.blocked ?? plan.skipped.length,
+    diffSummary: check.diffSummary,
+    history: (readUpgradeIndex(root)?.plans ?? []).map((item) => ({
+      planId: item.planId,
+      state: item.state,
+      active: item.active,
+      createdAt: item.createdAt,
+      applied: item.applied,
+      total: item.total ?? item.candidates,
+      eligible: item.eligible ?? item.candidates,
+      blocked: item.blocked ?? item.skipped,
+      supersededAt: item.supersededAt
+    })),
     directCount: plan.candidates.filter((item) => item.mode !== 'manage').length,
+    /** cross-line 候选：可落盘但需要人确认，不计入“阻塞”，在进度里单独标注 */
+    pendingConfirm: plan.candidates.filter((item) => item.group === 'cross-line').length,
     nextGroup: check.nextGroup,
     nextLabel: check.nextGroup ? PLAN_GROUP_LABEL[check.nextGroup] : undefined,
     blocked: check.blocked ?? [],
@@ -453,7 +506,16 @@ function computeNextAction(root: string): NextActionPayload {
     }))
   };
 
-  // 计划已全部落盘：构建 → 复扫 → 完成
+  // 进度只用“可执行”做分母：skipped 与跨版本待确认单独标注，避免 17 个 blocked 永久污染 0/22
+  const progressText = (nextGroup?: PlanGroup) => {
+    const parts = [`已落盘 ${check.appliedCount ?? 0}/${planInfo.eligible ?? 0} 可执行（${planInfo.blockedCount ?? 0} 阻塞`];
+    if (planInfo.pendingConfirm) {
+      parts.push(` / ${planInfo.pendingConfirm} 需跨版本确认`);
+    }
+    parts.push(nextGroup ? `），下一组 ${PLAN_GROUP_LABEL[nextGroup]}` : '）');
+    return parts.join('');
+  };
+
   if (check.state === 'applied') {
     if (!buildState || !buildMatchesPom || Date.parse(buildState.at) < Date.parse(lastStepAt)) {
       return {
@@ -463,7 +525,7 @@ function computeNextAction(root: string): NextActionPayload {
         action: 'build',
         command: `${QC} build .`,
         why: 'plan 成功不等于工程可用；先编译并运行测试，再复扫确认目标 CVE 真的消失',
-        progress: `已落盘 ${check.appliedCount ?? 0}/${check.total ?? 0}`,
+        progress: progressText(),
         plan: planInfo,
         pom: status.pom,
         scan,
@@ -571,7 +633,7 @@ function computeNextAction(root: string): NextActionPayload {
       action: 'explain',
       command: `${QC} explain . --json`,
       why: '一组一验证：这一组没过门禁就不许开下一组；先定位原因，别继续 apply',
-      progress: `已落盘 ${check.appliedCount ?? 0}/${check.total ?? 0}`,
+      progress: progressText(),
       plan: planInfo,
       pom: status.pom,
       scan,
@@ -596,7 +658,7 @@ function computeNextAction(root: string): NextActionPayload {
       action: 'none',
       command: '',
       why: '这些包是被其他依赖间接带入的；需要先授权版本锁定，或者升级引入它们的直接依赖。不要手改 pom。',
-      progress: `已落盘 ${check.appliedCount ?? 0}/${check.total ?? 0}`,
+      progress: progressText(),
       plan: planInfo,
       pom: status.pom,
       scan,
@@ -633,7 +695,7 @@ function computeNextAction(root: string): NextActionPayload {
   }
 
   const hash = status.pom.hash || hashText(fs.readFileSync(path.join(root, 'pom.xml'), 'utf8'));
-  const progress = `已落盘 ${check.appliedCount ?? 0}/${check.total ?? 0}，下一组 ${PLAN_GROUP_LABEL[nextGroup]}`;
+  const progress = progressText(nextGroup);
 
   if (nextGroup === 'cross-line') {
     blockers.push({

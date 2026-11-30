@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.32.0
+
+- 计划计数同源：`plan.json` 新增 `counts {total, eligible, blocked}`；旧计划由 `checkUpgradePlan` 现算，进度分母只用 eligible，skipped 与策略阻断统一计入 blocked
+- 进度可读：`quality_next`/`quality_status` 与面板显示“已落盘 x/eligible 可执行（blocked 阻塞）”，不再拿 22 个计划项当 5 个可执行项的分母
+- 差异摘要：`stale`/`drift` 返回 `diffSummary`（hunk 数与前 3 处文件/行号/旧值→新值），面板在门禁卡直接展示，不再只给两个哈希
+- 计划 rebase：新增 `upgrade plan --rebase <planId>` 与 MCP `rebasePlanId`；保留原候选目标版本，只按当前 pom 重算 currentVersion，skipped 原因原样保留，新计划回到 pending
+- 计划生命周期：`index.json` 增加 `active`；新计划写入后旧活动计划标 `superseded`；面板计划历史只铺开活动 + 最近 2 个，其余折叠；旧计划 log/revert 仍可读
+- 复用可见化：扫描卡显示“结果 HH:mm · 输入未变（复用）”或“重扫中：pom.xml 在扫描后被改过”；非 git 仓库用 `pomHash + 源文件最大 mtime` 兜底
+- 验证：`verify:upgrade` 180 项通过、`verify:panel` 全绿、`npm run verify:all` 全绿
+
 ## 0.31.4
 
 - 扫描新鲜度抽成 `scanFreshness()`：最近一次构建只到 `compile` 且本次扫描包含 Trivy（全量或 `only=trivy`）时，`quality_scan` 返回 `cveEvidenceValid=false` 与 `freshnessWarning`，Trivy 结果不能作为 CVE 验收证据

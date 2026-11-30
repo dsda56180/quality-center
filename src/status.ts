@@ -57,7 +57,9 @@ export function projectStatus(root: string): ProjectStatus {
       planId: check.planId,
       state: check.state,
       appliedCount: check.appliedCount,
-      total: check.total,
+      total: check.counts?.total ?? check.total,
+      eligible: check.counts?.eligible ?? check.total,
+      blocked: check.counts?.blocked ?? 0,
       nextGroup: check.nextGroup
     };
   } catch {
@@ -99,8 +101,8 @@ export function projectStatus(root: string): ProjectStatus {
     nextStep = '还没有扫描结果：先跑一次全量 scan，再生成升级计划';
   } else if ((scan.total ?? 0) === 0) {
     nextStep = '最近一次扫描 0 条问题：无需依赖升级；改过 pom 后再复扫确认';
-  } else if (upgradePlan && (upgradePlan.total ?? 0) === 0) {
-    nextStep = '当前计划没有候选：重新全量扫描后再 plan（上一次可能只跑了局部扫描）';
+  } else if (upgradePlan && (upgradePlan.eligible ?? 0) === 0) {
+    nextStep = `当前计划 ${String(upgradePlan.planId)} 没有可执行候选（${String(upgradePlan.blocked ?? 0)} 项阻塞）：重新全量扫描后再 plan（上一次可能只跑了局部扫描）`;
   } else if (!upgradePlan) {
     nextStep = '还没有升级计划：先 quality_upgrade_plan 生成计划，再按 groups 顺序 apply';
   } else if (upgradePlan.state === 'stale') {
@@ -108,7 +110,11 @@ export function projectStatus(root: string): ProjectStatus {
   } else if (upgradePlan.state === 'applied') {
     nextStep = `计划 ${String(upgradePlan.planId)} 已全部落盘：跑 quality_build 与 delta 复扫确认`;
   } else {
-    nextStep = `计划 ${String(upgradePlan.planId)} 处于 ${String(upgradePlan.state)}；按 groups 顺序推进，别重新 plan`;
+    nextStep = `计划 ${String(upgradePlan.planId)} 处于 ${String(upgradePlan.state)}；${
+      upgradePlan.eligible != null
+        ? `已落盘 ${upgradePlan.appliedCount ?? 0}/${upgradePlan.eligible} 可执行（${upgradePlan.blocked ?? 0} 项被策略/JDK 挡下，需人工）+ `
+        : ''
+    }按 groups 顺序推进，别重新 plan`;
   }
 
   // 未收尾的 run 不能被读成“已经结束”：空闲超过阈值时把续跑方式写进 nextStep

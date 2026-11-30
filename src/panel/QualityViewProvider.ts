@@ -455,6 +455,9 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
     at: number;
   } | null = null;
   private scanStartedAt: number | null = null;
+  /** 扫描复用/重扫原因：面板扫描卡直接展示，不再只写输出日志 */
+  private scanInputNote = '';
+  private scanReused = false;
   private scanProgress: { done: number; total: number; active: string[] } = {
     done: 0,
     total: 0,
@@ -1000,15 +1003,22 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
     }
     const existing = this.runner.result;
     if (!existing) {
+      this.scanInputNote = '还没有可复用的扫描结果';
+      this.scanReused = false;
       this.log('启动扫描：还没有可复用的结果');
       await this.scanAndPush();
       return;
     }
     const inputs = await currentScanInputs(root);
     if (sameScanInputs(existing.inputs, inputs)) {
+      this.scanInputNote = '输入未变（复用）';
+      this.scanReused = true;
       this.log('启动扫描跳过：结果仍对应现在的 pom 与工作区');
+      this.push();
       return;
     }
+    this.scanInputNote = `重扫中：${describeInputsChange(existing.inputs, inputs)}`;
+    this.scanReused = false;
     this.log(`启动扫描：${describeInputsChange(existing.inputs, inputs)}`);
     await this.scanAndPush();
   }
@@ -3922,6 +3932,8 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       task: this.taskState,
       next,
       scanStartedAt: this.scanStartedAt,
+      scanInputNote: this.scanInputNote,
+      scanReused: this.scanReused,
       scanProgress: this.scanProgress,
       finishedAt: result?.finishedAt ?? null,
       issues,

@@ -172,7 +172,14 @@ const checks = {
     finalize.includes('## 剩余项') && finalize.includes('## 发布就绪度') &&
     finalize.includes('## 高风险变更与风险接受') && finalize.includes('授权覆盖'),
   finalResultNotDuplicated: !h.includes('本次 AI 修复已生成最终验收（') &&
-    h.includes('最终验收的明细由下方结果卡展示')
+    h.includes('最终验收的明细由下方结果卡展示'),
+  planHistory: h.includes('wz-plan-history') && h.includes('计划历史') &&
+    h.includes('wz-plan-history-more') && h.includes('activeRows'),
+  planEligibleDenominator: h.includes("' 可执行'") && h.includes('eligibleCount'),
+  planDiffCard: h.includes('function planDiffHtml') && h.includes('wz-diff-row') &&
+    h.includes("b.code === 'pom-drift'") && h.includes("w.code === 'plan-stale'"),
+  scanInputNote: h.includes('scanInputText') && h.includes('wz-scan-input') &&
+    h.includes("state.scanInputNote")
 };
 console.log(checks);
 if (Object.values(checks).some((value) => !value)) {

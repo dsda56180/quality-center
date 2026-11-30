@@ -64,6 +64,10 @@ export interface ScanInputs {
   gitHead?: string;
   /** git status 的哈希：识别「关掉 IDE 期间改过代码」 */
   gitStatusHash?: string;
+  /** 非 git 仓库兜底：src 下源文件的最大 mtime，配合 pomHash 判断是否需要重扫 */
+  sourceMaxMtime?: number;
+  /** 参与 mtime 计算的源文件数，0 表示没有可读源文件 */
+  sourceFileCount?: number;
 }
 
 export interface ScanResult {

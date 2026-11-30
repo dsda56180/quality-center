@@ -27,6 +27,7 @@ import {
   createUpgradePlan,
   hashText,
   readIssues,
+  rebaseUpgradePlan,
   revertUpgradePlan
 } from './upgradePlanFile';
 import { digestScan } from './scanDigest';
@@ -332,6 +333,11 @@ const TOOLS: ToolDef[] = [
           type: 'boolean',
           description:
             '明确允许在已有「进行中」计划上生成第二个计划；默认 false。autopilot 收尾阶段不应传 true；只有策略变更导致确实需要换计划时才用。'
+        },
+        rebasePlanId: {
+          type: 'string',
+          description:
+            '把指定旧计划 rebase 到当前 pom：保留原候选的目标版本意图，只重算当前版本，skipped 原因原样保留；新计划状态回到 pending。与 reuse/replace 互斥。'
         },
         allowUnbuilt: {
           type: 'boolean',
@@ -739,6 +745,20 @@ async function callTool(name: string, params: Record<string, unknown>): Promise<
       const issuesFile = path.join(root, '.quality-center', 'issues.json');
       if (!fs.existsSync(issuesFile)) {
         return asText({ error: '还没有扫描结果：先调用 quality_scan（可只跑 trivy）' }, true);
+      }
+      if (typeof params.rebasePlanId === 'string' && params.rebasePlanId.trim()) {
+        const rebased = rebaseUpgradePlan(root, params.rebasePlanId.trim(), { source: 'mcp' });
+        return asText({
+          planId: rebased.plan.planId,
+          rebasedFrom: params.rebasePlanId.trim(),
+          schemaVersion: rebased.plan.schemaVersion,
+          pomHash: rebased.plan.pomHash,
+          pomHashAfter: rebased.plan.pomHashAfter,
+          counts: rebased.plan.counts,
+          candidateCount: rebased.plan.candidates.length,
+          skippedCount: rebased.plan.skipped.length,
+          groups: rebased.plan.groups.map((group) => ({ name: group.name, total: group.candidates.length }))
+        });
       }
       let reusablePlan = false;
       if (params.replace !== true) {

@@ -28,7 +28,7 @@ import {
   UpgradeEventStep
 } from './upgradeEvents';
 
-export const PLAN_SCHEMA_VERSION = '3';
+export const PLAN_SCHEMA_VERSION = '4';
 
 /** 候选分组：按风险与联动关系排队，AI/CI 一组一组推进，失败可二分 */
 export type PlanGroup = 'framework' | 'family' | 'independent' | 'cross-line';
@@ -76,6 +76,30 @@ export interface PlanSkipped {
   introducedBy?: string[];
 }
 
+export interface PlanCounts {
+  /** 计划里出现过的全部依赖项：可执行 + 未纳入 */
+  total: number;
+  /** 真正能落盘的候选（扣除当前策略阻断项） */
+  eligible: number;
+  /** skipped + 当前策略阻断项：最多只能人工处理 */
+  blocked: number;
+}
+
+export interface PlanDiffItem {
+  file: string;
+  line: number;
+  old: string;
+  new: string;
+}
+
+export interface PlanDiffSummary {
+  file: string;
+  hunks: number;
+  totalChanges: number;
+  items: PlanDiffItem[];
+  truncated: boolean;
+}
+
 export interface UpgradePlanFile {
   schemaVersion: string;
   planId: string;
@@ -99,6 +123,8 @@ export interface UpgradePlanFile {
   /** 分组汇总，按推荐推进顺序排列 */
   groups: { name: PlanGroup; label: string; cveCount: number; candidates: string[] }[];
   skipped: PlanSkipped[];
+  /** total / eligible / blocked 同源计数；旧计划没有该字段时由 checkUpgradePlan 现算 */
+  counts?: PlanCounts;
   gates: { name: string; command: string[]; expectation: string }[];
   patchFile: string;
 }
@@ -167,6 +193,10 @@ export interface CheckPlanResult {
   actualHash: string;
   appliedCount?: number;
   total?: number;
+  /** total / eligible / blocked 同源；apply 进度只按 eligible 计算 */
+  counts?: PlanCounts;
+  /** stale / drift 时：计划补丁的 hunk 数与前三处差异，面板直接解释“差在哪” */
+  diffSummary?: PlanDiffSummary;
   nextGroup?: PlanGroup;
   /** 当前策略拒绝、不能再落盘的候选（例如未授权 dependencyManagement） */
   blocked?: { packageName: string; reason: string }[];
@@ -442,6 +472,34 @@ function newPlanId(): string {
   )}${pad(now.getSeconds())}`;
 }
 
+/** 新计划写入后，把旧的活动计划标 superseded；旧文件、steps 与事件仍保留，log/revert 可读 */
+function supersedeOtherPlans(root: string, keepPlanId: string): string[] {
+  const dir = planRoot(root);
+  if (!fs.existsSync(dir)) {
+    return [];
+  }
+  const superseded: string[] = [];
+  const now = new Date().toISOString();
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (!entry.isDirectory() || entry.name === keepPlanId) {
+      continue;
+    }
+    const planDir = path.join(dir, entry.name);
+    if (!fs.existsSync(path.join(planDir, 'plan.json'))) {
+      continue;
+    }
+    if (fs.existsSync(path.join(planDir, 'reverted.json')) || fs.existsSync(path.join(planDir, 'superseded.json'))) {
+      continue;
+    }
+    writeJson(path.join(planDir, 'superseded.json'), {
+      supersededAt: now,
+      supersededBy: keepPlanId
+    });
+    superseded.push(entry.name);
+  }
+  return superseded;
+}
+
 /** 扫描结果的稳定指纹：只取问题标识，不含 generatedAt / 耗时，重扫同一批问题才能命中复用 */
 function issueSetHash(issues: Issue[]): string {
   const keys = issues
@@ -456,7 +514,13 @@ function issueSetHash(issues: Issue[]): string {
 export function createUpgradePlan(
   root: string,
   issues: Issue[],
-  options?: { planId?: string; reuse?: boolean; source?: UpgradeEventSource }
+  options?: {
+    planId?: string;
+    reuse?: boolean;
+    source?: UpgradeEventSource;
+    /** rebase 时保留原计划的目标版本：只重算当前版本，不重新推导 to */
+    preserveTargets?: Record<string, string>;
+  }
 ): CreatePlanResult {
   const eventSource = options?.source ?? 'unknown';
   const pomFile = path.join(root, 'pom.xml');
@@ -497,6 +561,10 @@ export function createUpgradePlan(
     dependencyManagementAllowlist: loaded.policy.dependencyManagementAllowlist
   };
   const raw = planUpgrades(root, issues, context);
+  const plannedCandidates = raw.candidates.map((candidate: UpgradeCandidate) => {
+    const preserved = options?.preserveTargets?.[candidate.packageName];
+    return preserved && preserved !== candidate.to ? { ...candidate, to: preserved } : candidate;
+  });
 
   const forbidden = new Set(loaded.policy.forbiddenPackages);
   const blockedByPolicy: string[] = [];
@@ -522,7 +590,7 @@ export function createUpgradePlan(
   }));
 
   const currentJava = Number(loaded.targetJavaVersion ?? loaded.javaVersion ?? 0);
-  const compatibleCandidates = raw.candidates.filter((candidate: UpgradeCandidate) => {
+  const compatibleCandidates = plannedCandidates.filter((candidate: UpgradeCandidate) => {
     const requiredJava = requiredJavaFor(candidate.packageName, candidate.to);
     if (requiredJava && currentJava < requiredJava) {
       skipped.push({
@@ -607,6 +675,14 @@ export function createUpgradePlan(
   const planId = options?.planId ?? newPlanId();
 
   const frameworkVersion = inferFrameworkVersion(original);
+  const creationPolicyBlocked = candidates.filter(
+    (item) => item.mode === 'manage' && !isDependencyManagementAllowed(loaded.policy, item.packageName)
+  ).length;
+  const counts: PlanCounts = {
+    total: candidates.length + skipped.length,
+    eligible: candidates.length - creationPolicyBlocked,
+    blocked: skipped.length + creationPolicyBlocked
+  };
 
   const plan: UpgradePlanFile = {
     schemaVersion: PLAN_SCHEMA_VERSION,
@@ -627,6 +703,7 @@ export function createUpgradePlan(
     candidates,
     groups,
     skipped,
+    counts,
     gates: [
       {
         name: loaded.policy.buildGate,
@@ -669,6 +746,7 @@ export function createUpgradePlan(
   const patchPath = path.join(dir, 'pom.diff');
   fs.writeFileSync(planPath, `${JSON.stringify(plan, null, 2)}\n`, 'utf8');
   fs.writeFileSync(patchPath, patch, 'utf8');
+  const supersededPlans = supersedeOtherPlans(root, planId);
 
   appendUpgradeEvent(root, {
     planId: plan.planId,
@@ -681,12 +759,69 @@ export function createUpgradePlan(
     stats: {
       candidates: candidates.length,
       skipped: skipped.length,
-      blocked: blockedByPolicy.length
+      blocked: blockedByPolicy.length,
+      superseded: supersededPlans.length
     }
   });
   refreshUpgradeIndex(root);
 
   return { plan, planDir: dir, planPath, patchPath, patch, blockedByPolicy };
+}
+
+/** 计划 rebase：保留原候选的目标版本，只按当前 pom 重算 from；skipped 原因原样保留 */
+export function rebaseUpgradePlan(
+  root: string,
+  sourcePlanId: string,
+  options?: { source?: UpgradeEventSource }
+): CreatePlanResult {
+  const sourcePlan = readUpgradePlan(root, sourcePlanId);
+  const preserveTargets: Record<string, string> = {};
+  sourcePlan.candidates.forEach((item) => {
+    preserveTargets[item.packageName] = item.to;
+  });
+  const issues = readIssues(root);
+  const result = createUpgradePlan(root, issues, {
+    planId: `${newPlanId()}-reb`,
+    source: options?.source ?? 'unknown',
+    preserveTargets
+  });
+  if (!result.planPath) {
+    return result;
+  }
+  const seen = new Set(sourcePlan.skipped.map((item) => item.packageName));
+  const mergedSkipped = [...sourcePlan.skipped];
+  result.plan.skipped.forEach((item) => {
+    if (!seen.has(item.packageName)) {
+      mergedSkipped.push(item);
+      seen.add(item.packageName);
+    }
+  });
+  if (mergedSkipped.length !== result.plan.skipped.length) {
+    result.plan.skipped = mergedSkipped;
+    const policyBlocked = result.plan.candidates.filter(
+      (item) =>
+        item.mode === 'manage' && !isDependencyManagementAllowed(loadPolicy(root).policy, item.packageName)
+    ).length;
+    result.plan.counts = planCounts(result.plan, policyBlocked);
+    writeJson(result.planPath, result.plan);
+  }
+  appendUpgradeEvent(root, {
+    planId: result.plan.planId,
+    action: 'plan.rebased',
+    source: options?.source ?? 'unknown',
+    ok: true,
+    code: 'from-plan',
+    reason: sourcePlan.planId,
+    hashBefore: result.plan.pomHash,
+    hashAfter: result.plan.pomHashAfter,
+    groups: result.plan.groups.map((group) => group.name),
+    stats: {
+      candidates: result.plan.candidates.length,
+      skipped: result.plan.skipped.length
+    }
+  });
+  refreshUpgradeIndex(root);
+  return result;
 }
 
 /** 找到一份与当前 pom / 扫描结果完全一致、且仍未落盘的计划 */
@@ -705,6 +840,9 @@ function findReusablePlan(root: string, pomHash: string, issuesHash: string): Cr
     const planPath = path.join(dir, id, 'plan.json');
     const patchPath = path.join(dir, id, 'pom.diff');
     if (!fs.existsSync(planPath) || !fs.existsSync(patchPath)) {
+      continue;
+    }
+    if (fs.existsSync(path.join(dir, id, 'reverted.json')) || fs.existsSync(path.join(dir, id, 'superseded.json'))) {
       continue;
     }
     try {
@@ -740,7 +878,11 @@ export function readUpgradePlan(root: string, planId?: string): UpgradePlanFile 
     .sort();
   // 已回滚的计划不再算“当前计划”：否则最新目录是一个 revert 掉的计划，
   // check/plan 门禁会把它当成进行中，挡住真正还在推进的旧计划。
-  const activeIds = ids.filter((id) => !fs.existsSync(path.join(dir, id, 'reverted.json')));
+  const activeIds = ids.filter(
+    (id) =>
+      !fs.existsSync(path.join(dir, id, 'reverted.json')) &&
+      !fs.existsSync(path.join(dir, id, 'superseded.json'))
+  );
   const id = planId ?? activeIds[activeIds.length - 1] ?? ids[ids.length - 1];
   if (!id) {
     throw new Error('还没有升级计划：先执行 upgrade plan');
@@ -1165,6 +1307,97 @@ function policyBlockedCandidates(
     }));
 }
 
+/** 解析计划自带的 pom.diff：给 stale/drift 面板一个可读的“差在哪” */
+export function readPlanDiffSummary(root: string, plan: UpgradePlanFile): PlanDiffSummary | undefined {
+  const patchFile = path.join(planRoot(root), plan.planId, 'pom.diff');
+  let patch = '';
+  try {
+    patch = fs.readFileSync(patchFile, 'utf8');
+  } catch {
+    return undefined;
+  }
+  const lines = patch.split(/\r?\n/);
+  const items: PlanDiffItem[] = [];
+  let hunks = 0;
+  let totalChanges = 0;
+  let file = 'pom.xml';
+  let oldLine = 0;
+    let pendingRemoved: { line: number; text: string }[] = [];
+  let inHunk = false;
+  const flushRemoved = (): void => {
+    for (const removed of pendingRemoved) {
+      items.push({ file, line: removed.line, old: removed.text, new: '' });
+      totalChanges += 1;
+    }
+    pendingRemoved = [];
+  };
+  for (const line of lines) {
+    if (line.startsWith('--- ')) {
+      const raw = line.slice(4).replace(/^a\//, '').trim();
+      file = raw || 'pom.xml';
+      continue;
+    }
+    if (line.startsWith('+++ ')) {
+      continue;
+    }
+    if (line.startsWith('@@ ')) {
+      flushRemoved();
+      const match = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
+      if (!match) {
+        inHunk = false;
+        continue;
+      }
+      hunks += 1;
+      oldLine = Number(match[1]);
+      inHunk = true;
+      continue;
+    }
+    if (!inHunk) {
+      continue;
+    }
+    if (line.startsWith('-')) {
+      pendingRemoved.push({ line: oldLine, text: line.slice(1) });
+      oldLine += 1;
+      continue;
+    }
+    if (line.startsWith('+')) {
+      const newText = line.slice(1);
+      const removed = pendingRemoved.shift();
+      if (removed) {
+        items.push({ file, line: removed.line, old: removed.text, new: newText });
+      } else {
+        items.push({ file, line: oldLine, old: '', new: newText });
+      }
+      totalChanges += 1;
+      continue;
+    }
+    if (line.startsWith(' ')) {
+      flushRemoved();
+      oldLine += 1;
+    }
+  }
+  flushRemoved();
+  return {
+    file,
+    hunks,
+    totalChanges,
+    items: items.slice(0, 8),
+    truncated: totalChanges > 8
+  };
+}
+
+/** 统一计数口径：可执行只算当前真能落盘的候选，skipped 与策略阻断都计入 blocked */
+export function planCounts(plan: UpgradePlanFile, policyBlockedCount = 0): PlanCounts {
+  const skippedCount = Array.isArray(plan.skipped) ? plan.skipped.length : 0;
+  const candidateCount = Array.isArray(plan.candidates) ? plan.candidates.length : 0;
+  const blocked = skippedCount + Math.max(0, policyBlockedCount);
+  return {
+    total: candidateCount + skippedCount,
+    eligible: Math.max(0, candidateCount - Math.max(0, policyBlockedCount)),
+    blocked
+  };
+}
+
 /** CI 门禁：计划是否仍然有效、当前 pom 是否与计划一致 */
 export function checkUpgradePlan(root: string, planId?: string): CheckPlanResult {
   const plan = readUpgradePlan(root, planId);
@@ -1177,6 +1410,8 @@ export function checkUpgradePlan(root: string, planId?: string): CheckPlanResult
   const appliedNames = new Set(steps.flatMap((step) => step.packages));
   const blocked = policyBlockedCandidates(plan, loadPolicy(root).policy);
   const blockedNames = new Set(blocked.map((item) => item.packageName));
+  const counts = planCounts(plan, blocked.length);
+  const diffSummary = readPlanDiffSummary(root, plan);
   const nextGroup = PLAN_GROUP_ORDER.find((name) =>
     plan.candidates.some(
       (item) =>
@@ -1193,6 +1428,7 @@ export function checkUpgradePlan(root: string, planId?: string): CheckPlanResult
       actualHash,
       appliedCount: 0,
       total,
+      counts,
       nextGroup,
       blocked
     };
@@ -1204,11 +1440,13 @@ export function checkUpgradePlan(root: string, planId?: string): CheckPlanResult
         ok: false,
         planId: plan.planId,
         state: 'partial',
-        message: `部分应用：已落盘 ${appliedCount}/${total} 个候选，下一组 ${nextGroup ? PLAN_GROUP_LABEL[nextGroup] : '无'}`,
+        message: `部分应用：已落盘 ${appliedCount}/${counts.eligible} 个可执行候选（${counts.blocked} 项阻塞），下一组 ${nextGroup ? PLAN_GROUP_LABEL[nextGroup] : '无'}`,
         expectedHash: plan.pomHashAfter,
         actualHash,
         appliedCount,
         total,
+        counts,
+        diffSummary,
         nextGroup,
         blocked
       };
@@ -1224,6 +1462,8 @@ export function checkUpgradePlan(root: string, planId?: string): CheckPlanResult
         actualHash,
         appliedCount: 0,
         total,
+        counts,
+        diffSummary,
         nextGroup,
         blocked
       };
@@ -1236,7 +1476,9 @@ export function checkUpgradePlan(root: string, planId?: string): CheckPlanResult
       expectedHash: plan.pomHashAfter,
       actualHash,
       appliedCount,
-      total
+      total,
+      counts,
+      diffSummary
     };
   }
   const appliedFile = path.join(planRoot(root), plan.planId, 'applied.json');
@@ -1249,7 +1491,9 @@ export function checkUpgradePlan(root: string, planId?: string): CheckPlanResult
       expectedHash: plan.pomHashAfter,
       actualHash,
       appliedCount,
-      total
+      total,
+      counts,
+      diffSummary
     };
   }
   return {
@@ -1261,6 +1505,7 @@ export function checkUpgradePlan(root: string, planId?: string): CheckPlanResult
     actualHash,
     appliedCount,
     total,
+    counts,
     blocked
   };
 }

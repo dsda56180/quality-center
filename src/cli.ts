@@ -26,7 +26,14 @@ import {
 } from './agentOps';
 import { AgentScanEvent } from './agentApi';
 import { EXTERNAL_TOOLS, ToolId } from './tools';
-import { applyUpgradePlan, checkUpgradePlan, createUpgradePlan, readIssues, revertUpgradePlan } from './upgradePlanFile';
+import {
+  applyUpgradePlan,
+  checkUpgradePlan,
+  createUpgradePlan,
+  readIssues,
+  rebaseUpgradePlan,
+  revertUpgradePlan
+} from './upgradePlanFile';
 import { readUpgradeEvents, readUpgradeIndex, refreshUpgradeIndex } from './upgradeEvents';
 import { digestScan } from './scanDigest';
 import { projectStatus } from './status';
@@ -118,7 +125,7 @@ interface Args {
 function parseArgs(argv: string[]): Args {
   const flags: Record<string, string | true> = {};
   const positional: string[] = [];
-  const takesValue = new Set(['--only', '--fail-on', '--out', '--path', '--plan', '--hash', '--group', '--detail', '--top', '--log', '--mute', '--sarif', '--failure', '--scope']);
+  const takesValue = new Set(['--only', '--fail-on', '--out', '--path', '--plan', '--hash', '--group', '--detail', '--top', '--log', '--mute', '--sarif', '--failure', '--scope', '--rebase']);
   for (let i = 0; i < argv.length; i += 1) {
     const item = argv[i];
     if (item.startsWith('--')) {
@@ -453,6 +460,24 @@ async function upgradeCommand(args: Args): Promise<number> {
       progress('还没有扫描结果：先执行 scan（或 scan --only trivy），再生成升级计划');
       return 2;
     }
+    if (typeof args.flags['--rebase'] === 'string') {
+      const sourcePlanId = String(args.flags['--rebase']).trim();
+      if (!sourcePlanId) {
+        progress('--rebase 需要一个 planId');
+        return 3;
+      }
+      const rebased = rebaseUpgradePlan(root, sourcePlanId, { source: 'cli' });
+      if (args.flags['--json'] === true) {
+        process.stdout.write(`${JSON.stringify(rebased.plan, null, 2)}\n`);
+        return 0;
+      }
+      process.stdout.write(
+        `已 rebase：${sourcePlanId} → ${rebased.plan.planId}\n` +
+          `候选 ${rebased.plan.candidates.length} 项，跳过原因保留 ${rebased.plan.skipped.length} 项，状态回到 pending\n` +
+          `计划：${path.relative(root, rebased.planPath)}\n`
+      );
+      return 0;
+    }
     if (args.flags['--replace'] !== true) {
       try {
         const active = checkUpgradePlan(root);
@@ -571,7 +596,8 @@ async function upgradeCommand(args: Args): Promise<number> {
       pending: '待落盘',
       partial: '进行中',
       applied: '已完成',
-      reverted: '已回滚'
+      reverted: '已回滚',
+      superseded: '已替代'
     };
     const lines: string[] = [];
     lines.push(`计划 ${plans.length} 个 · 事件 ${events.length} 条（最近 ${limit} 条）`);

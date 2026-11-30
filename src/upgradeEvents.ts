@@ -22,6 +22,7 @@ export type UpgradeEventSource = 'panel' | 'cli' | 'mcp' | 'api' | 'build' | 'un
 export type UpgradeEventAction =
   | 'plan.created'
   | 'plan.reused'
+  | 'plan.rebased'
   | 'apply.preview'
   | 'apply.write'
   | 'apply.skip'
@@ -36,6 +37,7 @@ export interface UpgradeEventStats {
   skipped?: number;
   applied?: number;
   blocked?: number;
+  superseded?: number;
   cvesBefore?: number;
   cvesAfter?: number;
   resolved?: number;
@@ -83,14 +85,20 @@ export interface UpgradeEvent {
 /** appendUpgradeEvent 的入参：时间、schema、工具版本由本模块补齐 */
 export type UpgradeEventInput = Omit<UpgradeEvent, 'at' | 'schemaVersion' | 'toolVersion'>;
 
-export type UpgradeIndexState = 'pending' | 'partial' | 'applied' | 'reverted';
+export type UpgradeIndexState = 'pending' | 'partial' | 'applied' | 'reverted' | 'superseded';
 
 export interface UpgradeIndexPlan {
   planId: string;
   createdAt: string;
   state: UpgradeIndexState;
+  /** 仍是当前可继续推进的计划；reverted/superseded 为 false */
+  active: boolean;
   candidates: number;
   skipped: number;
+  /** total / eligible / blocked 同源计数 */
+  eligible?: number;
+  blocked?: number;
+  total?: number;
   applied: number;
   crossLine: number;
   groups: string[];
@@ -98,6 +106,8 @@ export interface UpgradeIndexPlan {
   lastEventAt?: string;
   lastSource?: UpgradeEventSource;
   revertedAt?: string;
+  supersededAt?: string;
+  supersededBy?: string;
 }
 
 export interface UpgradeIndex {
@@ -259,6 +269,7 @@ interface RawPlanFile {
   createdAt?: string;
   candidates?: { packageName?: string; crossLine?: boolean }[];
   skipped?: unknown[];
+  counts?: { total?: number; eligible?: number; blocked?: number };
   groups?: { name?: string }[];
 }
 
@@ -294,6 +305,9 @@ export function refreshUpgradeIndex(root: string): UpgradeIndex {
       const plan = readJson<RawPlanFile>(planFile);
       const appliedJson = readJson<{ appliedAt?: string }>(path.join(dir, planId, 'applied.json'));
       const revertedJson = readJson<{ revertedAt?: string }>(path.join(dir, planId, 'reverted.json'));
+      const supersededJson = readJson<{ supersededAt?: string; supersededBy?: string }>(
+        path.join(dir, planId, 'superseded.json')
+      );
       const steps = readJson<RawStep[]>(path.join(dir, planId, 'steps.json'));
       const candidates = Array.isArray(plan?.candidates) ? plan!.candidates! : [];
       const appliedCount = new Set(
@@ -306,17 +320,24 @@ export function refreshUpgradeIndex(root: string): UpgradeIndex {
       let state: UpgradeIndexState = 'pending';
       if (revertedJson) {
         state = 'reverted';
+      } else if (supersededJson) {
+        state = 'superseded';
       } else if (appliedJson) {
         state = 'applied';
       } else if (appliedCount > 0) {
         state = 'partial';
       }
+      const counts = plan?.counts;
       plans.push({
         planId,
         createdAt: plan?.createdAt ?? '',
         state,
+        active: !revertedJson && !supersededJson,
         candidates: candidates.length,
         skipped: Array.isArray(plan?.skipped) ? plan!.skipped!.length : 0,
+        eligible: typeof counts?.eligible === 'number' ? counts.eligible : candidates.length,
+        blocked: typeof counts?.blocked === 'number' ? counts.blocked : Array.isArray(plan?.skipped) ? plan!.skipped!.length : 0,
+        total: typeof counts?.total === 'number' ? counts.total : candidates.length + (Array.isArray(plan?.skipped) ? plan!.skipped!.length : 0),
         applied: appliedCount,
         crossLine: candidates.filter((item) => Boolean(item.crossLine)).length,
         groups: Array.isArray(plan?.groups)
@@ -325,7 +346,9 @@ export function refreshUpgradeIndex(root: string): UpgradeIndex {
         lastAction: lastEvent?.action,
         lastEventAt: lastEvent?.at,
         lastSource: lastEvent?.source,
-        revertedAt: revertedJson?.revertedAt
+        revertedAt: revertedJson?.revertedAt,
+        supersededAt: supersededJson?.supersededAt,
+        supersededBy: supersededJson?.supersededBy
       });
     }
   } catch {

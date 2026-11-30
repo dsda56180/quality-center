@@ -26,12 +26,63 @@ function sha256(text: string): string {
   return `sha256:${crypto.createHash('sha256').update(text, 'utf8').digest('hex')}`;
 }
 
+const SOURCE_EXT = new Set(['.java', '.kt', '.kts', '.groovy', '.scala']);
+const SKIP_DIR = new Set(['.git', '.quality-center', 'target', 'build', 'out', 'node_modules', 'bin']);
+
+/** 非 git 兜底：只取 src 下源文件的最大 mtime 与文件数，不做全文哈希 */
+function sourceMaxMtime(root: string): { maxMtime: number; count: number } {
+  const src = path.join(root, 'src');
+  if (!fs.existsSync(src)) {
+    return { maxMtime: 0, count: 0 };
+  }
+  const stack = [src];
+  let maxMtime = 0;
+  let count = 0;
+  while (stack.length > 0) {
+    const dir = stack.pop()!;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (!SKIP_DIR.has(entry.name)) {
+          stack.push(full);
+        }
+        continue;
+      }
+      if (!entry.isFile()) {
+        continue;
+      }
+      if (!SOURCE_EXT.has(path.extname(entry.name).toLowerCase())) {
+        continue;
+      }
+      try {
+        const mtime = Math.floor(fs.statSync(full).mtimeMs);
+        maxMtime = Math.max(maxMtime, mtime);
+        count += 1;
+      } catch {
+        // 无权限或并发删除：跳过
+      }
+    }
+  }
+  return { maxMtime, count };
+}
+
 /**
- * 计算当前扫描输入。git 不可用（没装、不是仓库、超时）时只保留 pomHash，
+ * 计算当前扫描输入。git 不可用（没装、不是仓库、超时）时用 pomHash + 源文件最大 mtime 兜底，
  * 不因为取不到 git 就把扫描卡住。
  */
 export async function currentScanInputs(root: string): Promise<ScanInputs> {
   const inputs: ScanInputs = { pomHash: pomHashOf(root) };
+  const source = sourceMaxMtime(root);
+  if (source.count > 0) {
+    inputs.sourceMaxMtime = source.maxMtime;
+    inputs.sourceFileCount = source.count;
+  }
   const git = resolveBinary('git');
   if (!git) {
     return inputs;
@@ -57,7 +108,7 @@ export async function currentScanInputs(root: string): Promise<ScanInputs> {
   return inputs;
 }
 
-/** 两次输入是否等价：缺 git 字段时退化为只比 pom */
+/** 两次输入是否等价：缺 git 字段时退化为 pom + 源文件 mtime */
 export function sameScanInputs(left?: ScanInputs, right?: ScanInputs): boolean {
   if (!left || !right) {
     return false;
@@ -70,6 +121,9 @@ export function sameScanInputs(left?: ScanInputs, right?: ScanInputs): boolean {
   }
   if (left.gitStatusHash || right.gitStatusHash) {
     return left.gitStatusHash === right.gitStatusHash;
+  }
+  if (left.sourceMaxMtime !== undefined || right.sourceMaxMtime !== undefined) {
+    return left.sourceMaxMtime === right.sourceMaxMtime && left.sourceFileCount === right.sourceFileCount;
   }
   return true;
 }
@@ -90,6 +144,17 @@ export function describeInputsChange(previous: ScanInputs | undefined, next: Sca
   }
   if (previous.gitStatusHash !== next.gitStatusHash) {
     return '工作区文件有改动';
+  }
+  if (
+    previous.sourceMaxMtime !== undefined ||
+    next.sourceMaxMtime !== undefined
+  ) {
+    if (previous.sourceMaxMtime !== next.sourceMaxMtime) {
+      return '源文件有改动（mtime 变化）';
+    }
+    if (previous.sourceFileCount !== next.sourceFileCount) {
+      return '源文件数量变化';
+    }
   }
   return '';
 }

@@ -175,7 +175,7 @@ async function main() {
   const planRun = run(['upgrade', 'plan', dir, '--json']);
   check('plan 退出码 0', planRun.code === 0, planRun.err.trim());
   const plan = planRun.code === 0 ? JSON.parse(planRun.out) : {};
-  check('schemaVersion = 3', plan.schemaVersion === '3', String(plan.schemaVersion));
+  check('schemaVersion = 4', plan.schemaVersion === '4', String(plan.schemaVersion));
   check('pomHash 与当前 pom 一致', plan.pomHash === sha256(original));
   check('框架目标由策略推导（2.7.18）', plan.project?.frameworkTarget === '2.7.18', String(plan.project?.frameworkTarget));
   check(
@@ -231,6 +231,27 @@ async function main() {
       plan.candidates.every((item) => typeof item.group === 'string'),
     JSON.stringify(plan.groups?.map((group) => group.name))
   );
+  check(
+    'plan 带 total/eligible/blocked 同源计数',
+    plan.counts &&
+      plan.counts.total === plan.candidates.length + plan.skipped.length &&
+      plan.counts.eligible + plan.counts.blocked === plan.counts.total &&
+      plan.counts.eligible <= plan.candidates.length,
+    JSON.stringify({ counts: plan.counts, candidates: plan.candidates.length, skipped: plan.skipped.length })
+  );
+  const initialNext = JSON.parse(run(['next', dir, '--json']).out);
+  check(
+    'next 的进度分母只用 eligible，并单列 blocked',
+    initialNext.plan &&
+      initialNext.plan.total === plan.counts.total &&
+      initialNext.plan.eligible === plan.counts.eligible &&
+      initialNext.plan.blockedCount === plan.counts.blocked &&
+      typeof initialNext.progress === 'string' &&
+      initialNext.progress.includes(`${plan.counts.eligible} 可执行`) &&
+      initialNext.progress.includes(`${plan.counts.blocked} 阻塞`),
+    JSON.stringify({ plan: initialNext.plan, progress: initialNext.progress })
+  );
+
 
   const managedDir = prepare();
   const managedPom = POM.replace(
@@ -400,6 +421,12 @@ async function main() {
   const list = await client.request('tools/list', {});
   const names = (list.result?.tools ?? []).map((tool) => tool.name);
   check('tools/list 含 quality_upgrade_plan', names.includes('quality_upgrade_plan'));
+  const planTool = (list.result?.tools ?? []).find((tool) => tool.name === 'quality_upgrade_plan');
+  check(
+    'quality_upgrade_plan 支持 rebasePlanId',
+    planTool?.inputSchema?.properties?.rebasePlanId?.type === 'string',
+    JSON.stringify(planTool?.inputSchema?.properties ?? {})
+  );
   check('tools/list 含 quality_upgrade_apply', names.includes('quality_upgrade_apply'));
   check('tools/list 含 quality_upgrade_authorize', names.includes('quality_upgrade_authorize'));
   check('tools/list 含 quality_upgrade_check', names.includes('quality_upgrade_check'));
@@ -446,6 +473,11 @@ async function main() {
   check('MCP status 带工具状态', Array.isArray(status.tools) && status.tools.length > 0);
   check('MCP status 带扫描计数', status.scan?.hasResult === true && status.scan?.total === 3);
   check('MCP status 带计划进度', status.upgradePlan?.state === 'applied');
+  check(
+    'MCP status 单列 eligible/blocked',
+    status.upgradePlan?.eligible + status.upgradePlan?.blocked === status.upgradePlan?.total,
+    JSON.stringify(status.upgradePlan)
+  );
   check('MCP status 带运行态（事件快照）', typeof status.run?.runId === 'string' && status.run?.status === 'running');
   check(
     'MCP 工具包含 quality_finalize',
@@ -1337,6 +1369,17 @@ async function main() {
     staleNext.command
   );
   check('stale 仍能识别旧计划的 0 进度', staleNext.plan?.appliedCount === 0 && staleNext.plan?.planId === stalePlan.planId);
+  check(
+    'stale 卡带 hunk 数与前 3 处差异',
+    staleNext.plan?.diffSummary &&
+      staleNext.plan.diffSummary.hunks >= 1 &&
+      Array.isArray(staleNext.plan.diffSummary.items) &&
+      staleNext.plan.diffSummary.items.length >= 1 &&
+      staleNext.plan.diffSummary.items.slice(0, 3).every(
+        (item) => item.file === 'pom.xml' && Number.isInteger(item.line) && typeof item.old === 'string' && typeof item.new === 'string'
+      ),
+    JSON.stringify(staleNext.plan?.diffSummary)
+  );
 
   const driftDir = prepare();
   const driftPlan = JSON.parse(run(['upgrade', 'plan', driftDir, '--json']).out);
@@ -1367,6 +1410,56 @@ async function main() {
     driftNext.state === 'drift' && (driftNext.blockers || []).some((item) => item.code === 'pom-drift'),
     JSON.stringify(driftNext.blockers)
   );
+  check('drift 卡也带 diffSummary', driftNext.plan?.diffSummary?.hunks >= 1, JSON.stringify(driftNext.plan?.diffSummary));
+
+  console.log('\n14) rebase：保留目标版本，只重算当前版本');
+  const rebaseDir = prepare();
+  const rebasePlan = JSON.parse(run(['upgrade', 'plan', rebaseDir, '--json']).out);
+  const rebasePom = path.join(rebaseDir, 'pom.xml');
+  const rebaseOriginal = fs.readFileSync(rebasePom, 'utf8');
+  // 0 落盘后手改 pom：Boot 父版本从 2.4.2 改到 2.5.0，目标仍是计划里的 2.7.18
+  fs.writeFileSync(rebasePom, rebaseOriginal.replace('<version>2.4.2</version>', '<version>2.5.0</version>'), 'utf8');
+  const rebasedRun = run(['upgrade', 'plan', rebaseDir, '--rebase', rebasePlan.planId, '--json']);
+  check('rebase 退出码 0', rebasedRun.code === 0, rebasedRun.err.trim());
+  const rebasedPlan = JSON.parse(rebasedRun.out);
+  check('rebase 生成新 planId', rebasedPlan.planId && rebasedPlan.planId !== rebasePlan.planId);
+  const rebasedBoot = rebasedPlan.candidates?.find(
+    (item) => item.groupId === 'org.springframework.boot' && item.mode === 'parent'
+  );
+  check(
+    'rebase 只重算 currentVersion，目标版本保留',
+    rebasedBoot?.from === '2.5.0' && rebasedBoot?.to === '2.7.18',
+    JSON.stringify(rebasedBoot)
+  );
+  check(
+    'rebase 保留原 skipped 原因',
+    (rebasePlan.skipped || []).every((item) =>
+      (rebasedPlan.skipped || []).some((nextItem) => nextItem.packageName === item.packageName && nextItem.reason === item.reason)
+    ),
+    JSON.stringify({ before: rebasePlan.skipped, after: rebasedPlan.skipped })
+  );
+  const rebasedCheck = run(['upgrade', 'check', rebaseDir, '--json']);
+  check(
+    'rebase 后状态回到 pending',
+    rebasedCheck.code === 1 && /\bpending\b/.test(rebasedCheck.out),
+    rebasedCheck.out.slice(0, 200)
+  );
+  const rebaseLog = JSON.parse(run(['upgrade', 'log', rebaseDir, '--json']).out);
+  const rebasedIndex = rebaseLog.index?.plans?.find((item) => item.planId === rebasedPlan.planId);
+  const oldIndex = rebaseLog.index?.plans?.find((item) => item.planId === rebasePlan.planId);
+  check(
+    'index.json 标记 active/superseded',
+    rebasedIndex?.active === true && oldIndex?.active === false && oldIndex?.state === 'superseded',
+    JSON.stringify({ old: oldIndex, next: rebasedIndex })
+  );
+  const rebaseNext = JSON.parse(run(['next', rebaseDir, '--json']).out);
+  check(
+    '面板历史只把新计划标为活动',
+    rebaseNext.plan?.planId === rebasedPlan.planId &&
+      (rebaseNext.plan.history || []).some((item) => item.planId === rebasePlan.planId && item.active === false) &&
+      (rebaseNext.plan.history || []).some((item) => item.planId === rebasedPlan.planId && item.active === true),
+    JSON.stringify(rebaseNext.plan?.history)
+  );
 
   // 启动扫描复用判定：同样的输入不重扫，pom 变了才重扫
   const scanInputs = await import(pathToFileURL(path.join(ROOT, 'out', 'scanInputs.js')).href);
@@ -1387,6 +1480,24 @@ async function main() {
     scanInputs.describeInputsChange(inputsBefore, inputsChanged)
   );
   check('旧结果没有登记输入时按“必须重扫”处理', !scanInputs.sameScanInputs(undefined, inputsBefore));
+  const srcDir = path.join(driftDir, 'src', 'main', 'java');
+  fs.mkdirSync(srcDir, { recursive: true });
+  const javaFile = path.join(srcDir, 'Demo.java');
+  fs.writeFileSync(javaFile, 'class Demo {}\n', 'utf8');
+  const sourceA = await scanInputs.currentScanInputs(driftDir);
+  check(
+    '非 git 兜底登记源文件最大 mtime',
+    typeof sourceA.sourceMaxMtime === 'number' && sourceA.sourceMaxMtime > 0 && sourceA.sourceFileCount === 1,
+    JSON.stringify(sourceA)
+  );
+  fs.utimesSync(javaFile, new Date(Date.now() + 5000), new Date(Date.now() + 5000));
+  const sourceB = await scanInputs.currentScanInputs(driftDir);
+  check('非 git 下源文件 mtime 变化 → 必须重扫', !scanInputs.sameScanInputs(sourceA, sourceB));
+  check(
+    '非 git 重扫原因写清是源文件 mtime',
+    scanInputs.describeInputsChange(sourceA, sourceB).includes('源文件'),
+    scanInputs.describeInputsChange(sourceA, sourceB)
+  );
 
   console.log(`\n结果：${passed} 通过，${failures.length} 失败`);
   if (failures.length) {
