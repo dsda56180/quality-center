@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-30T02:13:55Z",
-  "updated_at": "2026-11-30T05:41:12Z",
+  "updated_at": "2026-11-30T05:51:59Z",
   "files": {
     ".gitattributes": {
       "role": "index",
@@ -59,9 +59,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "0a13a38bdce2dcd84ac97c45fb597ba51b6a7f28e902bbe431447c487bea75a8",
-      "size": 53217,
-      "normalized_sha256": "0a13a38bdce2dcd84ac97c45fb597ba51b6a7f28e902bbe431447c487bea75a8"
+      "sha256": "7dca3e52f99695e0bf476e7dfb76ae27b10b1e9de53328b4d44529a3eff211b9",
+      "size": 53593,
+      "normalized_sha256": "7dca3e52f99695e0bf476e7dfb76ae27b10b1e9de53328b4d44529a3eff211b9"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -77,15 +77,15 @@
     },
     "docs/OPTIMIZATION-PLAN.md": {
       "role": "index",
-      "sha256": "324b2deec2e12295d9318e280994413157deb71e0089a4cce8d0a9b4315bd4e2",
-      "size": 42630,
-      "normalized_sha256": "324b2deec2e12295d9318e280994413157deb71e0089a4cce8d0a9b4315bd4e2"
+      "sha256": "016d7a7adf1b22a934c666b0855c46e02470d5dc0fb8d915ddf652119e4413a0",
+      "size": 45564,
+      "normalized_sha256": "016d7a7adf1b22a934c666b0855c46e02470d5dc0fb8d915ddf652119e4413a0"
     },
     "docs/PROJECT-STATUS.md": {
       "role": "index",
-      "sha256": "0f02350fec06ad8d524c745e44c60b88cd66d1bcd8ac13f24aca4779e77d9a82",
-      "size": 24746,
-      "normalized_sha256": "0f02350fec06ad8d524c745e44c60b88cd66d1bcd8ac13f24aca4779e77d9a82"
+      "sha256": "be6d63cbbd4703a4f7532a0b41078988cce81158e7d07dad8f364ea5e96aa5f7",
+      "size": 27317,
+      "normalized_sha256": "be6d63cbbd4703a4f7532a0b41078988cce81158e7d07dad8f364ea5e96aa5f7"
     },
     "docs/RULES.md": {
       "role": "index",
@@ -95,9 +95,9 @@
     },
     "docs/risk-cards/R-REDIS-SERIALIZER-01.md": {
       "role": "index",
-      "sha256": "5e0ff05210627368fda8e0bc1861552a01a8b37531967ba748f78e6b7e7e0e8a",
-      "size": 9440,
-      "normalized_sha256": "5e0ff05210627368fda8e0bc1861552a01a8b37531967ba748f78e6b7e7e0e8a"
+      "sha256": "846e13698ace368765462d3e10efeed1f489ab7da29b22b30a27b585049efed5",
+      "size": 11202,
+      "normalized_sha256": "846e13698ace368765462d3e10efeed1f489ab7da29b22b30a27b585049efed5"
     },
     "docs/risk-cards/RISK-CARD-TEMPLATE.md": {
       "role": "index",
