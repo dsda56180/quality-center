@@ -766,11 +766,11 @@ export function getHtml(nonce: string): string {
   .wz-gate-diff .wz-diff-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 3px; color: var(--vscode-descriptionForeground); }
   .wz-gate-diff .wz-diff-head > span { opacity: .8; }
   .wz-diff-more {
-    flex: none; min-height: 24px; padding: 2px 10px; border-radius: 3px;
+    flex: none; min-height: 18px; padding: 0 6px; border-radius: 3px;
     border: 1px solid var(--vscode-textLink-foreground);
     background: var(--vscode-textLink-foreground);
     color: var(--vscode-editor-background); cursor: pointer;
-    font-family: var(--vscode-font-family); font-size: 11px; font-weight: 600; line-height: 1.5;
+    font-family: var(--vscode-font-family); font-size: 10px; font-weight: 600; line-height: 16px;
   }
   .wz-diff-more:hover {
     border-color: var(--vscode-textLink-activeForeground, var(--vscode-textLink-foreground));

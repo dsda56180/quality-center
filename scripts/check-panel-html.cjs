@@ -8,6 +8,7 @@ const finalize = fs.readFileSync(path.join(__dirname, '..', 'src', 'finalize.ts'
 const extension = fs.readFileSync(path.join(__dirname, '..', 'src', 'extension.ts'), 'utf8');
 const nextAction = fs.readFileSync(path.join(__dirname, '..', 'src', 'nextAction.ts'), 'utf8');
 const planFile = fs.readFileSync(path.join(__dirname, '..', 'src', 'upgradePlanFile.ts'), 'utf8');
+const planReport = fs.readFileSync(path.join(__dirname, '..', 'src', 'panel', 'planDiffReport.ts'), 'utf8');
 const checks = {
   aiBusy: h.includes('body.ai-busy'),
   aiStatus: h.includes('id="aistatus"'),
@@ -182,13 +183,16 @@ const checks = {
     h.includes("b.code === 'pom-drift'") && h.includes("w.code === 'plan-stale'") &&
     h.includes('当前 pom 与计划的差异') && h.includes('工作区 pom 改动（无计划快照）') &&
     h.includes('data-msg="openPlanDiff"') && h.includes('查看全部'),
-  planDiffFull: provider.includes('openPlanDiff') && provider.includes("'vscode.diff'") &&
-    provider.includes('pom.after.xml') && provider.includes('pom.mismatch.diff'),
+  planDiffFull: provider.includes("'qualityCenterPlanDiff'") &&
+    provider.includes('createWebviewPanel') && provider.includes('renderPlanDiffReport') &&
+    planReport.includes('计划要求的变更') && planReport.includes('计划基线') &&
+    planReport.includes('未纳入计划的项') && planReport.includes('当前 pom 与计划目标'),
   planDiffClickBound: h.includes('el.querySelector(\'[data-msg="openPlanDiff"]\')') &&
     h.includes("type: 'openPlanDiff'") && h.includes('planDiffLinkEl.type = \'button\''),
   planDiffContrast: h.includes('background: var(--vscode-textLink-foreground);') &&
     h.includes('color: var(--vscode-editor-background)') &&
-    h.includes('font-weight: 600') &&
+    h.includes('font-weight: 600') && h.includes('min-height: 18px') &&
+    h.includes('font-size: 10px') &&
     h.includes('border: 1px solid var(--vscode-textLink-foreground)') &&
     h.includes('.wz-gate-diff .wz-diff-head > span { opacity: .8; }') &&
     !h.includes('.wz-gate-diff .wz-diff-head { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; opacity: .75;'),
