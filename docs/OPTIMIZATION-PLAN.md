@@ -1,8 +1,8 @@
 # Quality Center 最终修复方案
 
-> 状态：已纳入，待实施
-> 适用范围：插件修复主流程、风险披露、发布就绪度、静态缺陷治理
-> 基准版本：0.28.21 / `401480a`
+> 状态：批次 1–3 已落地（0.29.0–0.30.1）；0.31.0 完成“计划 stale/drift 分层 + 扫描输入复用”；批次 4 待实施
+> 适用范围：插件修复主流程、风险披露、发布就绪度、静态缺陷治理、计划与扫描的输入一致性
+> 基准版本：0.31.0 / `eef71af`
 > 关联现状：`docs/PROJECT-STATUS.md`
 > 归档规则：后续所有方案调整、任务变更、决策变更都在文末“变更记录”追加，不覆盖历史版本。
 
@@ -336,6 +336,10 @@
 | T12 | 接受风险审计与到期 | `accepted-risks.json` | 到期前提醒；过期风险自动降级为 blocked |
 | T13 | 文档归档纪律 | 本文件 + `PROJECT-STATUS.md` | 每次改动追加变更记录；版本/提交/验证可追溯 |
 
+### 批次 4：计划与扫描的输入一致性（建议 0.31.x → 0.32.0）
+
+> 0.31.0 已先解决“过期计划天天报红”和“打开就重扫”两个表象问题；批次 4 处理剩下的可读性与意图保留。设计依据、方案取舍见第 12 节，T14–T18 的交付物与验收见第 13 节。
+
 ## 9. 验收与发布
 
 ### 9.1 插件侧
@@ -371,6 +375,10 @@
 | D-004 | 2026-11-30 | Redis 序列化器切换暂不直接上线 | 旧缓存格式不兼容，影响 32 个 key / 116 处操作 |
 | D-005 | 2026-11-30 | `SPRING_ENDPOINT` 77 条标 informational | 端点标记不是缺陷，计入分母会误导 |
 | D-006 | 2026-11-30 | 规则族先影子模式，再自动批量 | 避免把 `TypeReference` 等样本错误 auto 化 |
+| D-007 | 2026-11-30 | 计划状态按“落盘事实”分层，不引入人工确认（ack）状态 | 0 落盘不存在覆盖风险，判 `stale`；有落盘才是 `drift`。状态可由文件推导，不需要额外状态文件累积 |
+| D-008 | 2026-11-30 | “结果是否可用”统一比 `RepoFingerprint`（pomHash+HEAD+status），不再各自为政 | 扫描/构建/计划/收尾四处口径不一致，是“有结果又重扫”“构建不算证据”这类争议的根因 |
+| D-009 | 2026-11-30 | 旧计划只标 `superseded`、不自动删除 | 17 个计划里 reverted/partial 仍有回滚和审计价值，删除不可逆；折叠视图就能解决“看不清” |
+| D-010 | 2026-11-30 | 进度分母改用 `eligible`，`blocked_policy` 单列 | 22 个候选里 17 个被 JDK8/策略挡掉，用 total 当分母会把“5 件可做”显示成“22 件没做” |
 
 ## 11. 变更记录
 
@@ -380,3 +388,61 @@
 | 2026-11-30 | `0.29.0` / `0afbe3d` | 落地批次 1：T01 完成契约、T02 P0 风险卡/接受门禁、T03 报告重写、T05 informational；T04 风险卡归档但仍 pending | `npm run verify:all` 141 通过；P0 未接受/已接受/eligible>0/endpoint 均有断言 |
 | 2026-11-30 | `0.30.0` / `457805f` | 落地批次 2/3：T06 规则族影子分类、T07 族级确认、T08 构建检查点、T09 续跑复用、T10 测试门禁、T11 面板、T12 风险到期 | `npm run verify:all` 142 通过；新增规则族/构建检查点/续跑/过期断言 |
 | 2026-11-30 | `0.30.1` / `8f1a494` | 补 T08 硬上限：`RunState.packageBuilds` 计数，达到 4 次后活动计划改 compile，收尾最多第 5 次 package | `npm run verify:all` 142 通过；新增 packageBuilds 触顶断言 |
+| 2026-11-30 | `0.31.0` / `eef71af` | 计划状态拆 `stale`（0 落盘+改 pom，只提示重规划）与 `drift`（已有落盘又改，继续拦）；扫描结果记录 `inputs`（pomHash/gitHead/gitStatusHash），启动时输入未变即复用；CLI/MCP/next/面板同步；`verify:upgrade` 增 13 项断言 | `npm run verify:all` 全绿，`verify:upgrade` 155 项 |
+
+## 12. 下一步优化设计（批次 4，0.31.x → 0.32.0）
+
+### 12.1 0.31.0 之后还剩下什么
+
+0.31.0 解决了两个“表象”问题：过期计划不再天天红色阻塞、打开项目不再无脑重扫。用验证项目复核后，剩下的是“看懂了但读不懂”的问题：
+
+1. **计划目录没有归属**：`upgrade/` 下 17 个计划（12 pending、3 partial、2 reverted），`index.json` 没有 `active` 字段，活动计划只能按“最新未回滚”推定；人和 agent 都无法一眼确认哪份算数。
+2. **进度分母失真**：最新计划 `up-20261127-174138` 是 22 个候选、17 个 skipped、0 落盘。面板“计划 0/22”把 17 个被 JDK8 / 策略挡掉的候选算进分母，看起来还有 22 件事，实际可执行只有 5 件。
+3. **不一致只有哈希**：计划基线 `sha256:19bc9a…`、当前 pom `sha256:5905fa…`，实际差异是 `pom.xml` +226/−15 行（Boot 2.4.2→2.7.18、批量版本 pin、新增 dependencyManagement）。用户无法从两个哈希判断“该保留还是该回滚”。
+4. **复用不可见**：启动跳过扫描只写日志，面板上看不到“这是上一轮结果，输入未变所以没重扫”，用户会怀疑漏扫；反过来真重扫时也看不到“为什么”。
+
+### 12.2 方案对比与取舍
+
+| 问题 | 候选方案 | 取舍 |
+| --- | --- | --- |
+| 计划目录堆积 | A 自动删除旧计划 / B 标记 `superseded` + 视图折叠 / C 只提示 | 选 B：reverted、partial 的计划仍有回滚与审计价值，删除不可逆；折叠能解决“看不清”，不需要牺牲证据 |
+| 过期后怎么办 | A 自动 replan / B `--rebase` 保留旧意图 / C 只提示重规划 | 选 B 为主、C 兜底：自动 replan 会静默换 `planId` 并丢掉用户已确认的目标版本；rebase 只在新 pom 上重算 `currentVersion`，不可行项落到 skipped 并保留原因 |
+| 差异呈现 | A 归一化哈希（忽略换行/BOM）/ B 生成 diff 摘要 | B 为主：哈希相等没有信息量，diff 才能回答“保留还是回滚”；A 只对纯行尾/BOM 差异放行，作为降噪补丁，不得掩盖语义改动 |
+| 进度分母 | A 继续 total / B eligible + blocked 双分母 | 选 B：`total` 保留可追溯，进度按 `eligible` 计算，`blocked_policy` 单独列；否则 17 个 skipped 会永久污染进度 |
+
+### 12.3 统一指纹（架构收口）
+
+“结果是否过期”现在散在四个地方，口径还不一致：
+
+| 模块 | 现有依据 |
+| --- | --- |
+| 扫描 | `ScanResult.inputs`（0.31.0 新增，pomHash/gitHead/gitStatusHash） |
+| 构建 | `build-result.pomHash` |
+| 升级计划 | `plan.pomHash` / `pomHashAfter` / 每步 `hashAfter` |
+| 收尾报告 | `final-report.planId` + 构建记录的 pomHash |
+
+收敛为一份 `RepoFingerprint`：`pomHash + gitHead + gitStatusHash`（`git status` 排除 `.quality-center`）。任何“能不能复用 / 算不算验收证据”的判断先比指纹，再谈语义。收益是 agent 侧一个概念就能解释全部状态；代价是一次跨模块改造，所以先做读取侧兼容（缺字段一律按“过期”处理），不强制迁移旧数据。
+
+### 12.4 非目标
+
+- 不自动删除计划目录、不自动 rebase、不自动改 `pom.xml`；
+- 不把纯格式差异当成语义变更，也不因此放行 `drift`；
+- 不为“读起来更顺”牺牲哈希门禁：`apply` 仍只认 `planId + pomHash`。
+
+## 13. 批次 4 任务与验收（T14–T18）
+
+| ID | 任务 | 交付物 | 验收标准 |
+| --- | --- | --- | --- |
+| T14 | 计划生命周期收口 | `upgradePlanFile.ts`、`index.json`、`panel/html.ts` | `index.json` 增 `active`；修订计划标 `superseded`；面板只列活动 + 最近 2 个，其余折叠；`upgrade log` 与 revert 仍能读到旧计划 |
+| T15 | 不一致的差异摘要 | `upgradePlanFile.ts`（`diffSummary`）、`nextAction.ts`、面板 | `stale`/`drift` 卡展示前 3 处差异（文件、行号、旧值→新值）与 hunk 数；本次项目能指出 Boot 版本、guava 属性、dependencyManagement 三类改动 |
+| T16 | 计划 rebase | `cli.ts`（`upgrade plan --rebase <planId>`）、`mcp.ts` | 0 落盘后 pom 被改，rebase 保留原候选的目标版本意图，只重算 `currentVersion`；17 个 skipped 原因原样保留；rebase 后状态回到 `pending` |
+| T17 | 可执行分母 | `plan.json`、`nextAction.ts`、`status.ts`、面板 | 计划同时给 `total / eligible / blocked`；22 候选 17 skipped 时显示“0/5 可执行（17 阻塞）”，进度按 eligible 计算 |
+| T18 | 复用可见化 | `QualityViewProvider.ts`、`panel/html.ts`、`scanInputs.ts` | 扫描卡显示“结果 11:14 · 输入未变（复用）”或“pom 已变，重扫中（原因）”；非 git 仓库用 `pomHash + 源文件最大 mtime` 兜底 |
+
+优先级：**T17 → T15 → T14 → T18 → T16**。先让数字诚实（T17），再回答“差在哪”（T15），再收口目录（T14），再做复用可视化（T18），最后才动计划语义（T16，风险最高，需要完整 rebase 断言）。
+
+验收口径：
+
+- 全部新能力必须有 `verify:upgrade` / `verify:panel` 断言，不接受“只在面板上看一眼”；
+- T16 落地前，0 落盘场景继续走 0.31.0 的 `stale → 重新生成计划`；
+- 批次 4 完成后，`PROJECT-STATUS.md` 的“计划与策略边界”一节应只剩活动计划一行，不再列 17 份。
