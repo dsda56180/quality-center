@@ -441,7 +441,7 @@ function computeNextAction(root: string): NextActionPayload {
       title: `计划 ${plan.planId} 已完成并通过构建`,
       action: 'none',
       command: '',
-      why: '升级计划全部落盘、门禁通过、复扫已覆盖；若本次授权包含静态缺陷/密钥，继续对应阶段，不要直接 finalize',
+      why: '升级计划全部落盘、门禁通过、复扫已覆盖；只有 eligibleRemaining=0 且没有未接受 P0 风险时才允许 finalize；若本次授权包含静态缺陷/密钥，继续对应阶段，不要直接收尾',
       plan: planInfo,
       pom: status.pom,
       scan,

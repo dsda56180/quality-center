@@ -126,6 +126,31 @@ export interface Snapshot {
     added: number;
     removed: number;
     totalChange: number;
+    /** completed 只代表本轮收尾完成；发布结论看 readiness */
+    status?: 'completed' | 'blocked';
+    currentInformational?: number;
+    currentEffective?: number;
+    counts?: {
+      fixed: number;
+      eligibleRemaining: number;
+      blockedPolicy: number;
+      manual: number;
+      acceptedRisk: number;
+    };
+    risks?: {
+      riskId: string;
+      level: 'P0' | 'P1' | 'P2';
+      title: string;
+      change: string;
+      failureMode?: string;
+      acceptance?: { status?: string; acceptedBy?: string; mitigation?: string };
+    }[];
+    readiness?: {
+      level: 'ready' | 'conditional' | 'blocked';
+      blockers: string[];
+      conditions: string[];
+      nextActions: string[];
+    };
     planId?: string;
     planApplied?: number;
     planTotal?: number;
@@ -1946,13 +1971,58 @@ export function getHtml(nonce: string): string {
         ? '<div class="wz-result-stale">正在重新扫描：下面仍是上一轮结果，扫描完成后面板会自动刷新；现在不要把 ' +
           f.currentTotal + ' 当作最新结论。</div>'
         : '';
+      var countsLine = '';
+      if (f.counts) {
+        countsLine = '<div class="wz-result-why">可执行项 ' + f.counts.eligibleRemaining +
+          ' · 策略阻塞 ' + f.counts.blockedPolicy + ' · 人工判断 ' + f.counts.manual +
+          ' · 已接受风险 ' + f.counts.acceptedRisk + '</div>';
+      }
+      var readinessHtml = '';
+      if (f.readiness) {
+        var readinessLabel = f.readiness.level === 'ready' ? '🟢 可发布' :
+          f.readiness.level === 'conditional' ? '🟡 有条件可发布' : '🔴 不可发布';
+        var readinessWhy = f.readiness.blockers.length
+          ? '阻断：' + f.readiness.blockers.join('；')
+          : f.readiness.conditions.length
+            ? '条件：' + f.readiness.conditions.join('；')
+            : '没有阻断项，也没有发布条件。';
+        readinessHtml = '<div class="wz-result-row"><div class="wz-result-row-head">' +
+          '<strong>发布就绪度 · ' + readinessLabel + '</strong><span class="wz-result-tag">' +
+          (f.readiness.level === 'ready' ? '通过' : '为什么不是绿') + '</span></div>' +
+          '<div class="wz-result-why">' + esc(readinessWhy) + '</div>' +
+          (f.readiness.nextActions.length ? '<div class="wz-result-why">' +
+            esc(f.readiness.nextActions.slice(0, 3).join('；')) + '</div>' : '') +
+          '</div>';
+      }
+      var riskHtml = '';
+      if (f.risks && f.risks.length) {
+        var riskRows = f.risks.slice(0, 3).map(function (risk) {
+          var accepted = risk.acceptance && risk.acceptance.status === 'accepted';
+          return '<div class="wz-result-why">· ' + esc(risk.level) + ' ' + esc(risk.title) +
+            '（' + esc(risk.riskId) + '，' + (accepted ? '已接受' : '待接受') + '）' +
+            (risk.failureMode ? '：' + esc(risk.failureMode) : '') +
+            (risk.acceptance && risk.acceptance.mitigation ? '；缓解：' + esc(risk.acceptance.mitigation) : '') +
+            '</div>';
+        }).join('');
+        riskHtml = '<div class="wz-result-row"><div class="wz-result-row-head">' +
+          '<strong>高风险变更 · ' + f.risks.length + ' 张风险卡</strong><span class="wz-result-tag">P0 未接受不可上线</span></div>' +
+          riskRows +
+          (f.risks.length > 3 ? '<div class="wz-result-more">另有 ' + (f.risks.length - 3) + ' 张在最终报告。</div>' : '') +
+          '</div>';
+      }
+      if (f.readiness && f.readiness.blockers.length) {
+        nextText = '先解除阻断：' + f.readiness.blockers[0];
+      }
       finalBlock = '<div class="wz-result">' +
         '<div class="wz-result-head"><strong>' +
         (f.stale ? (state.scanning ? '上一轮修复结果（重扫中）' : '上一轮修复结果') : '本次修复结果') + '</strong>' +
         '<span class="wz-result-sum">' + f.baselineTotal + ' → ' + f.currentTotal + ' · ' +
-        (f.totalChange >= 0 ? '+' : '') + f.totalChange + '</span></div>' +
+        (f.totalChange >= 0 ? '+' : '') + f.totalChange +
+        (f.currentInformational ? '（有效 ' + (f.currentEffective ?? 0) + ' / 信息项 ' + f.currentInformational + '）' : '') +
+        '</span></div>' +
         scanNote +
         (staleNote ? '<div class="wz-result-stale">' + staleNote + '</div>' : '') +
+        readinessHtml + countsLine + riskHtml +
         '<div class="wz-result-why">消失 ' + f.removed + ' / 新增 ' + f.added +
         (planLine ? ' · ' + planLine : '') + (buildLine ? ' · ' + buildLine : '') + '</div>' +
         (resultCells ? '<div class="wz-result-grid">' + resultCells + '</div>' : '') +

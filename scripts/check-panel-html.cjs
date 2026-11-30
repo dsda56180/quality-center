@@ -169,8 +169,8 @@ const checks = {
     provider.includes('先生成 diff'),
   finalReportComplete: finalize.includes('remaining?:') && finalize.includes('policyDenied') &&
     finalize.includes('crossLine') && finalize.includes('reportOnly') &&
-    finalize.includes('## 剩余项') && finalize.includes('## 下一步') &&
-    finalize.includes('授权覆盖'),
+    finalize.includes('## 剩余项') && finalize.includes('## 发布就绪度') &&
+    finalize.includes('## 高风险变更与风险接受') && finalize.includes('授权覆盖'),
   finalResultNotDuplicated: !h.includes('本次 AI 修复已生成最终验收（') &&
     h.includes('最终验收的明细由下方结果卡展示')
 };

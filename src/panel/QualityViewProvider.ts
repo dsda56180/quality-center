@@ -239,7 +239,9 @@ function readFinalSummary(
   try {
     const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, any>;
     const baseline = raw.baseline as { total?: number; at?: string } | undefined;
-    const current = raw.current as { total?: number; at?: string } | undefined;
+    const current = raw.current as
+      | { total?: number; at?: string; informational?: number; effectiveTotal?: number }
+      | undefined;
     if (!baseline || !current) {
       return undefined;
     }
@@ -324,6 +326,52 @@ function readFinalSummary(
       planId,
       planApplied: plan.applied !== undefined ? Number(plan.applied) : undefined,
       planTotal: plan.total !== undefined ? Number(plan.total) : undefined,
+      status: raw.status === 'blocked' ? 'blocked' : raw.status === 'completed' ? 'completed' : undefined,
+      currentInformational:
+        current.informational !== undefined ? Number(current.informational) : undefined,
+      currentEffective: current.effectiveTotal !== undefined ? Number(current.effectiveTotal) : undefined,
+      counts: raw.counts && typeof raw.counts === 'object'
+        ? {
+            fixed: Number(raw.counts.fixed ?? 0),
+            eligibleRemaining: Number(raw.counts.eligibleRemaining ?? 0),
+            blockedPolicy: Number(raw.counts.blockedPolicy ?? 0),
+            manual: Number(raw.counts.manual ?? 0),
+            acceptedRisk: Number(raw.counts.acceptedRisk ?? 0)
+          }
+        : undefined,
+      risks: Array.isArray(raw.risks)
+        ? raw.risks.map((item: Record<string, any>) => ({
+            riskId: String(item.riskId ?? ''),
+            level: item.level === 'P0' || item.level === 'P2' ? item.level : 'P1',
+            title: String(item.title ?? ''),
+            change: String(item.change ?? ''),
+            failureMode: item.failureMode ? String(item.failureMode) : undefined,
+            acceptance: item.acceptance && typeof item.acceptance === 'object'
+              ? {
+                  status: item.acceptance.status ? String(item.acceptance.status) : undefined,
+                  acceptedBy: item.acceptance.acceptedBy ? String(item.acceptance.acceptedBy) : undefined,
+                  mitigation: item.acceptance.mitigation ? String(item.acceptance.mitigation) : undefined
+                }
+              : undefined
+          }))
+        : undefined,
+      readiness: raw.readiness && typeof raw.readiness === 'object'
+        ? {
+            level:
+              raw.readiness.level === 'ready' || raw.readiness.level === 'conditional'
+                ? raw.readiness.level
+                : 'blocked',
+            blockers: Array.isArray(raw.readiness.blockers)
+              ? raw.readiness.blockers.map((item: unknown) => String(item))
+              : [],
+            conditions: Array.isArray(raw.readiness.conditions)
+              ? raw.readiness.conditions.map((item: unknown) => String(item))
+              : [],
+            nextActions: Array.isArray(raw.readiness.nextActions)
+              ? raw.readiness.nextActions.map((item: unknown) => String(item))
+              : []
+          }
+        : undefined,
       buildOk: build.ok === undefined ? undefined : build.ok === true,
       tests: typeof tests === 'string' ? tests : tests?.state,
       reportFile: raw.reportFile ? String(raw.reportFile) : '.quality-center/final-report.json',

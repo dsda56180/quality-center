@@ -94,6 +94,10 @@ function readPreviousRoundSection(root: string): string[] {
   const reportOnly = Array.isArray(remaining.reportOnly) ? remaining.reportOnly : [];
   const blocked = Array.isArray(report?.blocked) ? report.blocked : [];
   const carryItems: any[] = Array.isArray(report?.carryover) ? report.carryover : [];
+  const risks: any[] = Array.isArray(report?.risks) ? report.risks : [];
+  const readiness = report?.readiness ?? {};
+  const riskPending = risks.filter((item: any) => item?.acceptance?.status !== 'accepted');
+  const riskAccepted = risks.filter((item: any) => item?.acceptance?.status === 'accepted');
   const carryByKind = (kind: string): any[] => carryItems.filter((item) => item?.kind === kind);
   const carryPreview = carryItems
     .slice(0, 5)
@@ -126,6 +130,8 @@ function readPreviousRoundSection(root: string): string[] {
     '上一轮结果复盘（启动第 0 步；事实源是 .quality-center/final-report.json，不是聊天记忆）：',
     `- 报告计划：${plan.planId ?? '无'}；计划步进 ${plan.applied ?? 0}/${plan.total ?? 0}；报告 pomHash 与当前 pom ${hashState}。计划步进只统计 quality_upgrade_apply 的落盘，手改 pom 不计入；进度与 pom 变更不一致时，报告只能当遗留清单，不能当完成证明。`,
     `- 上轮遗留：策略拒绝 ${policyDenied.length} 项${deniedNames ? `（${deniedNames} 等）` : ''}；跨大版本 ${crossLine.length} 项；只报告 ${reportOnly.length} 类；密钥 ${remaining.secrets ?? 0} 处；阻塞 ${blocked.length} 项。`,
+    `- 上轮发布就绪度：${readiness.level ?? '未知'}；阻断 ${Array.isArray(readiness.blockers) ? readiness.blockers.length : 0} 项；条件 ${Array.isArray(readiness.conditions) ? readiness.conditions.length : 0} 项。`,
+    `- 上轮风险卡：未接受 ${riskPending.length} 项${riskPending.length ? `（${riskPending.slice(0, 3).map((item: any) => item?.riskId).filter(Boolean).join('、')}）` : ''}；已接受 ${riskAccepted.length} 项。P0 未接受时本轮不得把它当“已修复”。`,
     ...(carryItems.length > 0
       ? [
           `- 上轮 AI 登记：失败未落盘 ${carryByKind('failed').length} 项；已隔离 ${carryByKind('quarantined').length} 项；未完成 ${carryByKind('unfinished').length} 项；待人工 ${carryByKind('manual').length} 项${carryPreview ? `（${carryPreview} 等）` : ''}。`
@@ -419,7 +425,7 @@ function buildScopedAgentPrompt(root: string, scope: Exclude<AgentScope, 'all'>,
       '1. 没有计划：quality_upgrade_plan（或 `qc upgrade plan . --reuse`）生成；只生成计划，不改 pom。',
       `2. 按 ${groupSequence(facts, { excludeCrossLine: true })} 逐组 quality_upgrade_apply write=true；每组后 quality_build；失败先 quality_explain，同组两次失败 quality_upgrade_revert 并列为阻塞。`,
       '3. cross-line 默认不动；需要跨大版本时停下等用户确认，不得自行 --allow-cross-line。',
-      '4. 每轮用 quality_next 重新取状态，不要沿用上一轮判断；最后 quality_scan + quality_finalize。调用 quality_finalize 时把失败未落盘/已隔离/未完成/待人工项放进 carryover，否则下一轮看不到失败现场。',
+      '4. 每轮用 quality_next 重新取状态，不要沿用上一轮判断；最后 quality_scan + quality_finalize。调用 quality_finalize 时把失败未落盘/已隔离/未完成/待人工项放进 carryover，否则下一轮看不到失败现场；同时传 eligibleRemaining=0（如还有可执行项就继续修，不能收尾）；涉及序列化、协议、缓存格式等高风险改动必须传 risks 风险卡。',
       '边界：不得调用 quality_fix，不得改静态代码、密钥、依赖收敛项；不得手改 pom 或跳测试。'
     );
   } else if (scope === 'consolidation') {
@@ -511,6 +517,14 @@ export function buildAgentPrompt(root: string, options: AgentPromptOptions = {})
       '静态阶段门禁：本次授权包含静态缺陷，必须先调用 quality_phase(static_fix)，至少产出第一批（1-5 条）文件:行 + diff + 风险；consult 模式下也不能以“需要逐项确认”为由整段跳过。没有进入 static_fix 就调用 quality_finalize 会被插件拒绝。'
     );
   }
+  lines.push(
+    '',
+    '完成契约（quality_finalize 前逐项核对）：',
+    '1. eligibleRemaining=0：当前策略下还能继续修的项全部处理完；还有 pending 计划项时不要收尾。',
+    '2. P0 风险必须有风险卡：实际改动、影响面、失败表现、A/B/C 方案、回滚、上线前/后验证；用户明确接受并写入 accepted-risks.json 后才可继续，不得用一句“上线前清缓存”代替。',
+    '3. 策略阻塞（待授权间接依赖/跨大版本）、人工判断项、已接受风险都要登记并写清原因；它们不是“继续修”，但也不是“已修复”。',
+    '4. 构建未通过、密钥未轮换、测试未执行时不得给 `ready`；最多 `blocked` 或 `conditional`。用户看到的是发布结论，不是“构建成功”。'
+  );
 
   if (autopilot) {
     lines.push(
@@ -606,7 +620,7 @@ export function buildAgentPrompt(root: string, options: AgentPromptOptions = {})
       '9. 不得为了通过构建删依赖、跳过测试、改测试、降低 buildGate，也不得把失败版本换一个再碰运气。',
       '10. 不读、不打印、不提交任何密钥原值；密钥问题只报位置与处置建议。',
       '11. 如果你既不能执行终端、也没有 quality_* MCP 工具：不要假装执行；只输出第一条命令并说明需要用户执行。',
-      '12. 收尾 quality_finalize 必须带 carryover：失败未落盘、已隔离、未完成、待人工各归其类；不登记等于没复盘，下一轮会当未完成处理。',
+      '12. 收尾 quality_finalize 必须带 carryover，并带 eligibleRemaining（还有可执行项就继续修，不能收尾）；涉及序列化、协议、缓存格式等高风险改动必须带 risks 风险卡。P0 未接受会被插件阻断；不登记等于没复盘，下一轮会当未完成处理。',
       '',
       '执行循环（最多 10 轮，每轮都重新 qc next，不要沿用上一轮判断）：',
       '1. `node .quality-center/bin/qc.cjs next . --json`。',
@@ -631,7 +645,7 @@ export function buildAgentPrompt(root: string, options: AgentPromptOptions = {})
   if (autopilot) {
     lines.push(
       '',
-      '一次性执行流程（阶段流程；详细命令与判定见 handoff.md「执行流程」；以 `qc next` 的 action 为准）：quality_build 建基线 → quality_scan → quality_fix → quality_upgrade_plan/apply（逐组 build/check）→ 阶段 3.5 依赖收敛 → quality_phase(static_fix) → quality_scan 复核 → quality_finalize 收尾（收尾时用 carryover 登记失败未落盘/已隔离/未完成/待人工项）。',
+      '一次性执行流程（阶段流程；详细命令与判定见 handoff.md「执行流程」；以 `qc next` 的 action 为准）：quality_build 建基线 → quality_scan → quality_fix → quality_upgrade_plan/apply（逐组 build/check）→ 阶段 3.5 依赖收敛 → quality_phase(static_fix) → quality_scan 复核 → quality_finalize 收尾（带 carryover、eligibleRemaining=0、高风险改动 risks；有可执行项就继续，不中途停）。',
       '关键约束：只允许一个升级计划；需要新增 `<dependencyManagement>` 时先看策略白名单，不在白名单就列为阻塞；计数按来源分别说明；`tests=skipped` 不能说“测试通过”，`drift=true` 不能说“可验收”。',
       '',
       '硬阻塞（命中就停这一类，不要停整个流程）：',

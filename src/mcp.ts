@@ -35,7 +35,7 @@ import { defaultPolicyDocument } from './upgradePolicy';
 import { buildNextAction } from './nextAction';
 import { buildAgentFacts, buildAgentPrompt, type AgentScope } from './agentPrompt';
 import { explainBuildFailure } from './explain';
-import { finalizeRun, type CarryoverItem } from './finalize';
+import { finalizeRun, type CarryoverItem, type RiskItem } from './finalize';
 import {
   beginRun,
   beginTool,
@@ -432,11 +432,51 @@ const TOOLS: ToolDef[] = [
   {
     name: 'quality_finalize',
     description:
-      '收尾验收：插件从固定的基线快照、当前 issues.json、计划 steps、build-result 计算修复前/后与按来源变化，写入 .quality-center/final-report.json / final-report.md。AI 直接转述，不要自己数。收尾时把本轮失败/隔离/未完成/人工项通过 carryover 登记，下一轮会先复盘。',
+      '收尾验收：插件从固定的基线快照、当前 issues.json、计划 steps、build-result 计算修复前/后与按来源变化，写入 .quality-center/final-report.json / final-report.md。AI 直接转述，不要自己数。完成契约：eligibleRemaining 必须为 0；P0 风险未接受时 status=blocked；构建失败或密钥未清理时也 blocked。收尾时把本轮失败/隔离/未完成/人工项通过 carryover 登记，把高风险改动通过 risks 登记，下一轮会先复盘。',
     inputSchema: {
       type: 'object',
       properties: {
         path: PATH_PROP,
+        eligibleRemaining: {
+          type: 'integer',
+          minimum: 0,
+          description:
+            '当前策略下还能继续修的可执行项数；必须为 0 才允许收尾。未传时插件按未落盘计划项推导，不会把 pending 计划当成已完成。'
+        },
+        risks: {
+          type: 'array',
+          description:
+            '高风险变更卡；P0 未接受会阻断收尾。至少写清实际改动、影响面、失败表现、A/B/C 方案、回滚和验证。',
+          items: {
+            type: 'object',
+            properties: {
+              riskId: { type: 'string', description: '稳定 ID，例如 R-REDIS-SERIALIZER-01' },
+              level: { type: 'string', enum: ['P0', 'P1', 'P2'] },
+              title: { type: 'string' },
+              change: { type: 'string', description: '实际改了什么，不用模糊词' },
+              evidence: { type: 'array', items: { type: 'string' } },
+              impact: { type: 'array', items: { type: 'string' } },
+              failureMode: { type: 'string', description: '不处理时用户/业务会看到什么' },
+              options: { type: 'array', items: { type: 'string' } },
+              recommended: { type: 'string' },
+              rollback: { type: 'string' },
+              verification: { type: 'array', items: { type: 'string' } },
+              acceptance: {
+                type: 'object',
+                properties: {
+                  status: { type: 'string', enum: ['pending', 'accepted', 'rejected'] },
+                  acceptedBy: { type: 'string' },
+                  acceptedAt: { type: 'string' },
+                  mitigation: { type: 'string' },
+                  verification: { type: 'string' },
+                  expiresAt: { type: 'string' }
+                },
+                required: ['status']
+              }
+            },
+            required: ['riskId', 'level', 'title', 'change', 'failureMode']
+          }
+        },
         carryover: {
           type: 'array',
           description: '本轮未正常完成的项；下一轮启动时按 kind 复盘，failed/quarantined 禁止原样重试',
@@ -1015,7 +1055,10 @@ async function callTool(name: string, params: Record<string, unknown>): Promise<
     }
     case 'quality_finalize': {
       const result = finalizeRun(root, {
-        carryover: params.carryover as CarryoverItem[] | undefined
+        carryover: params.carryover as CarryoverItem[] | undefined,
+        risks: params.risks as RiskItem[] | undefined,
+        eligibleRemaining:
+          typeof params.eligibleRemaining === 'number' ? Number(params.eligibleRemaining) : undefined
       });
       return asText(result, !result.ok);
     }

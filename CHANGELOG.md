@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.29.0
+
+- `quality_finalize` 增加完成契约：`eligibleRemaining` 大于 0 时拒绝收尾；未传时按未落盘计划项推导，不能把 pending 计划当已完成
+- `quality_finalize` 增加风险卡 `risks`：P0 未接受时 `status=blocked`，接受后写 `.quality-center/accepted-risks.json`；`acceptedBy/acceptedAt/mitigation` 缺一不可
+- `final-report.json` 增加 `status`、`counts`、`risks`、`readiness`；`final-report.md` 不再以「下一步」结尾，改为「修复完成度 / 风险与接受 / 发布就绪度」
+- 发布就绪度三级：`blocked`（P0 未接受、构建失败、密钥未清理、可执行项未清零）/ `conditional`（已接受风险、策略阻塞、人工项、测试不足）/ `ready`
+- `SPRING_ENDPOINT` 标记为 informational：报告与面板同时显示 SpotBugs 原始 338 / 有效 261 / 信息项 77，不进入待修分母
+- 面板结果卡展示发布就绪度、五类计数、风险卡摘要；不显示“构建成功”就当作可上线
+- 新增 `docs/risk-cards/RISK-CARD-TEMPLATE.md` 与 `R-REDIS-SERIALIZER-01.md`，补齐 Redis 32 个 key 常量、A/B/C、回滚、验证和接受记录格式
+- `resources/agent-prompt` 与 `quality_next` 的 done 文案同步完成契约：有可执行项继续修，P0 未接受不得收尾
+
 ## 0.28.21
 
 - `quality_finalize` 增加静态阶段门禁：本次授权范围含 `all/static`、且 SpotBugs/qcsec/astgrep 仍有问题、但没有 `quality_phase(static_fix)` 声明时，拒绝收尾并说明还剩多少条

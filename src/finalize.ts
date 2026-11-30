@@ -10,11 +10,55 @@ import { checkUpgradePlan, PLAN_GROUP_LABEL, readUpgradePlan } from './upgradePl
 import { readScanBaseline } from './scanDigest';
 import { patchRun, readRunState } from './runState';
 
+export type RiskLevel = 'P0' | 'P1' | 'P2';
+export type RiskAcceptanceStatus = 'pending' | 'accepted' | 'rejected';
+
+export interface RiskAcceptance {
+  status: RiskAcceptanceStatus;
+  acceptedBy?: string;
+  acceptedAt?: string;
+  mitigation?: string;
+  verification?: string;
+  expiresAt?: string;
+}
+
+/** 高风险改动必须随收尾一起登记；没有这张卡，AI 只给一句“上线前清理缓存”不足以做决策 */
+export interface RiskItem {
+  riskId: string;
+  level: RiskLevel;
+  title: string;
+  change: string;
+  evidence: string[];
+  impact: string[];
+  failureMode: string;
+  options: string[];
+  recommended?: string;
+  rollback?: string;
+  verification: string[];
+  acceptance: RiskAcceptance;
+}
+
+export interface ReadinessResult {
+  level: 'ready' | 'conditional' | 'blocked';
+  blockers: string[];
+  conditions: string[];
+  nextActions: string[];
+}
+
 export interface FinalizeResult {
   ok: boolean;
+  /** completed 只代表本轮收尾完成，不代表可上线；发布结论看 readiness */
+  status?: 'completed' | 'blocked';
   reason?: string;
   baseline?: { at: string; total: number; bySource: Record<string, number> };
-  current?: { at: string; total: number; bySource: Record<string, number> };
+  current?: {
+    at: string;
+    total: number;
+    bySource: Record<string, number>;
+    /** 信息项（如 SPRING_ENDPOINT 端点标记）不计入有效分母 */
+    informational?: number;
+    effectiveTotal?: number;
+  };
   delta?: {
     added: number;
     removed: number;
@@ -42,9 +86,21 @@ export interface FinalizeResult {
     }[];
     reportOnly: { source: string; label: string; count: number; reason: string }[];
     secrets: number;
+    /** 端点标记等信息项，展示但不进入待修分母 */
+    informational?: number;
   };
   /** AI 收尾时登记的失败/隔离/未完成/人工项，供下一轮复盘 */
   carryover?: CarryoverItem[];
+  /** 五类计数：让用户知道“修完了什么、还剩什么、为什么不能继续” */
+  counts?: {
+    fixed: number;
+    eligibleRemaining: number;
+    blockedPolicy: number;
+    manual: number;
+    acceptedRisk: number;
+  };
+  risks?: RiskItem[];
+  readiness?: ReadinessResult;
   evidence?: string[];
   reportFile?: string;
   markdownFile?: string;
@@ -62,9 +118,18 @@ export interface CarryoverItem {
 
 export interface FinalizeOptions {
   carryover?: CarryoverItem[];
+  risks?: RiskItem[];
+  /**
+   * AI 显式声明的“当前策略下仍可执行项”。未声明时按未落盘计划项推导；
+   * 任何大于 0 的取值都会阻止收尾，避免“还有活没干就结束”。
+   */
+  eligibleRemaining?: number;
 }
 
 const CARRYOVER_KINDS: CarryoverKind[] = ['failed', 'quarantined', 'unfinished', 'manual'];
+const RISK_LEVELS: RiskLevel[] = ['P0', 'P1', 'P2'];
+const RISK_ACCEPTANCE_STATUS: RiskAcceptanceStatus[] = ['pending', 'accepted', 'rejected'];
+const SOURCES = ['checkstyle', 'gitleaks', 'trivy', 'spotbugs', 'qcsec', 'astgrep'];
 
 function cleanText(value: unknown, max: number): string {
   return typeof value === 'string' ? value.trim().slice(0, max) : '';
@@ -100,7 +165,132 @@ function sanitizeCarryover(input: unknown): CarryoverItem[] {
   return result;
 }
 
-const SOURCES = ['checkstyle', 'gitleaks', 'trivy', 'spotbugs', 'qcsec', 'astgrep'];
+function cleanList(value: unknown, maxItems: number, maxLength: number): string[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value
+    .map((item) => cleanText(item, maxLength))
+    .filter(Boolean)
+    .slice(0, maxItems);
+}
+
+function sanitizeAcceptance(input: unknown): RiskAcceptance {
+  const raw = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
+  const requested = RISK_ACCEPTANCE_STATUS.includes(raw.status as RiskAcceptanceStatus)
+    ? (raw.status as RiskAcceptanceStatus)
+    : 'pending';
+  const acceptedBy = cleanText(raw.acceptedBy, 80);
+  const acceptedAt = cleanText(raw.acceptedAt, 40);
+  const mitigation = cleanText(raw.mitigation, 600);
+  const verification = cleanText(raw.verification, 600);
+  // P0 接受必须有签字人、时间、缓解措施；缺一项就退回 pending，不能让“接受”变成一句口头禅
+  const complete = acceptedBy && acceptedAt && mitigation;
+  return {
+    status: requested === 'accepted' && !complete ? 'pending' : requested,
+    acceptedBy: acceptedBy || undefined,
+    acceptedAt: acceptedAt || undefined,
+    mitigation: mitigation || undefined,
+    verification: verification || undefined,
+    expiresAt: cleanText(raw.expiresAt, 20) || undefined
+  };
+}
+
+function sanitizeRisk(input: unknown): RiskItem | undefined {
+  if (!input || typeof input !== 'object') {
+    return undefined;
+  }
+  const raw = input as Record<string, unknown>;
+  const riskId = cleanText(raw.riskId, 80);
+  const title = cleanText(raw.title, 160);
+  const change = cleanText(raw.change, 1000);
+  const failureMode = cleanText(raw.failureMode, 600);
+  if (!riskId || !title || !change || !failureMode) {
+    return undefined;
+  }
+  return {
+    riskId,
+    level: RISK_LEVELS.includes(raw.level as RiskLevel) ? (raw.level as RiskLevel) : 'P1',
+    title,
+    change,
+    evidence: cleanList(raw.evidence, 20, 300),
+    impact: cleanList(raw.impact, 20, 300),
+    failureMode,
+    options: cleanList(raw.options, 10, 500),
+    recommended: cleanText(raw.recommended, 600) || undefined,
+    rollback: cleanText(raw.rollback, 600) || undefined,
+    verification: cleanList(raw.verification, 20, 300),
+    acceptance: sanitizeAcceptance(raw.acceptance)
+  };
+}
+
+function readAcceptedRisks(root: string): RiskItem[] {
+  const file = path.join(root, '.quality-center', 'accepted-risks.json');
+  const raw = readJson<{ risks?: unknown[] }>(file);
+  if (!raw || !Array.isArray(raw.risks)) {
+    return [];
+  }
+  return raw.risks.map(sanitizeRisk).filter((item): item is RiskItem => Boolean(item));
+}
+
+/**
+ * 把本轮风险卡和已接受记录合并：同一 riskId 以“更明确的接受状态”为准。
+ * 已接受记录不会因为 AI 下次少传一张卡而消失，避免审计断链。
+ */
+function mergeRisks(root: string, input: RiskItem[] | undefined): RiskItem[] {
+  const byId = new Map<string, RiskItem>();
+  for (const item of readAcceptedRisks(root)) {
+    byId.set(item.riskId, item);
+  }
+  for (const item of input ?? []) {
+    const existing = byId.get(item.riskId);
+    if (!existing) {
+      byId.set(item.riskId, item);
+      continue;
+    }
+    const incomingAccepted = item.acceptance.status === 'accepted';
+    const existingAccepted = existing.acceptance.status === 'accepted';
+    byId.set(item.riskId, {
+      ...item,
+      acceptance: incomingAccepted || !existingAccepted ? item.acceptance : existing.acceptance
+    });
+  }
+  return [...byId.values()];
+}
+
+function writeAcceptedRisks(root: string, risks: RiskItem[]): void {
+  const accepted = risks.filter((item) => item.acceptance.status === 'accepted');
+  const file = path.join(root, '.quality-center', 'accepted-risks.json');
+  fs.writeFileSync(
+    file,
+    `${JSON.stringify({ schemaVersion: '1', updatedAt: new Date().toISOString(), risks: accepted }, null, 2)}\n`,
+    'utf8'
+  );
+}
+
+function riskBlockReason(risks: RiskItem[]): string | undefined {
+  const pendingP0 = risks.filter(
+    (item) => item.level === 'P0' && item.acceptance.status !== 'accepted'
+  );
+  if (pendingP0.length > 0) {
+    return (
+      `有 ${pendingP0.length} 个 P0 风险未接受：${pendingP0.map((item) => item.riskId).join(', ')}。` +
+      '先补齐影响面、失败表现、缓解措施、回滚与验证清单；用户明确接受后才能收尾。'
+    );
+  }
+  const incompleteP0 = risks.filter(
+    (item) =>
+      item.level === 'P0' &&
+      (item.evidence.length === 0 || item.impact.length === 0 || item.verification.length === 0)
+  );
+  if (incompleteP0.length > 0) {
+    return (
+      `有 ${incompleteP0.length} 个 P0 风险卡缺必填证据：${incompleteP0.map((item) => item.riskId).join(', ')}。` +
+      'P0 必须写清 evidence、impact、verification，不能只写一句结论。'
+    );
+  }
+  return undefined;
+}
 
 function readJson<T>(file: string): T | undefined {
   try {
@@ -168,11 +358,18 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
   if (!currentRaw || !Array.isArray(currentRaw.issues)) {
     return { ok: false, reason: '还没有当前扫描结果：先执行 quality_scan 复扫' };
   }
-  const current = {
+  const current: NonNullable<FinalizeResult['current']> = {
     at: currentRaw.generatedAt ?? '',
     total: currentRaw.issues.length,
     bySource: summaryOf(currentRaw.summary, currentRaw.issues.length)
   };
+  // SPRING_ENDPOINT 是 Spring 端点识别标记，不是缺陷；展示原始 338，但分母用有效 261
+  const informational = (currentRaw.issues as { source?: string; rule?: string }[]).filter(
+    (issue) => issue.source === 'spotbugs' && String(issue.rule ?? '').toUpperCase() === 'SPRING_ENDPOINT'
+  ).length;
+  current.informational = informational;
+  current.effectiveTotal = Math.max(0, current.total - informational);
+
   const state = readRunState(root);
   // 收尾必须基于“改动之后的复扫”：AI 经常做完修复直接 finalize，面板于是永远看不到新结果。
   // 用事实文件的 mtime 兜底，和 AI 自己怎么说无关。
@@ -188,10 +385,13 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
   }
   const scopes = state?.scopes ?? [];
   const wantsStatic = scopes.includes('all') || scopes.includes('static');
-  const staticCount =
+  const staticCount = Math.max(
+    0,
     Number(current.bySource.spotbugs ?? 0) +
-    Number(current.bySource.qcsec ?? 0) +
-    Number(current.bySource.astgrep ?? 0);
+      Number(current.bySource.qcsec ?? 0) +
+      Number(current.bySource.astgrep ?? 0) -
+      informational
+  );
   if (wantsStatic && staticCount > 0 && !(state?.declaredPhases ?? []).includes('static_fix')) {
     return {
       ok: false,
@@ -292,13 +492,13 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
       }));
     const bySource = current.bySource;
     const reportOnly: NonNullable<FinalizeResult['remaining']>['reportOnly'] = [];
-    const addReport = (source: string, label: string, reason: string): void => {
-      const count = Number(bySource[source] ?? 0);
+    const addReport = (source: string, label: string, reason: string, subtract = 0): void => {
+      const count = Math.max(0, Number(bySource[source] ?? 0) - subtract);
       if (count > 0) {
         reportOnly.push({ source, label, count, reason });
       }
     };
-    addReport('spotbugs', 'SpotBugs 静态缺陷', '多数是编码/防御性规范（如序列化、编码、空值、资源），不是业务语义；可让 AI 逐条给 diff，确认后改');
+    addReport('spotbugs', 'SpotBugs 静态缺陷（有效）', '多数是编码/防御性规范（如序列化、编码、空值、资源），不是业务语义；可让 AI 逐条给 diff，确认后改', informational);
     addReport('qcsec', '配置安全', '暴露面、权限模型与凭证策略要按部署环境决定');
     addReport('astgrep', 'AST 语义规则', '权限模型、输入校验、安全设计需要业务判断');
     addReport('checkstyle', '代码质量', '未命中确定性修复清单，需人工复核');
@@ -306,7 +506,8 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
       policyDenied: skipped,
       crossLine,
       reportOnly,
-      secrets: Number(bySource.gitleaks ?? 0)
+      secrets: Number(bySource.gitleaks ?? 0),
+      informational
     };
   } catch {
     plan = undefined;
@@ -320,9 +521,97 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
       (item) => `${item.packageName}: ${item.reason}`
     )
   ];
+  const risks = mergeRisks(root, options.risks);
+  const pendingP0Reason = riskBlockReason(risks);
+  const planPending = plan
+    ? Math.max(0, Number(plan.total ?? 0) - Number(plan.applied ?? 0))
+    : 0;
+  const declaredEligible =
+    options.eligibleRemaining !== undefined && Number.isFinite(Number(options.eligibleRemaining))
+      ? Math.max(0, Math.floor(Number(options.eligibleRemaining)))
+      : undefined;
+  // 不信任 AI 口头“修完了”：未落盘计划项本身就算可执行项；AI 声明的值只能更严格，不能覆盖未完成计划
+  const eligibleRemaining = Math.max(declaredEligible ?? 0, planPending);
+  const tests = build?.tests as
+    | { state?: string; total?: number; failures?: number; errors?: number; skipped?: number }
+    | undefined;
+  const testState = tests?.state ?? 'unknown';
+  const reportOnlyTotal = (remaining?.reportOnly ?? []).reduce((sum, item) => sum + item.count, 0);
+  const fixed = delta?.removed ?? Math.max(0, Number(baseline?.total ?? current.total) - current.total);
+  const blockedPolicy = remaining
+    ? remaining.policyDenied.length + remaining.crossLine.length
+    : blocked.length;
+  const manual = reportOnlyTotal + Number(remaining?.secrets ?? 0);
+  const acceptedRisk = risks.filter((item) => item.acceptance.status === 'accepted').length;
+
+  const readiness: ReadinessResult = { level: 'ready', blockers: [], conditions: [], nextActions: [] };
+  if (eligibleRemaining > 0) {
+    readiness.blockers.push(`仍有 ${eligibleRemaining} 个当前策略下可执行项未处理`);
+  }
+  if (pendingP0Reason) {
+    readiness.blockers.push(pendingP0Reason);
+  }
+  if (!build || build.ok !== true) {
+    readiness.blockers.push(
+      build
+        ? `构建未通过（${String(build.gate ?? 'build')}），不能作为可上线结论`
+        : '缺少 build-result.json：先完成 quality_build，再收尾'
+    );
+  }
+  if (Number(remaining?.secrets ?? 0) > 0) {
+    readiness.blockers.push(`仍有 ${remaining?.secrets ?? 0} 处密钥未轮换/清理`);
+  }
+  if (acceptedRisk > 0) {
+    readiness.conditions.push(`已接受 ${acceptedRisk} 个风险，必须按风险卡的缓解与验证执行`);
+  }
+  if (remaining?.policyDenied.length) {
+    readiness.conditions.push(`${remaining.policyDenied.length} 项间接依赖未授权写 dependencyManagement`);
+  }
+  if (remaining?.crossLine.length) {
+    readiness.conditions.push(`${remaining.crossLine.length} 项跨大版本未确认兼容性`);
+  }
+  if (reportOnlyTotal > 0) {
+    readiness.conditions.push(`${reportOnlyTotal} 项静态/安全项需人工判断，未纳入自动修复`);
+  }
+  if (testState !== 'executed') {
+    readiness.conditions.push(`测试未实际执行（${testState}），不能证明关键路径可用`);
+  } else if (Number(tests?.total ?? 0) < 10) {
+    readiness.conditions.push(`测试仅 ${Number(tests?.total ?? 0)} 个用例，覆盖不足，最高只能到 conditional`);
+  }
+  if (readiness.blockers.length > 0) {
+    readiness.level = 'blocked';
+  } else if (readiness.conditions.length > 0) {
+    readiness.level = 'conditional';
+  }
+  if (eligibleRemaining > 0) {
+    readiness.nextActions.push('继续修可执行项；每轮结束前重新扫描并更新 eligibleRemaining，不能带着未完成项 finalize');
+  }
+  if (pendingP0Reason) {
+    readiness.nextActions.push('补齐 P0 风险卡的影响面/失败表现/回滚/验证，并由用户明确接受或拒绝');
+  }
+  if (!build || build.ok !== true) {
+    readiness.nextActions.push('先运行 quality_build，构建通过后重新 finalize；构建失败不得用报告代替');
+  }
+  if (Number(remaining?.secrets ?? 0) > 0) {
+    readiness.nextActions.push('先轮换密钥并清理历史泄露，再改配置引用；不要打印原值');
+  }
+  if (acceptedRisk > 0) {
+    readiness.nextActions.push('按 accepted-risks.json 的缓解措施上线，并完成风险卡里的上线后验证');
+  }
+  if (remaining?.policyDenied.length || remaining?.crossLine.length) {
+    readiness.nextActions.push('按项授权间接依赖或确认跨大版本；不授权就保留为条件项，不写“已修复”');
+  }
+  if (reportOnlyTotal > 0) {
+    readiness.nextActions.push('静态/安全项按来源和严重度分批处理；本轮不再自动改的，登记为人工条件');
+  }
+  if (readiness.level === 'ready') {
+    readiness.nextActions.push('P0=0、构建通过、测试覆盖达标、无人工条件；可以进入发布评审');
+  }
 
   const result: FinalizeResult = {
-    ok: true,
+    ok: readiness.level !== 'blocked',
+    status: readiness.level === 'blocked' ? 'blocked' : 'completed',
+    reason: readiness.blockers.length > 0 ? readiness.blockers.join('；') : undefined,
     baseline,
     current,
     delta,
@@ -331,6 +620,15 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
     blocked,
     remaining,
     carryover: sanitizeCarryover(options.carryover),
+    counts: {
+      fixed,
+      eligibleRemaining,
+      blockedPolicy,
+      manual,
+      acceptedRisk
+    },
+    risks,
+    readiness,
     evidence: [
       '.quality-center/issues.json',
       '.quality-center/scan-baseline.json',
@@ -340,9 +638,14 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
       '.quality-center/events.jsonl',
       '.quality-center/mcp-calls.jsonl',
       '.quality-center/fix-result.json',
+      ...(risks.some((item) => item.acceptance.status === 'accepted') ? ['.quality-center/accepted-risks.json'] : []),
       ...(plan ? [`.quality-center/upgrade/${String(plan.planId)}/plan.json`, `.quality-center/upgrade/${String(plan.planId)}/steps.json`] : [])
     ]
   };
+
+  if (risks.some((item) => item.acceptance.status === 'accepted')) {
+    writeAcceptedRisks(root, risks);
+  }
 
   const reportFile = path.join(root, '.quality-center', 'final-report.json');
   const markdownFile = path.join(root, '.quality-center', 'final-report.md');
@@ -353,11 +656,13 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
 
   patchRun(
     root,
-    { phase: 'finalize', status: blocked.length > 0 ? 'blocked' : 'done' },
+    { phase: 'finalize', status: result.status === 'blocked' ? 'blocked' : 'done' },
     'final.summary',
     {
       baseline: baseline?.total,
       current: current.total,
+      eligibleRemaining,
+      readiness: readiness.level,
       planId: plan?.planId,
       state: plan?.state
     }
@@ -367,12 +672,44 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
 }
 
 function renderMarkdown(result: FinalizeResult): string {
-  const lines: string[] = ['# 质量中心 · 最终验收', '', '## 本次修复结果', ''];
+  const conclusion =
+    result.status === 'completed'
+      ? result.readiness?.level === 'ready'
+        ? '本轮收尾完成，且满足发布就绪条件'
+        : '本轮收尾完成，但仍有发布前置条件；不是“全部问题已修复”'
+      : '本轮收尾被阻塞；不能作为上线依据';
+  const lines: string[] = [
+    '# 质量中心 · 最终验收',
+    '',
+    `> 结论：${conclusion}。`,
+    `> 收尾状态：${result.status ?? 'unknown'}；发布就绪度：${result.readiness?.level ?? 'unknown'}。`,
+    '',
+    '## 修复完成度',
+    ''
+  ];
+  if (result.counts) {
+    lines.push(
+      '| 分类 | 数量 | 含义 |',
+      '| --- | ---: | --- |',
+      `| 已消失问题 | ${result.counts.fixed} | 相对基线的消失项，不等于净减少 |`,
+      `| 当前可执行项 | ${result.counts.eligibleRemaining} | 当前策略下还能继续修的项；必须为 0 才能收尾 |`,
+      `| 策略阻塞 | ${result.counts.blockedPolicy} | 待授权间接依赖 / 跨大版本，需用户决策 |`,
+      `| 人工判断 | ${result.counts.manual} | 静态、安全、配置等需人工或分族处理 |`,
+      `| 已接受风险 | ${result.counts.acceptedRisk} | 已签字接受的高风险变更 |`,
+      ''
+    );
+  }
+  lines.push('## 本次修复结果', '');
   if (!result.baseline) {
     lines.push('> 没有基线快照：本轮无法给出修复前/后对比，只能给当前计数。');
   } else {
     lines.push(`- 基线：${result.baseline.total} 条（${result.baseline.at}）`);
-    lines.push(`- 当前：${result.current?.total ?? 0} 条（${result.current?.at ?? ''}）`);
+    const effective = result.current?.effectiveTotal;
+    const informational = result.current?.informational ?? 0;
+    lines.push(
+      `- 当前：${result.current?.total ?? 0} 条（${result.current?.at ?? ''}）` +
+        (informational > 0 ? `；有效 ${effective ?? 0} 条，信息项 ${informational} 条` : '')
+  );
     if (result.delta) {
       lines.push(`- 变化：${result.delta.totalChange >= 0 ? '+' : ''}${result.delta.totalChange}（新增 ${result.delta.added} / 消失 ${result.delta.removed}）`);
       if (result.delta.newlyVisible.length > 0) {
@@ -394,6 +731,72 @@ function renderMarkdown(result: FinalizeResult): string {
       lines.push('', '分组进度：');
       for (const group of groups) {
         lines.push(`- ${group.label}：${group.applied}/${group.total} 已落盘`);
+      }
+    }
+  }
+  if (result.risks && result.risks.length > 0) {
+    lines.push('', '## 高风险变更与风险接受', '');
+    lines.push('> P0 未接受不得上线；P1/P2 接受也必须留下缓解、回滚和验证。');
+    lines.push('');
+    for (const risk of result.risks) {
+      const statusLabel =
+        risk.acceptance.status === 'accepted'
+          ? '已接受'
+          : risk.acceptance.status === 'rejected'
+            ? '已拒绝'
+            : '待接受';
+      lines.push(`### ${risk.level} · ${risk.title}（${risk.riskId}，${statusLabel}）`, '');
+      lines.push(`- 实际改动：${risk.change}`);
+      if (risk.impact.length > 0) {
+        lines.push(`- 影响面：${risk.impact.join('；')}`);
+      }
+      if (risk.evidence.length > 0) {
+        lines.push(`- 证据：${risk.evidence.join('；')}`);
+      }
+      lines.push(`- 不处理的失败表现：${risk.failureMode}`);
+      if (risk.options.length > 0) {
+        lines.push('- 可选方案：');
+        for (const option of risk.options) {
+          lines.push(`  - ${option}`);
+        }
+      }
+      if (risk.recommended) {
+        lines.push(`- 推荐：${risk.recommended}`);
+      }
+      if (risk.rollback) {
+        lines.push(`- 回滚边界：${risk.rollback}`);
+      }
+      if (risk.verification.length > 0) {
+        lines.push(`- 验证：${risk.verification.join('；')}`);
+      }
+      if (risk.acceptance.status === 'accepted') {
+        lines.push(
+          `- 接受记录：${risk.acceptance.acceptedBy ?? '?'} / ${risk.acceptance.acceptedAt ?? '?'}` +
+            `${risk.acceptance.expiresAt ? ` / 到期 ${risk.acceptance.expiresAt}` : ''}`
+        );
+        if (risk.acceptance.mitigation) {
+          lines.push(`- 缓解措施：${risk.acceptance.mitigation}`);
+        }
+        if (risk.acceptance.verification) {
+          lines.push(`- 接受后验证：${risk.acceptance.verification}`);
+        }
+      } else {
+        lines.push('- 接受记录：未签字；默认不执行该改动，保持现状。');
+      }
+      lines.push('');
+    }
+  }
+  if (result.readiness) {
+    lines.push('', '## 发布就绪度', '');
+    const label =
+      result.readiness.level === 'ready' ? '绿 · ready' : result.readiness.level === 'conditional' ? '黄 · conditional' : '红 · blocked';
+    lines.push(`- 结论：${label}`);
+    lines.push(`- 阻断项：${result.readiness.blockers.length > 0 ? result.readiness.blockers.join('；') : '无'}`);
+    lines.push(`- 条件项：${result.readiness.conditions.length > 0 ? result.readiness.conditions.join('；') : '无'}`);
+    if (result.readiness.nextActions.length > 0) {
+      lines.push('- 待处置：');
+      for (const action of result.readiness.nextActions) {
+        lines.push(`  - ${action}`);
       }
     }
   }
@@ -457,21 +860,16 @@ function renderMarkdown(result: FinalizeResult): string {
       }
       lines.push('');
     }
+    if (Number(remaining.informational ?? 0) > 0) {
+      lines.push(
+        '### 信息项（' + Number(remaining.informational) + ' 条，不进入待修分母）',
+        '',
+        '- `SPRING_ENDPOINT` 是 Spring 端点识别标记，不是缺陷；SpotBugs 原始计数与有效计数已在上面分开显示。',
+        ''
+      );
+    }
     if (remaining.secrets > 0) {
       lines.push('### 密钥（' + remaining.secrets + ' 处）', '', '- 不读取、不打印原值；先轮换并清理历史，再改配置引用。', '');
-    }
-    lines.push('## 下一步', '');
-    if (remaining.policyDenied.length > 0) {
-      lines.push('- 先决定 ' + remaining.policyDenied.length + ' 项间接依赖是否授权写 dependencyManagement；授权后重新生成计划，不手改 pom。');
-    }
-    if (remaining.crossLine.length > 0) {
-      lines.push('- 再确认 ' + remaining.crossLine.length + ' 项跨大版本的 JDK/框架/API 兼容性；确认后单独执行这一组并显式允许。');
-    }
-    if (remaining.reportOnly.length > 0) {
-      lines.push('- 静态/安全剩余项按来源筛选，优先高严重度；可让 AI 尝试生成 diff，也可手动逐项处理。');
-    }
-    if (remaining.secrets > 0) {
-      lines.push('- 密钥先轮换，再改配置引用；不要交给 AI 自动改原值。');
     }
   }
   if (result.build) {
@@ -482,7 +880,8 @@ function renderMarkdown(result: FinalizeResult): string {
     const testDetail = testState === 'executed'
       ? `（${tests?.total ?? 0} 个，失败 ${tests?.failures ?? 0}，错误 ${tests?.errors ?? 0}，跳过 ${tests?.skipped ?? 0}）`
       : testState === 'skipped' ? '（构建成功不代表测试通过）' : '';
-    lines.push('', '## 构建与测试', '', `- 结果：${result.build.ok === true ? '成功' : '失败'}`);
+    lines.push('', '## 构建与测试', '', `- 构建结果：${result.build.ok === true ? '成功' : '失败'}`);
+    lines.push(`- 发布含义：构建${result.build.ok === true ? '成功' : '失败'}不等于发布就绪，必须同时看上面的阻断/条件项。`);
     lines.push(`- 测试：${testState}${testDetail}`);
     if (result.build.gate) {
       lines.push(`- 门禁：${String(result.build.gate)}`);

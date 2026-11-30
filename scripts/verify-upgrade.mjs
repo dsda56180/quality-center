@@ -461,6 +461,18 @@ async function main() {
     JSON.stringify(baselineDigest, null, 2),
     'utf8'
   );
+  fs.writeFileSync(
+    path.join(dir, '.quality-center', 'build-result.json'),
+    JSON.stringify({
+      ok: true,
+      code: 0,
+      at: new Date().toISOString(),
+      gate: 'package',
+      tests: { state: 'executed', total: 3, failures: 0, errors: 0, skipped: 0 },
+      drift: false
+    }, null, 2),
+    'utf8'
+  );
   const finalizeCall = await client.request('tools/call', {
     name: 'quality_finalize',
     arguments: {
@@ -487,6 +499,119 @@ async function main() {
     fs.existsSync(path.join(dir, '.quality-center', 'final-report.json')) &&
       fs.existsSync(path.join(dir, '.quality-center', 'final-report.md'))
   );
+  check(
+    'finalize 给出三级就绪度与五类计数',
+    finalized.status === 'completed' &&
+      finalized.readiness?.level === 'conditional' &&
+      typeof finalized.counts?.eligibleRemaining === 'number' &&
+      finalized.counts.eligibleRemaining === 0,
+    JSON.stringify({ status: finalized.status, readiness: finalized.readiness, counts: finalized.counts })
+  );
+
+  const riskCard = {
+    riskId: 'R-REDIS-SERIALIZER-01',
+    level: 'P0',
+    title: 'Redis 序列化器切换',
+    change: 'FastJson2JsonRedisSerializer → GenericJackson2JsonRedisSerializer',
+    evidence: ['旧 raw JSON 报 missing type id property @class'],
+    impact: ['32 个 key 常量', '116 处 Redis 操作'],
+    failureMode: '旧缓存反序列化失败，大屏/告警读写异常',
+    options: ['A 暂不切换', 'B 停机清缓存', 'C 双读兼容'],
+    recommended: '先 C，不能停机时选 A，不得直接上线',
+    rollback: '代码回滚不能恢复已清缓存',
+    verification: ['大屏初始化', '告警读写', '日志无 SerializationException'],
+    acceptance: { status: 'pending' }
+  };
+  const pendingRiskCall = await client.request('tools/call', {
+    name: 'quality_finalize',
+    arguments: { path: dir, eligibleRemaining: 0, risks: [riskCard] }
+  });
+  const pendingRisk = JSON.parse(pendingRiskCall.result?.content?.[0]?.text ?? '{}');
+  check(
+    'P0 风险未接受时 finalize 阻断',
+    pendingRisk.ok === false && pendingRisk.status === 'blocked' &&
+      pendingRisk.readiness?.level === 'blocked' &&
+      String(pendingRisk.reason).includes('P0'),
+    JSON.stringify({ ok: pendingRisk.ok, status: pendingRisk.status, reason: pendingRisk.reason })
+  );
+
+  const acceptedRiskCall = await client.request('tools/call', {
+    name: 'quality_finalize',
+    arguments: {
+      path: dir,
+      eligibleRemaining: 0,
+      risks: [{
+        ...riskCard,
+        acceptance: {
+          status: 'accepted',
+          acceptedBy: 'user',
+          acceptedAt: new Date().toISOString(),
+          mitigation: '停机窗口清缓存并重灌',
+          verification: '大屏/告警/微信推送冒烟通过'
+        }
+      }]
+    }
+  });
+  const acceptedRisk = JSON.parse(acceptedRiskCall.result?.content?.[0]?.text ?? '{}');
+  check(
+    'P0 风险接受后写入 accepted-risks.json 且状态不再是 blocked',
+    acceptedRisk.status === 'completed' &&
+      acceptedRisk.readiness?.level === 'conditional' &&
+      fs.existsSync(path.join(dir, '.quality-center', 'accepted-risks.json')),
+    JSON.stringify({ status: acceptedRisk.status, readiness: acceptedRisk.readiness })
+  );
+
+  const leftoverCall = await client.request('tools/call', {
+    name: 'quality_finalize',
+    arguments: { path: dir, eligibleRemaining: 1, risks: [riskCard] }
+  });
+  const leftover = JSON.parse(leftoverCall.result?.content?.[0]?.text ?? '{}');
+  check(
+    '仍可执行项 > 0 时 finalize 拒绝收尾',
+    leftover.ok === false && leftover.status === 'blocked' &&
+      leftover.counts?.eligibleRemaining === 1,
+    JSON.stringify({ ok: leftover.ok, status: leftover.status, counts: leftover.counts, reason: leftover.reason })
+  );
+
+  const endpointDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qc-endpoint-'));
+  fs.mkdirSync(path.join(endpointDir, '.quality-center'), { recursive: true });
+  fs.writeFileSync(
+    path.join(endpointDir, '.quality-center', 'issues.json'),
+    JSON.stringify({
+      generatedAt: new Date().toISOString(),
+      issues: [{
+        source: 'spotbugs',
+        severity: 'info',
+        rule: 'SPRING_ENDPOINT',
+        message: 'Spring endpoint marker',
+        file: 'DemoController.java',
+        line: 1
+      }],
+      summary: { total: 1, spotbugs: 1, info: 1 }
+    }, null, 2),
+    'utf8'
+  );
+  fs.writeFileSync(
+    path.join(endpointDir, '.quality-center', 'build-result.json'),
+    JSON.stringify({
+      ok: true,
+      at: new Date().toISOString(),
+      tests: { state: 'executed', total: 3, failures: 0, errors: 0, skipped: 0 }
+    }, null, 2),
+    'utf8'
+  );
+  const endpointFinalize = await client.request('tools/call', {
+    name: 'quality_finalize',
+    arguments: { path: endpointDir }
+  });
+  const endpointResult = JSON.parse(endpointFinalize.result?.content?.[0]?.text ?? '{}');
+  check(
+    'SPRING_ENDPOINT 标 informational，不计入有效分母',
+    endpointResult.current?.informational === 1 && endpointResult.current?.effectiveTotal === 0 &&
+      endpointResult.counts?.manual === 0,
+    JSON.stringify({ current: endpointResult.current, counts: endpointResult.counts })
+  );
+  fs.rmSync(endpointDir, { recursive: true, force: true });
 
   // 旧扫描结果不得收尾：否则 AI 改完文件直接 finalize，面板永远看不到复扫
   const issuesPath = path.join(dir, '.quality-center', 'issues.json');
