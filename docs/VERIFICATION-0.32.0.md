@@ -68,13 +68,13 @@ node -e "const {refreshUpgradeIndex}=require('./out/upgradeEvents.js');console.l
 
 ## 复确认（2026-11-30 15:00，对象 `3c0dc0c`）
 
-复核时 HEAD 已前进到 `3c0dc0c`（另一会话 14:58 已推，`fix(batch4): 旧计划索引收敛单活动计划，差异摘要优先结构/框架/guava`），工作区另有未提交改动（`src/nextAction.ts`、`scripts/verify-upgrade.mjs`），`out/` 已按在研代码编译（14:59）。
+复核时 HEAD 已前进到 `3c0dc0c`（另一会话 14:58 已推，`fix(batch4): 旧计划索引收敛单活动计划，差异摘要优先结构/框架/guava`）；复核期间同一会话又提交 `0cdd1d1`（15:01，stale/drift 也带计划历史）。复确认结论以 `32cfb19` 之后的 HEAD 为准。
 
 | 缺口 | 复确认结论 | 证据 |
 | --- | --- | --- |
 | 1. 多计划 active | **已修复** | `upgradeEvents.ts:335` 改为 `active = 未回滚 && 未替代 && (pending || partial)`；`:361-371` 对旧索引多 pending/partial 只保留最新一支。真实项目 `1/17 active`（`up-20261127-174138`）；合成两个 `applied` 计划后两者 `active=false`，不再计入“活动” |
 | 2. 旧索引无 `active` 不回填 | **仍成立** | `readUpgradeIndex()` 仍是纯读（`:385-387`）；把副本 `index.json` 的 `active/superseded*` 全剥离（等价 0.31.x 索引）后，`next.plan.history` 每项 `active` 为 `undefined`，面板 `activeRows=0`，当前计划不标“当前”。刷新只在 `create/reuse/rebase/apply/revert` 写路径触发，只读面板不会自愈 |
-| 3. stale/drift 无 history | **HEAD 未修，在研已修** | HEAD 的 `nextAction.ts` 仍只在 `planInfo` 分支挂 `history`；工作区未提交版本把 `planHistory` 上提到分支外并挂到 empty-plan/stale/drift，`verify-upgrade.mjs` 新增“stale 仍带计划历史”断言。真实 stale 计划在当前 `out/` 上 `history` 已为 17 条、active 1 条 |
+| 3. stale/drift 无 history | **已修复**（`0cdd1d1`，15:01） | `planHistory` 从 `planInfo` 上提到分支外并挂到 empty-plan/stale/drift；`verify-upgrade.mjs` 新增“stale 仍带计划历史”断言。真实 stale 计划 `history` 17 条、active 1 条；`npm run verify:all` 182 通过 0 失败 |
 
 补充更正：首轮“15/17 active”结论基于 `e3cf218` 的旧构建，现已被 `3c0dc0c` 推翻；真实项目索引也在 14:55 被一次写路径刷新为 `superseded 14 / reverted 2 / pending 1`。
 
