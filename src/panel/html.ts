@@ -1748,6 +1748,7 @@ export function getHtml(nonce: string): string {
     var appliedCount = n.plan ? Number(n.plan.appliedCount || 0) : 0;
     var eligibleCount = n.plan ? Number(n.plan.eligible || n.plan.total || 0) : 0;
     var blockedCount = n.plan ? Number(n.plan.blockedCount || 0) : 0;
+    var pendingConfirm = n.plan ? Number(n.plan.pendingConfirm || 0) : 0;
     var totalCount = n.plan ? Number(n.plan.total || 0) : 0;
     var scanAtText = (n.scan && n.scan.generatedAt)
       ? '结果 ' + new Date(n.scan.generatedAt).toLocaleTimeString('zh-CN', { hour12: false })
@@ -1799,6 +1800,7 @@ export function getHtml(nonce: string): string {
         ? ''
         : '升级计划 ' + appliedCount + '/' + eligibleCount + ' 可执行' +
           (blockedCount ? '（' + blockedCount + ' 阻塞）' : '') +
+          (pendingConfirm ? ' · ' + pendingConfirm + ' 需跨版本确认' : '') +
           (issueTotal ? ' · 当前问题 ' + issueTotal : '') +
           (decisionCount ? ' · ' + decisionCount + ' 项待决定' : '');
     }

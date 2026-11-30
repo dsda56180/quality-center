@@ -478,6 +478,11 @@ async function main() {
     status.upgradePlan?.eligible + status.upgradePlan?.blocked === status.upgradePlan?.total,
     JSON.stringify(status.upgradePlan)
   );
+  check(
+    'MCP status 单列待跨版本确认',
+    typeof status.upgradePlan?.pendingConfirm === 'number',
+    JSON.stringify(status.upgradePlan)
+  );
   check('MCP status 带运行态（事件快照）', typeof status.run?.runId === 'string' && status.run?.status === 'running');
   check(
     'MCP 工具包含 quality_finalize',

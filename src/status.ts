@@ -7,7 +7,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { toolsStatusPayload } from './agentOps';
-import { checkUpgradePlan, hashText } from './upgradePlanFile';
+import { checkUpgradePlan, hashText, readUpgradePlan } from './upgradePlanFile';
 import { readDigest } from './scanDigest';
 import { readRunState, runSnapshot } from './runState';
 
@@ -53,6 +53,7 @@ export function projectStatus(root: string): ProjectStatus {
   let upgradePlan: Record<string, unknown> | null = null;
   try {
     const check = checkUpgradePlan(root);
+    const plan = readUpgradePlan(root);
     upgradePlan = {
       planId: check.planId,
       state: check.state,
@@ -60,6 +61,7 @@ export function projectStatus(root: string): ProjectStatus {
       total: check.counts?.total ?? check.total,
       eligible: check.counts?.eligible ?? check.total,
       blocked: check.counts?.blocked ?? 0,
+      pendingConfirm: plan.candidates.filter((item) => item.group === 'cross-line').length,
       nextGroup: check.nextGroup
     };
   } catch {

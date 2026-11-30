@@ -362,10 +362,19 @@ function computeNextAction(root: string): NextActionPayload {
     eligible: check.total ?? plan.candidates.length,
     blocked: plan.skipped.length
   };
-  const planHistory = (readUpgradeIndex(root)?.plans ?? []).map((item) => ({
+  const indexedPlans = readUpgradeIndex(root)?.plans ?? [];
+  const hasLifecycleMarkers = indexedPlans.some(
+    (item) => item.active !== undefined || Boolean(item.supersededAt) || item.state === 'superseded'
+  );
+  const fallbackActiveId = hasLifecycleMarkers
+    ? undefined
+    : indexedPlans
+        .filter((item) => item.state === 'pending' || item.state === 'partial')
+        .sort((a, b) => String(b.createdAt || b.planId).localeCompare(String(a.createdAt || a.planId)))[0]?.planId;
+  const planHistory = indexedPlans.map((item) => ({
     planId: item.planId,
     state: item.state,
-    active: item.active,
+    active: item.active ?? (item.planId === fallbackActiveId),
     createdAt: item.createdAt,
     applied: item.applied,
     total: item.total ?? item.candidates,
