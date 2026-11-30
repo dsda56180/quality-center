@@ -2521,6 +2521,7 @@ export function getHtml(nonce: string): string {
       primary = btn('rebasePlan', '升级计划（保留目标版本）', true);
       primaryHint = '只按当前 pom 重算基线，保留原计划的目标版本；只写计划文件，不改 pom。';
       secondary.unshift(btn('createPlan', '重新生成计划（重新推导版本）', false));
+      secondary.unshift(btn('analyzePlan', 'AI 分析后再决定', false));
       manualHint = primaryHint;
     } else if ((n.action === 'apply' || n.action === 'confirm' || n.action === 'plan') && n.plan) {
       manualHint = primaryHint;
@@ -2704,6 +2705,8 @@ export function getHtml(nonce: string): string {
     } else if (key === 'rebasePlan') {
       routePick = 'upgrade';
       vscode.postMessage({ type: 'rebasePlan' });
+    } else if (key === 'analyzePlan') {
+      vscode.postMessage({ type: 'analyzeStalePlan' });
     } else if (key === 'upgradeNext') {
       routePick = 'upgrade';
       vscode.postMessage({ type: 'upgradeNext' });

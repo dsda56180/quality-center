@@ -828,7 +828,7 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
   }): Promise<void> {
     const readOnly = new Set([
       'copy', 'copyIssue', 'openAgent', 'copySuggestion', 'explainBuild', 'openHandoff',
-      'copyDrivePrompt', 'copyScope', 'copyScopes', 'copyRemaining', 'copyReportOnly', 'checkMcp', 'openMcpConfig', 'open', 'openLink', 'openReport', 'saveSettings',
+      'copyDrivePrompt', 'copyScope', 'copyScopes', 'copyRemaining', 'copyReportOnly', 'analyzeStalePlan', 'checkMcp', 'openMcpConfig', 'open', 'openLink', 'openReport', 'saveSettings',
       'pauseScan', 'stopScan'
     ]);
     if (message.type && !readOnly.has(message.type) && this.runLocked()) {
@@ -912,6 +912,9 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
         break;
       case 'rebasePlan':
         await this.rebasePlanOnly();
+        break;
+      case 'analyzeStalePlan':
+        await this.copyStalePlanAnalysis();
         break;
       case 'explainSkipped':
         // 兼容旧版预览页残留按钮：不再跳独立页，直接打开同页可选择的升级预览
@@ -2422,6 +2425,75 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       );
     }
     this.push();
+  }
+
+  /**
+   * 计划过期时先让 AI 判断：rebase 保留目标、重新生成，还是先人工处理/回滚。
+   * 本轮只复制分析指令，不写计划、不改 pom；AI 等用户确认后才调用写工具。
+   */
+  private async copyStalePlanAnalysis(): Promise<void> {
+    const root = this.runner.root();
+    if (!root) {
+      void vscode.window.showInformationMessage('还没有打开项目。');
+      return;
+    }
+    let check: ReturnType<typeof checkUpgradePlan>;
+    try {
+      check = checkUpgradePlan(root);
+    } catch {
+      void vscode.window.showInformationMessage('当前还没有升级计划，先生成计划。');
+      return;
+    }
+    if (check.state !== 'stale') {
+      void vscode.window.showInformationMessage('当前计划没有过期，不需要做“升级计划”判断。');
+      return;
+    }
+    const plan = readUpgradePlan(root, check.planId);
+    const loaded = loadPolicy(root);
+    const issues = readIssues(root);
+    const packages = new Set(
+      issues.map((item) => item.packageName).filter((name): name is string => Boolean(name))
+    );
+    const targets = plan.candidates.slice(0, 24).map(
+      (item) =>
+        `- ${item.packageName}: ${item.from} → ${item.to}` +
+        `（${PLAN_GROUP_LABEL[item.group]}` +
+        `${item.property ? `，属性 ${item.property}` : ''}${item.cveCount ? `，${item.cveCount} CVE` : ''}）`
+    );
+    const diff = check.diffSummary;
+    const diffLines = diff?.items?.length
+      ? diff.items.slice(0, 8).map((item) => `- ${item.file}:${item.line} ${item.old || '（空）'} → ${item.new || '（空）'}`)
+      : ['- （没有可读的 pom 差异摘要，直接读 pom 与 plan.json）'];
+    const prompt = [
+      '你是质量中心的“升级计划过期”决策助手。当前计划已过期，必须先判断处理方式；本轮只分析，不改 pom，也不直接 apply。',
+      '',
+      '事实：',
+      `- 旧计划：${check.planId}`,
+      '- 状态：stale（0 项落盘，pom 在计划生成后被改过）',
+      `- 计划哈希：expected ${check.expectedHash} / actual ${check.actualHash}`,
+      `- 旧计划目标（${plan.candidates.length} 项${plan.candidates.length > targets.length ? '，下列前 ' + targets.length : ''}）：`,
+      ...(targets.length ? targets : ['- 旧计划没有候选']),
+      `- pom 与旧计划的差异：${diff ? diff.hunks + ' 个 hunk' + (diff.truncated ? '（已截断）' : '') : '未登记'}`,
+      ...diffLines,
+      `- 项目策略：buildGate=${loaded.policy.buildGate}，runTests=${loaded.policy.runTests}，` +
+        `allowDependencyManagement=${loaded.policy.allowDependencyManagement}，` +
+        `Java=${loaded.javaVersion ?? '?'}${loaded.targetJavaVersion ? '→' + loaded.targetJavaVersion : ''}`,
+      `- 扫描到的依赖包：${packages.size} 个（.quality-center/issues.json）`,
+      '',
+      '请按顺序：',
+      '1. 读 pom.xml、.quality-center/upgrade/' + check.planId + '/plan.json 与 pom.diff、.quality-center/issues.json、.quality-center/upgrade-policy.json，并先用 quality_next 或 qc next 确认当前状态。',
+      '2. 逐项判断旧目标是否仍成立，重点检查父 POM/BOM 版本、dependencyManagement、属性覆盖、已手工升级或删除的依赖、传递依赖变化；不要把“旧计划写了目标”当作事实。',
+      '3. 只给一个推荐：',
+      '   A. rebase 保留目标：旧目标仍成立，只需要按当前 pom 重算基线；',
+      '   B. 重新生成：pom、策略或扫描结果已改变目标，必须重新推导目标版本；',
+      '   C. 先人工处理/回滚：存在手工改动、BOM/属性冲突或无法判断的差异，不能自动选。',
+      '输出格式：推荐（A/B/C）+ 理由 + 每项包名/旧目标/当前版本/建议目标/依据（文件:行或属性）/风险；如果选 C，写清需要用户先做什么。',
+      '4. 本轮只输出分析和推荐，然后停下来等用户确认；不要调用任何写 plan 或写 pom 的工具。用户确认 A 后，才调用 quality_upgrade_plan 并传 rebasePlanId=' + check.planId + '；确认 B 后才重新生成；确认 C 先停下。绝不要 apply 旧计划。'
+    ].join('\n');
+    await vscode.env.clipboard.writeText(prompt);
+    void vscode.window.showInformationMessage(
+      '已复制「计划过期分析」指令：AI 先判断 rebase/重新生成/人工处理，确认后才写计划。'
+    );
   }
 
   /**

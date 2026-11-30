@@ -187,7 +187,10 @@ const checks = {
   staleRebasePrimary: h.includes("btn('rebasePlan', '升级计划（保留目标版本）'") &&
     h.includes("type: 'rebasePlan'") && provider.includes('rebasePlanOnly'),
   staleAiRebasesFirst: provider.includes('rebaseUpgradePlan(root, check.planId') &&
-    provider.includes('交给 AI 前升级计划') && provider.includes('计划基线已更新')
+    provider.includes('交给 AI 前升级计划') && provider.includes('计划基线已更新'),
+  staleAiAnalysis: h.includes("btn('analyzePlan', 'AI 分析后再决定'") &&
+    h.includes("type: 'analyzeStalePlan'") && provider.includes('copyStalePlanAnalysis') &&
+    provider.includes("rebasePlanId=' + check.planId") && provider.includes('绝不要 apply 旧计划')
 };
 console.log(checks);
 if (Object.values(checks).some((value) => !value)) {
