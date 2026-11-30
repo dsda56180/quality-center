@@ -16,8 +16,8 @@ publish-idea-plugin.yml[OV6T]: F:确定版本号后把 IDEA 插件发布到 JetB
 publish.yml[OV7T]: F:编译打包 VSIX 并发布到 Open VSX，同时附加到 GitHub Release | R:code:package.json | A:npm run package,ovsx publish,softprops/action-gh-release | S:idea- 开头的 tag 被排除，避免与 IDEA 插件发布重复；打包时把 ASTGREP_NPM_REGISTRY 固定为官方源
 
 ===/<repository>/docs/===
-OPTIMIZATION-PLAN.md[SQ7M]: F:定义完成契约、风险接受门禁、静态治理、构建检查点与三级发布就绪度，并记录批次状态和决策。 | R:code:docs/PROJECT-STATUS.md,code:docs/risk-cards/R-REDIS-SERIALIZER-01.md | A:T01-T13,eligibleRemaining,readiness | S:本文件是方案与决策记录，现状与实施证据以 PROJECT-STATUS 为准；0.30.0 已完成批次1-3，T04 风险卡仍 pending，T13持续。
-PROJECT-STATUS.md[SQ7S]: F:归档插件现状、真实验证快照、已实施能力与剩余缺口，作为每轮计划的事实基线。 | R:code:docs/OPTIMIZATION-PLAN.md | A:0.30.0,T01-T12 | S:只记录已验证事实，推测与未复现项进未决事项；0.30.0 批次2/3已落地，Redis 仍 P0 pending；每次变更记录日期、版本、提交与验证。
+OPTIMIZATION-PLAN.md[SQ7M]: F:定义完成契约、风险接受门禁、静态治理、构建检查点与三级发布就绪度，并记录批次状态和决策。 | R:code:docs/PROJECT-STATUS.md,code:docs/risk-cards/R-REDIS-SERIALIZER-01.md | A:T01-T13,eligibleRemaining,readiness | S:本文件是方案与决策记录，现状与实施证据以 PROJECT-STATUS 为准；0.30.1 已完成批次1-3，T04 风险卡仍 pending，T13持续。
+PROJECT-STATUS.md[SQ7S]: F:归档插件现状、真实验证快照、已实施能力与剩余缺口，作为每轮计划的事实基线。 | R:code:docs/OPTIMIZATION-PLAN.md | A:0.30.1,T01-T12 | S:只记录已验证事实，推测与未复现项进未决事项；0.30.1 批次2/3已落地，Redis 仍 P0 pending；每次变更记录日期、版本、提交与验证。
 RULES.md[SS7S]: F:安全规则的能力边界清单，逐条对应扫描器与 fixture 用例 | R:code:src/scanners/qcsec.ts,code:src/scanners/astscan.ts,code:src/scanners/spotbugs.ts | A:PERMISSIVE_CORS,SPRING_CSRF_PROTECTION_DISABLED,qcsec | S:新增规则必须先在本清单立项再补 fixture，矩阵转绿才算完成；没有扫描器承担的规则必须显式标成缺口，不能只埋在扫描器代码里
 
 ===/<repository>/idea-plugin/===
@@ -107,7 +107,7 @@ check-panel-html.cjs[XQ4S]: F:断言面板 HTML 结构与顺序，并核对最�
 check-projects.cjs[XQ4T]: F:验证多项目工作区的项目发现、标签去重与路径归属 | R:code:src/projectDiscovery.ts | A:discoverProjectsInRoot,assignUniqueLabels,projectForPath | S:用临时目录造工程结构；标签重复时必须自动去重，否则下拉无法区分项目
 check-prompt-facts.mjs[XQ5S]: F:校验 prompt 里的 Java 级别、框架目标与构建门禁只来自 plan 与 pom 推导 | R:code:src/agentPrompt.ts | A:prompt-facts | S:这些值一旦写死成文案，同一段 prompt 会出现两个版本边界且 AI 按先读到的走；运行前必须先编译
 check-report.cjs[XQ4T]: F:断言扫描报告的核心看板在前、明细折叠与分布条格式 | R:code:src/report.ts | A:toMarkdown | S:报告版式靠字符串断言，改结构要同步更新期望
-check-rule-families.cjs[XQ4T]: F:断言规则族分类表、影子模式、backlog 隔离与构建检查点门禁。 | R:code:src/ruleFamilies.ts,code:src/agentOps.ts | A:buildRuleFamilies,chooseBuildGate | S:Top10规则必须覆盖；CVE/密钥不得混入静态族；未知规则进backlog；活动计划按组compile、每3组package。
+check-rule-families.cjs[XQ4T]: F:断言规则族分类表、影子模式、backlog 隔离与构建检查点/package 上限。 | R:code:src/ruleFamilies.ts,code:src/agentOps.ts | A:buildRuleFamilies,chooseBuildGate | S:Top10规则覆盖；CVE/密钥不混入静态族；未知进backlog；活动计划每组compile，第3组起package，packageBuilds>=4后回compile。
 check-runstate.cjs[XQ4T]: F:验证运行态在 MCP/CLI 调用下的流转、阶段保护与活动计划续跑复用。 | R:code:src/runState.ts | A:beginRun,finishRun,readRunState | S:活动计划存在时5h旧状态也复用runId与基线；CLI兜底调用不能结束整轮AI运行。
 deploy.mjs[XV4T]: F:本地一键编译、打包并安装到编辑器，默认安装后自动重启 | R:code:scripts/pack.mjs,code:scripts/install.mjs | A:npm run deploy,editor,no-restart | S:默认目标是 Trae CN；skip-compile 复用已有 out/ 直接打包，skip-platforms 只打当前平台用于本地快速验证
 fetch-astgrep.mjs[XV5T]: F:补齐 ast-grep 各平台原生二进制，让单个 VSIX 跨平台可用 | R:code:package.json | A:TARGETS,ASTGREP_NPM_REGISTRY | S:npm 只装当前平台的可选依赖，CI 在 Linux 打包会漏掉 Windows 与 macOS；默认走 npmmirror，官方源通过环境变量覆盖；Windows ARM 与 musl 允许降级为跳过 AST 层
@@ -139,7 +139,7 @@ SKILL.md[SA5T]: F:指引 agent 检查与安装 gitleaks、trivy、mvn 并构建 
 ===/<repository>/src/===
 agentApi.ts[KA8L]: F:给 CLI 与 MCP 用的无界面扫描接口，用显式配置复刻面板的扫描与基线逻辑 | R:code:src/scanner.ts,code:src/baseline.ts,code:src/agentExport.ts | A:runAgentScan,buildPayload,summarize,toolStatuses,exitCodeFor | S:不能依赖 vscode API，只能读显式传入的 options；默认值必须与 package.json 保持一致；issues 同时给相对与绝对路径，相对用于讲解、绝对用于直接编辑
 agentExport.ts[PA7S]: F:把扫描结果写出 issues.json 与 report.md 供 AI 直接读取 | R:code:src/model.ts,code:src/report.ts | A:exportForAgent,formatIssueForCopy | S:导出目录与 IDE 缓存分开避免互相覆盖；id 连续编号供 AI 回指
-agentOps.ts[DA8L]: F:CLI 与 MCP 共用的操作层，把扫描、构建、工具安装、报告与修复做成返回纯数据的函数。 | R:code:src/agentApi.ts,code:src/runState.ts | A:scanProject,buildProject,chooseBuildGate,fixProject,rollbackFixProject | S:活动计划每组compile，第3/6/9组与全部落盘package；每次构建都写build-result.json；无计划或基线用策略gate。
+agentOps.ts[DA8L]: F:CLI 与 MCP 共用的操作层，把扫描、构建、工具安装、报告与修复做成返回纯数据的函数。 | R:code:src/agentApi.ts,code:src/runState.ts | A:scanProject,buildProject,chooseBuildGate,fixProject,rollbackFixProject | S:活动计划每组compile，第3/6/9组与全部落盘package；packageBuilds>=4后活动计划改compile，收尾最多第5次package；每次构建写build-result。
 agentPrompt.ts[SA8L]: F:生成 AI 启动指令，约束范围、推进顺序、完成契约、规则族批量确认、风险卡与止损条件。 | R:code:src/nextAction.ts,code:src/model.ts | A:buildAgentPrompt,AgentScope | S:finalize必须带eligibleRemaining与P0风险卡；规则族每族只确认一次，拒绝整族进carryover(manual)；构建检查点按组compile。
 aggregate.ts[DA7T]: F:把同文件同规则的多处低危命中合并成一条，减少面板刷屏 | R:code:src/model.ts | A:aggregateIssues,AggregateOutcome | S:只合并 medium 及以下，高危必须逐条可见；命中数不到阈值不合并
 baseline.ts[PD7T]: F:用稳定指纹读写 .quality-center/baseline.json，把已确认忽略的问题分离 | R:code:src/model.ts | A:issueKey,splitByBaseline,addToBaseline,removeFromBaseline | S:指纹不含行号，代码移动后仍能匹配同一问题
@@ -167,7 +167,7 @@ recipes.ts[DQ8L]: F:OpenRewrite 配方库与适用性、风险等级定义 | R:c
 report.ts[PA7M]: F:把扫描结果渲染成 Markdown 报告 | R:code:src/model.ts | A:toMarkdown | S:表格内竖线要转义；核心看板在前，明细默认折叠
 ruleFamilies.ts[DQ8M]: F:用数据表把静态规则归入信息项、批量auto、批量确认、分组或人工族，并生成影子分类摘要。 | R:code:src/finalize.ts,code:src/agentPrompt.ts | A:buildRuleFamilies,buildRuleFamilyBacklog,RULE_FAMILY_TABLE | S:分类是数据表不是if/else；首轮一律shadow=true，连续2run准确率达标后才开batch-auto；CVE/密钥不混入，未知规则进backlog。
 ruleFilter.ts[DQ5T]: F:实现单规则静音，支持精确 id 前缀通配与按来源整体静音 | R:code:src/model.ts | A:muteRules,parseMuteList,matches | S:三条写法大小写不敏感，SEC_ 前缀通配只匹配规则 id；只填来源名等价于关闭该扫描器的结果但保留其它扫描器
-runState.ts[PR8L]: F:维护运行态 state.json 与事件日志，是 MCP、CLI 与面板共用的状态源。 | R:code:src/agentOps.ts,code:src/panel/QualityViewProvider.ts | A:beginRun,endTool,setPhase,finishRun,runSnapshot | S:MCP与扩展是两个进程，用文件做事件总线；state原子写、events追加写并带单调seq；活动计划12h内复用runId与基线。
+runState.ts[PR8L]: F:维护运行态 state.json 与事件日志，是 MCP、CLI 与面板共用的状态源。 | R:code:src/agentOps.ts,code:src/panel/QualityViewProvider.ts | A:beginRun,endTool,setPhase,finishRun,runSnapshot | S:MCP与扩展两进程用文件做事件总线；state原子写、events追加写带seq；活动计划12h内复用runId与基线；packageBuilds记录本次run的package次数。
 sarif.ts[PA5S]: F:把扫描结果导出成 SARIF 2.1.0 与 GitHub Actions 工作流命令 | R:code:src/model.ts | A:toSarif,toWorkflowCommands | S:只输出标准字段不加自定义扩展，否则上传 code scanning 会被拒；严重度映射为 critical 与 high 到 error
 scanDigest.ts[PA6S]: F:生成喂给 AI 的扫描摘要，只给计数与 Top N，明细留在 issues.json | R:code:src/agentApi.ts | A:digestScan,readDigest,ensureScanBaseline | S:全量塞进对话会几万 token，所以默认只给摘要与增量；基线用于和上次对比新增与消失
 scanner.ts[AQ8L]: F:面板侧的扫描编排，采集文件指纹缓存结果并调用六类扫描器 | R:code:src/scanners/checkstyle.ts,code:src/scanners/gitleaks.ts,code:src/scanners/qcsec.ts,code:src/scanners/astscan.ts,code:src/scanners/spotbugs.ts,code:src/scanners/trivy.ts | A:ScanRunner,ScanProgress,fingerprint | S:指纹由文件 size 与 mtime 加配置项拼成，一致就复用结果；遍历跳过 node_modules 与 .git，目录深度上限 20

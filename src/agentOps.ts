@@ -314,12 +314,21 @@ function readTestSummary(root: string, expectedSkip: boolean): TestSummary {
 /** 每组只 compile；每 3 组或全部落盘后 package，避免一个 run 里反复 package */
 export function chooseBuildGate(
   defaultGate: string,
-  check: { state?: string; appliedCount?: number; planId?: string; total?: number } | undefined
+  check: { state?: string; appliedCount?: number; planId?: string; total?: number } | undefined,
+  packageBuilds = 0
 ): string {
   if (!check) {
     return defaultGate;
   }
+  // 单 run package 上限 5：基线 1 次 + 第 3/6/9 组 3 次 + 收尾 1 次。
+  // 达到上限后改用 compile，避免每组 package 让一次 run 跑几十分钟。
+  if (Number(packageBuilds) >= 5) {
+    return 'compile';
+  }
   if (check.state === 'partial') {
+    if (Number(packageBuilds) >= 4) {
+      return 'compile';
+    }
     const applied = Number(check.appliedCount ?? 0);
     return applied > 0 && applied % 3 === 0 ? defaultGate : 'compile';
   }
@@ -347,7 +356,11 @@ export async function buildProject(
     // 没有计划：普通构建
   }
 
-  const gate = chooseBuildGate(loaded.policy.buildGate, planCheck);
+  const gate = chooseBuildGate(
+    loaded.policy.buildGate,
+    planCheck,
+    Number(readRunState(root)?.packageBuilds ?? 0)
+  );
   const goal = gate === 'compile' ? 'compile' : gate === 'test' ? 'test' : 'package';
   const testsEnabled = loaded.policy.runTests && goal !== 'compile';
   const args = ['-B', ...loaded.policy.mavenArgs];

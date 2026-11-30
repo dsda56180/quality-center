@@ -58,6 +58,8 @@ assert.strictEqual(chooseBuildGate('package', { state: 'partial', appliedCount: 
 assert.strictEqual(chooseBuildGate('package', { state: 'partial', appliedCount: 2 }), 'compile');
 assert.strictEqual(chooseBuildGate('package', { state: 'partial', appliedCount: 3 }), 'package');
 assert.strictEqual(chooseBuildGate('package', { state: 'partial', appliedCount: 6 }), 'package');
+assert.strictEqual(chooseBuildGate('package', { state: 'partial', appliedCount: 12 }, 4), 'compile');
+assert.strictEqual(chooseBuildGate('package', { state: 'applied', appliedCount: 18 }, 5), 'compile');
 assert.strictEqual(chooseBuildGate('package', { state: 'applied', appliedCount: 4 }), 'package');
 assert.strictEqual(chooseBuildGate('package', undefined), 'package');
 

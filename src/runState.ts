@@ -60,6 +60,8 @@ export interface RunState {
   baselineScanAt?: string;
   baselineTotal?: number;
   planId?: string;
+  /** 本次 run 已执行的 package 次数；用于构建检查点的 package 上限 */
+  packageBuilds?: number;
   lastScan?: { at?: string; total: number; bySource: Record<string, number> };
   build?: { at: string; ok: boolean; planId?: string; drift?: boolean; tests?: string; seconds?: number; gate?: string };
   blocked: RunBlockingItem[];
@@ -89,6 +91,7 @@ export interface RunSnapshot {
   lastToolOk?: boolean;
   lastToolError?: string;
   planId?: string;
+  packageBuilds?: number;
   blocked: RunBlockingItem[];
   lastScan?: RunState['lastScan'];
   baselineScanAt?: string;
@@ -150,6 +153,11 @@ export function readRunState(root: string): RunState | undefined {
     if (!Array.isArray(parsed.blocked)) {
       parsed.blocked = [];
     }
+    if (!Number.isFinite(Number(parsed.packageBuilds))) {
+      parsed.packageBuilds = 0;
+    } else {
+      parsed.packageBuilds = Number(parsed.packageBuilds);
+    }
     return parsed;
   } catch {
     return undefined;
@@ -193,6 +201,7 @@ export function beginRun(
     updatedAt: nowIso(),
     lastEventSeq: 1,
     revision: '1',
+    packageBuilds: 0,
     blocked: []
   };
   // 新运行必须重新固定基线，防止上一轮/临时扫描被当成“修复前”
@@ -470,13 +479,17 @@ export function recordBuild(
   root: string,
   detail: { ok: boolean; planId?: string; drift?: boolean; tests?: string; seconds?: number; gate?: string }
 ): void {
-  if (!readRunState(root)) {
+  const state = readRunState(root);
+  if (!state) {
     return;
   }
+  const packageBuilds =
+    Number(state.packageBuilds ?? 0) + (detail.gate === 'package' ? 1 : 0);
   patchRun(
     root,
     {
       build: { at: nowIso(), ...detail },
+      packageBuilds,
       ...(detail.ok ? {} : { status: 'running' as RunStatus })
     },
     'build.completed',
@@ -508,6 +521,7 @@ export function runSnapshot(root: string): RunSnapshot | undefined {
     lastToolOk: state.lastToolOk,
     lastToolError: state.lastToolError,
     planId: state.planId,
+    packageBuilds: state.packageBuilds ?? 0,
     blocked: state.blocked,
     lastScan: state.lastScan,
     baselineScanAt: state.baselineScanAt,

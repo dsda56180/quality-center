@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.30.1
+
+- 构建检查点补硬上限：`RunState.packageBuilds` 记录本次 run 的 package 次数；达到 4 次后活动计划改用 compile，收尾 package 最多为第 5 次，超过 5 次也强制 compile
+- `runSnapshot` 暴露 `packageBuilds`，面板/状态可核对是否触顶
+- `check-rule-families` 增加 `packageBuilds` 上限断言（第 12 组、已 applied 且已 5 次 package 均回到 compile）
+
 ## 0.30.0
 
 - 新增静态规则族影子分类：`ruleFamilies.ts` 用数据表把 10 个 Top 规则族分到 informational / batch-auto / batch-confirm / manual；`final-report.json` 增加 `ruleFamilies` 与表外 backlog，首轮只 dry-run
