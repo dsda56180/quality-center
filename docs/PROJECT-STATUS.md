@@ -8,11 +8,11 @@
 ## 1. 结论摘要
 
 - 插件已经具备“计划 → 执行 → 构建 → 收尾 → 报告”的主流程，并在 0.28.14–0.28.21 补上了策略选择、上一轮复盘、carryover、静态阶段硬门禁。
-- 但仍有三个结构性缺口：**没有完成契约**（AI 不知道何时可以真正停）、**没有风险披露门禁**（高风险改动只给一句备注）、**没有发布就绪度**（用户只看到“还剩多少条”，不知道能不能上线）。
+- 0.29.0 之前存在三个结构性缺口：**没有完成契约**（AI 不知道何时可以真正停）、**没有风险披露门禁**（高风险改动只给一句备注）、**没有发布就绪度**（用户只看到“还剩多少条”，不知道能不能上线）。
 - 真实项目验证结果：三轮扫描 543 → 506 → 495，净减少仅 48；单 run 约 2 小时 52 分，生成 6 个计划、3 次回滚、62 次工具调用（10 次失败）、18 次构建。
 - 当前真实项目存在一个未提交的 Redis 序列化器切换，属于 P0 高风险改动；现有报告仍标“构建成功”，没有风险登记，不能作为上线依据。
-- 0.29.0–0.30.1 已关闭上述三个缺口（完成契约、P0 风险门禁、三级就绪度），并落地规则族/构建检查点/续跑/测试与风险到期；0.31.0 进一步把“计划过期”与“扫描结果过期”拆成可判定状态，打开项目不再无脑重扫。
-- 当前仍未解决的是**可读性**：17 个计划没有归属、进度分母把 17 个 skipped 算进去、pom 不一致只有哈希、复用不可见（已立项批次 4：T14–T18，见 `docs/OPTIMIZATION-PLAN.md` 第 12/13 节）。
+- 0.29.0–0.31.1 已关闭上述三个缺口（完成契约、P0 风险门禁、三级就绪度），并落地规则族/构建检查点/续跑/测试与风险到期；0.31.0 把计划过期与扫描过期拆开；0.31.1 再把规则族决定、可执行项账本、授权范围覆盖与发布策略落盘。
+- 当前仍未解决的两类问题：**执行闭环**——`mustContinue/mustFinalize` 还没有消费方，模型仍可绕过 finalize 直接停（批次 5：T19）；**可读性**——17 个计划没有归属、进度分母把 skipped 算进去、差异只有哈希、复用不可见（批次 4：T14–T18，见 `docs/OPTIMIZATION-PLAN.md` 第 13/15 节）。Redis P0 是独立发布门禁，不随批次 4/5 自动关闭。
 
 ## 2. 插件侧现状
 
@@ -220,7 +220,7 @@ SpotBugs 结构：
 - 计划与扫描的“过期”判定已拆开：`stale`（0 落盘，只提示重规划）与 `drift`（已有落盘，继续阻塞）；验证项目 `up-20261127-174138` 由“永久红色阻塞”变为 `stale`。
 - 启动扫描改为按 `inputs` 复用，输入未变不再全量重扫；旧结果缺 `inputs` 时补扫一次。
 - 仍未解决：17 个计划的归属、进度分母、差异呈现、复用可见性、过期后的意图保留（见 4.6，已立项批次 4：T14–T18）。
-- 快照时插件仓库工作区另有**未提交的并行在研改动**（`finalize.ts` 约 286 行变动，含 completion/scopeCoverage；新增 `releasePolicy.ts`、`ruleFamilyState.ts`；另涉及 `agentPrompt.ts`、`ruleFamilies.ts`、`runState.ts`、`check-runstate.cjs` 等，合计约 +490/−21）。这些改动不属于本快照、未提交、未验收，本文件不据此调整结论。
+- 历史记录（已被 6.3 更正）：快照时插件仓库工作区另有**未提交的并行在研改动**（`finalize.ts` 约 286 行变动，含 completion/scopeCoverage；新增 `releasePolicy.ts`、`ruleFamilyState.ts`；另涉及 `agentPrompt.ts`、`ruleFamilies.ts`、`runState.ts`、`check-runstate.cjs` 等，合计约 +490/−21）。这些改动不属于本快照、未提交、未验收，本文件不据此调整结论。
 
 ### 6.3 0.31.1 收口（2026-11-30）
 
@@ -233,6 +233,8 @@ SpotBugs 结构：
 - 构建计数：失败 package 不占成功配额；apply 阶段 compile 后扫 Trivy 会提示可能读旧 jar。
 - 验证：`npm run verify:all` 161 通过；`quality-center-0.31.1.vsix` 已打包并安装到 Trae CN，重启/Reload 后生效。
 - 仍未关闭：Redis 序列化器 `R-REDIS-SERIALIZER-01` 仍为 P0/pending；验证项目 52 个文件未提交；批次 4 T14–T18 仍未开始。
+- 0.31.1 复查新增缺口：`mustContinue/mustFinalize` 没有消费方，模型仍可绕过 finalize 直接停；`release-policy.json` 的 `requireTests`/`maxManualItems` 只解析未生效；`completion` 人工项与 `counts.manual` 缺对账；`scopeCoverage` 未覆盖 consolidation；`quality_rule_family` 未校验未知 familyId；全量扫描缺少旧 jar 新鲜度提示。
+- 任务清单已更新：批次 5（T19–T23）优先，批次 4 顺延；并行按文件所有权分轨，详见 `docs/OPTIMIZATION-PLAN.md` 第 15 节。
 
 ## 7. 归档规则
 
@@ -251,3 +253,4 @@ SpotBugs 结构：
 | 2026-11-30 | `0.30.1` / `8f1a494` | 补 T08 上限：`packageBuilds` 计数，活动计划达到 4 次 package 后改 compile，收尾最多第 5 次 | `npm run verify:all` 142 通过；新增触顶断言 |
 | 2026-11-30 | `0.31.0` / `eef71af` | 计划 `stale`/`drift` 分层；`ScanResult`/`issues.json` 记录 `inputs`，启动只在 pom/HEAD/工作区变化时重扫；CLI/MCP/next/面板同步；批次 4（T14–T18）立项 | `npm run verify:all` 155 通过；验证项目由 drift 阻塞变 stale（基线 `19bc9a…` vs 当前 `5905fa…`） |
 | 2026-11-30 | `0.31.1` / `a4ea3c0` | 规则族决定持久化、可执行项账本、授权范围覆盖、项目级发布策略、风险 append-only 审计、`runClosed/releaseReady` 语义拆分、失败 package 不计数 | `npm run verify:all` 161 通过；VSIX 打包并安装到 Trae CN |
+| 2026-11-30 | 文档修订（0.31.1 之后） | 任务清单新增批次 5（T19–T23）并把批次 4 顺延；并行分配按文件所有权分轨；6.2 标注为历史记录，补执行闭环与策略字段缺口 | 本轮仅文档更新，无代码改动 |

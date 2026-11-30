@@ -439,7 +439,7 @@
 | T17 | 可执行分母 | `plan.json`、`nextAction.ts`、`status.ts`、面板 | 计划同时给 `total / eligible / blocked`；22 候选 17 skipped 时显示“0/5 可执行（17 阻塞）”，进度按 eligible 计算 |
 | T18 | 复用可见化 | `QualityViewProvider.ts`、`panel/html.ts`、`scanInputs.ts` | 扫描卡显示“结果 11:14 · 输入未变（复用）”或“pom 已变，重扫中（原因）”；非 git 仓库用 `pomHash + 源文件最大 mtime` 兜底 |
 
-优先级：**T17 → T15 → T14 → T18 → T16**。先让数字诚实（T17），再回答“差在哪”（T15），再收口目录（T14），再做复用可视化（T18），最后才动计划语义（T16，风险最高，需要完整 rebase 断言）。
+优先级：**T17 → T15 →（T16 ∥ T18）→ T14**。先让数字诚实（T17），再回答“差在哪”（T15）；T16 与 T18 文件不重叠，可并行；T14 依赖 T16 的计划生命周期结果，最后做。批次 4 在批次 5 的 P1/P2 之后启动，具体并行波次见 15.3。
 
 验收口径：
 
@@ -454,9 +454,60 @@
 | T07b | 规则族决定持久化 | 完成 | `quality_rule_family` + `.quality-center/rule-family-decisions.json`；accepted/rejected/manual 不再只靠 prompt |
 | T01b | 可执行项账本 | 完成 | `completion` 逐项列出计划/规则族/backlog/密钥/策略；`eligibleRemaining=max(声明, 计划剩余, 未决定族)` |
 | T03b | 授权范围覆盖 | 完成 | `scopeCoverage` 四态；未进阶段的授权范围只作条件项，不冒充完成 |
-| T10b | 项目级发布策略 | 完成 | `.quality-center/release-policy.json`；`integrate` 生成默认；测试门槛不再硬编码 10 |
+| T10b | 项目级发布策略 | 部分完成 | `.quality-center/release-policy.json` 与 `integrate` 默认文件已落地；`minExecutedTests` 生效，`requireTests/maxManualItems` 待 T20 |
 | T12b | 风险 append-only 审计 | 完成 | `.quality-center/risk-audit.jsonl` 记录 accepted/renewed/revoked；快照仍在 `accepted-risks.json` |
 | T11b | 收尾/发布语义拆分 | 完成 | `status=completed` 只表示本轮收尾；新增 `runClosed/releaseReady`，面板分开显示 |
-| T08b | 构建计数修正 | 完成 | `packageBuilds` 只计 `ok && gate=package`；apply 阶段 compile 后扫 Trivy 返回 `freshnessWarning` |
+| T08b | 构建计数修正 | 部分完成 | `packageBuilds` 只计 `ok && gate=package`；显式 `only=trivy` 时给 freshnessWarning，全量扫描待 T23 |
 
 验收结果：`npm run verify:all` 161 通过；`quality-center-0.31.1.vsix` 已打包并安装到 Trae CN。仍未完成：Redis `R-REDIS-SERIALIZER-01` 仍 P0/pending，验证项目未提交；批次 4 T14–T18 未开始。
+
+## 15. 批次 5：执行闭环与策略生效（T19–T23）
+
+> 0.31.1 已把“不能把没修完说成修完”做实；本批解决“模型不调用 finalize 直接停”和“策略字段只声明不生效”。批次 4 顺延到本批 P1/P2 之后。
+
+### 15.1 任务
+
+| ID | 任务 | 交付物 | 验收标准 | 并行波次 |
+| --- | --- | --- | --- | --- |
+| T19 | 运行续跑守门 | `runState.ts` 的 run lease、`quality_status`/`quality_next` 的 `needsContinue`、面板“未收尾”状态、一次续跑复用 runId | 未 finalize 的 run 不能显示为完成；空闲超过阈值时面板/状态给出“未收尾”与继续动作；继续不新建 run、不重建基线 | P1-A |
+| T20 | 发布策略全字段生效 | `finalize.ts`、`releasePolicy.ts`、`verify-upgrade.mjs` | `requireTests=false` 时不再强制测试条件；`maxManualItems` 超阈值进入 `conditional`；默认/自定义策略矩阵均有断言 | P1-B |
+| T21 | 账本与范围一致性 | `finalize.ts` 的 `completion`/`scopeCoverage` 对账、`verify-upgrade.mjs` | `completion.manual === counts.manual`；`scopeCoverage` 覆盖 `consolidation`；计划 eligible 与 finalize eligible 口径一致 | P2-A |
+| T22 | 规则族写入校验 | `quality_rule_family`、`ruleFamilyState.ts`、`check-rule-families.cjs` | 只接受当前 `ruleFamilies` 中存在的 familyId；未知 ID 返回 `isError` 且不落盘；backlog 不可伪装成已决定族 | P2-B |
+| T23 | 扫描新鲜度与验收证据 | `mcp.ts` 的扫描结果标记、独立 scan-freshness 断言文件 | 全量 `quality_scan` 也检查上次构建 gate；apply 阶段只有 compile 时，Trivy 结果标记“不可作为 CVE 验收证据” | P2-C（依赖 T22） |
+| T04 | Redis P0 处置（存量） | `docs/risk-cards/R-REDIS-SERIALIZER-01.md`、验证项目决策记录 | C 双读兼容/B 停机清缓存/A 暂不切换三选一；P0 接受必须有 `acceptedBy/acceptedAt/mitigation/expiresAt`；未选中前不得标已修复 | P1-C（独立仓库） |
+
+### 15.2 并行分配规则
+
+1. **并行单位是文件所有权，不是任务数量。** 同一波次内，两个任务不得写同一个文件；需要同文件时自动串行，后一个任务基于前一个合并后的 HEAD 开始。
+2. **一个任务一个 worktree/分支。** 每个任务先跑自己的最小验证；合并前再跑 `npm run verify:all`。面板类任务必须带 `verify:panel` 断言。
+3. **共享文件登记**：`src/finalize.ts`、`src/mcp.ts`、`src/nextAction.ts`、`src/panel/html.ts`、`src/panel/QualityViewProvider.ts`、`scripts/verify-upgrade.mjs`。任何并行波次中，这些文件在同一时刻只能由一个任务持有。
+4. **外部仓不占插件锁**：T04 只在 `nfdh-sms-backend-qcverify-20261125-v3` 工作，可与 P1 的 A/B 轨并行；但其结论要回写风险卡后才能进入发布评审。
+5. **文档与 AOCI 最后合并**：每个波次所有代码合并、`verify:all` 通过后，统一更新 `PROJECT-STATUS.md`/`OPTIMIZATION-PLAN.md` 与 AOCI，不在并行任务里各自改同一份归档。
+
+### 15.3 波次与串并行编排
+
+**P1（0.31.2）**
+
+- A 轨：T19；独占 `src/runState.ts`、`src/nextAction.ts`、`src/panel/QualityViewProvider.ts`、`src/panel/html.ts`、`scripts/check-runstate.cjs`。
+- B 轨：T20；独占 `src/finalize.ts`、`src/releasePolicy.ts`、`scripts/verify-upgrade.mjs`。
+- C 轨：T04；独占验证项目，不碰插件仓库。
+- A/B 可同时进行；合并顺序先 A 后 B 或先 B 后 A 都行，但两者都不能改 `src/mcp.ts`，避免与下波冲突。
+
+**P2（0.31.3）**
+
+- A 轨：T21；独占 `src/finalize.ts`、`scripts/verify-upgrade.mjs`。
+- B 轨：T22；独占 `src/mcp.ts`、`src/ruleFamilyState.ts`、`scripts/check-rule-families.cjs`。
+- C 轨：T23；等 T22 合并后启动，独占 `src/mcp.ts` 与独立 scan 新鲜度断言文件；可与 T21 并行（文件不重叠）。
+- T21 与 T22 可并行；T23 不得与 T22 同波次写 `src/mcp.ts`。
+
+**P3（0.32.0，批次 4）**
+
+- T17 单独先行；独占 `src/upgradePlanFile.ts`（plan eligible 字段）、`src/nextAction.ts`、`src/status.ts`、`src/panel/html.ts`。
+- T15 在 T17 合并后做；继续占用 `src/upgradePlanFile.ts`、`src/nextAction.ts`、`src/panel/html.ts`。
+- T16 ∥ T18：T16 独占 `src/cli.ts`、`src/mcp.ts`、`src/upgradePlanFile.ts`；T18 独占 `src/scanInputs.ts`、`src/panel/QualityViewProvider.ts`、`src/panel/html.ts`。两者文件不重叠，可并行。
+- T14 最后做；独占 `src/upgradePlanFile.ts`、`src/panel/html.ts`，依赖 T16 的 `active/superseded` 语义。
+
+### 15.4 不在本批范围
+
+- 不引入 100 分制评分；发布结论仍是 `blocked/conditional/ready` 三级加阻断/条件清单。
+- 不做后台自动替用户发消息驱动 AI；T19 只保证“不新建 run、不要求用户重新描述任务”，继续动作仍由面板/用户触发一次。
