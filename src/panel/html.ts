@@ -788,9 +788,9 @@ export function getHtml(nonce: string): string {
   .wz-empty-step { margin-top: 2px; }
   .wz-primary-row { margin-top: 9px; }
   .wz-stale-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
-  .wz-stale-actions button {
-    width: 100%; min-width: 0; padding: 7px 4px; font-size: 11px; line-height: 1.35;
-    text-align: center; white-space: nowrap;
+  .wz-stale-action {
+    width: 100%; min-width: 0; min-height: 27px; padding: 5px 4px;
+    font-size: 11px; line-height: 1.3; white-space: nowrap;
   }
   .wz-primary {
     display: block; width: 100%; padding: 7px 10px; font-size: 12px; font-weight: 600;
@@ -2285,6 +2285,13 @@ export function getHtml(nonce: string): string {
       return '<button class="' + cls + '"' + (disabled || (busy && writeKeys[key]) ? ' disabled' : '') +
         ' data-wz="' + key + '">' + esc(text) + '</button>';
     }
+    // 过期计划的三条路：一行紧凑按钮，完整说明放 title 悬浮提示
+    function staleBtn(key, label, primary, title) {
+      var cls = primary ? 'wz-primary' : 'secondary';
+      return '<button class="' + cls + ' wz-stale-action"' +
+        (busy && writeKeys[key] ? ' disabled' : '') +
+        ' data-wz="' + key + '" title="' + esc(title) + '">' + esc(label) + '</button>';
+    }
     var scopeBar = '';
     var planStale = !!(n && n.state === 'stale' && n.plan);
     var planUnusable = planStale || !!(n && n.state === 'drift' && n.plan);
@@ -2523,12 +2530,21 @@ export function getHtml(nonce: string): string {
     var manualHint = '';
     if (planStale && n.action === 'plan') {
       primary = '<div class="wz-stale-actions">' +
-        btn('rebasePlan', '升级计划', true, 'wz-stale-action') +
-        btn('createPlan', '重新生成', false, 'wz-stale-action') +
-        btn('analyzePlan', 'AI 分析', false, 'wz-stale-action') +
+        staleBtn(
+          'rebasePlan', '升级计划（保目标）', true,
+          '按当前 pom 重算基线，保留原计划目标版本；只写计划文件，不改 pom'
+        ) +
+        staleBtn(
+          'createPlan', '重新生成（重推导）', false,
+          '按当前扫描与策略重新推导目标版本；只写计划文件，不改 pom，也不回滚已有变更'
+        ) +
+        staleBtn(
+          'analyzePlan', 'AI 分析', false,
+          '只读分析：让 AI 判断该 rebase 还是重新生成，不改计划、不改 pom'
+        ) +
         '</div>';
-      primaryHint = '升级计划：按当前 pom 重算基线并保留原目标版本；重新生成：重新推导目标版本；AI 分析：只判断该选哪一种，不改计划。';
-      manualHint = primaryHint;
+      primaryHint = '';
+      manualHint = '';
     } else if ((n.action === 'apply' || n.action === 'confirm' || n.action === 'plan') && n.plan) {
       manualHint = primaryHint;
       var manualKey = n.action === 'plan' ? 'createPlan'

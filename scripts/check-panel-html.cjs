@@ -184,11 +184,17 @@ const checks = {
     h.includes('run.needsContinue') && h.includes('terminalPhase'),
   actorAwareBusy: h.includes('actorName') && h.includes("run.actor.kind === 'mcp'"),
   staleNoDuplicatePurpose: !h.includes('pom 在计划生成后被改过，当前计划已过期；重新生成计划只写计划文件'),
-  staleRebasePrimary: h.includes("btn('rebasePlan', '升级计划'") &&
+  staleRebasePrimary: h.includes("'rebasePlan', '升级计划（保目标）', true") &&
+    h.includes('按当前 pom 重算基线，保留原计划目标版本') &&
     h.includes("type: 'rebasePlan'") && provider.includes('rebasePlanOnly'),
   staleActionsOneRow: h.includes('wz-stale-actions') &&
     h.includes('grid-template-columns: repeat(3, minmax(0, 1fr))') &&
-    h.includes("btn('createPlan', '重新生成'") && h.includes("btn('analyzePlan', 'AI 分析'"),
+    h.includes("'rebasePlan', '升级计划（保目标）'") &&
+    h.includes("'createPlan', '重新生成（重推导）'") &&
+    h.includes("'analyzePlan', 'AI 分析'") &&
+    h.includes('wz-stale-action') && h.includes('esc(title)') &&
+    !h.includes('wz-stale-sub') &&
+    !h.includes('升级计划：按当前 pom 重算基线并保留原目标版本'),
   staleAiHidden: h.includes('var planUnusable = planStale') &&
     h.includes('!hubMode && !planUnusable && hasData && scopeBar'),
   staleAiBlocked: !provider.includes('交给 AI 前升级计划') &&
