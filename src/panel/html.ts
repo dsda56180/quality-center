@@ -801,6 +801,14 @@ export function getHtml(nonce: string): string {
   .wz-empty { margin-top: 7px; font-size: 11px; line-height: 1.6; color: var(--vscode-descriptionForeground); }
   .wz-empty-step { margin-top: 2px; }
   .wz-primary-row { margin-top: 9px; }
+  .wz-plan-focus {
+    margin-top: 8px; padding: 8px 9px; border: 1px solid var(--vscode-editorWarning-foreground, #d29922);
+    border-radius: 5px; background: rgba(210, 153, 34, .06);
+  }
+  .wz-plan-focus .wz-plan-state {
+    margin: 0; padding: 0; border: 0; background: transparent;
+  }
+  .wz-plan-focus .wz-primary-row { margin-top: 7px; }
   .wz-stale-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
   .wz-stale-action {
     width: 100%; min-width: 0; min-height: 27px; padding: 5px 4px;
@@ -2236,11 +2244,21 @@ export function getHtml(nonce: string): string {
       var total = diff.totalChanges || diff.hunks;
       return '<div class="wz-gate-diff"><div class="wz-diff-head"><span>' + diffTitle + ' · ' +
         diff.hunks + ' 个 hunk' +
-        (total > shown ? ' · 显示 ' + shown + '/' + total + ' 处' : '') + '</span>' +
+        (total > shown ? ' · 显示 ' + shown + '/' + total + ' 行改动' : '') + '</span>' +
         (total > shown || diff.truncated
-          ? '<button class="wz-diff-more" data-msg="openPlanDiff" title="在编辑器打开完整差异">查看全部</button>'
+          ? '<button class="wz-diff-more" data-msg="openPlanDiff" title="打开计划差异报告">查看全部</button>'
           : '') +
         '</div>' + rows + '</div>';
+    }
+    // 计划状态是“下一步动作”的全局事实，单独成卡；不再塞进扫描结果总览
+    function planStateCard() {
+      if (!planStale || !n.plan) return '';
+      var warning = (n.warnings || []).filter(function (w) { return w.code === 'plan-stale'; })[0];
+      var message = warning ? warning.message : '计划生成后 pom 被改过；当前 pom 比计划新，计划已过期。';
+      return '<div class="wz-gate warn wz-plan-state">' +
+        '<div class="wz-gate-head">注意 · 计划已过期（pom 已变）</div>' +
+        '<div class="wz-gate-msg">' + esc(message) + '</div>' +
+        planDiffHtml() + '</div>';
     }
     function buildGate(includeDependency) {
       var out = '';
@@ -2268,6 +2286,7 @@ export function getHtml(nonce: string): string {
           '</div>';
       });
       (n.warnings || []).slice(0, 2).forEach(function (w) {
+        if (w.code === 'plan-stale') return; // 已提到总览上方的独立计划状态卡
         if (!includeDependency && w.code === 'property-override') return;
         var warnTitle = ({
           'property-override': '属性会覆盖框架版本',
@@ -2584,6 +2603,11 @@ export function getHtml(nonce: string): string {
       ? '<div class="wz-primary-row">' + primary +
         (primaryHint ? '<div class="wz-primary-hint">' + esc(primaryHint) + '</div>' : '') + '</div>'
       : '';
+    var planFocus = '';
+    if (planStale && n.plan) {
+      planFocus = '<div class="wz-plan-focus">' + planStateCard() + primaryRow + '</div>';
+      primaryRow = '';
+    }
     var hasWriteSecondary = appliedCount > 0;
     var secondaryNote = [manualHint, hasWriteSecondary ? '修改类操作会先打开预览，确认后才写入；失败可回滚。' : '']
       .filter(function (line) { return !!line; }).join(' ');
@@ -2624,6 +2648,7 @@ export function getHtml(nonce: string): string {
       : '';
     el.innerHTML = (title ? '<div class="wz-title">' + esc(title) + '</div>' : '')
       + (meta ? '<div class="wz-meta">' + esc(meta) + '</div>' : '')
+      + planFocus
       + overview
       + (purpose ? '<div class="wz-purpose">' + esc(purpose) + '</div>' : '')
       + finalBlock

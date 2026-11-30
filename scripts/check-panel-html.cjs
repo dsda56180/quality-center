@@ -189,6 +189,11 @@ const checks = {
     planReport.includes('未纳入计划的项') && planReport.includes('当前 pom 与计划目标'),
   planDiffClickBound: h.includes('el.querySelector(\'[data-msg="openPlanDiff"]\')') &&
     h.includes("type: 'openPlanDiff'") && h.includes('planDiffLinkEl.type = \'button\''),
+  planFocusSibling: h.includes('function planStateCard') && h.includes('wz-plan-focus') &&
+    h.includes("if (w.code === 'plan-stale') return;") &&
+    h.indexOf('+ planFocus') > 0 &&
+    h.indexOf('+ planFocus') < h.indexOf('+ overview', h.lastIndexOf('el.innerHTML =')),
+  planDiffLineUnit: h.includes("' 行改动'") && !h.includes("' 处'"),
   planDiffContrast: h.includes('background: var(--vscode-textLink-foreground);') &&
     h.includes('color: var(--vscode-editor-background)') &&
     h.includes('font-weight: 600') && h.includes('min-height: 18px') &&
