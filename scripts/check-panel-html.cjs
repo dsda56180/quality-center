@@ -184,12 +184,16 @@ const checks = {
     h.includes('run.needsContinue') && h.includes('terminalPhase'),
   actorAwareBusy: h.includes('actorName') && h.includes("run.actor.kind === 'mcp'"),
   staleNoDuplicatePurpose: !h.includes('pom 在计划生成后被改过，当前计划已过期；重新生成计划只写计划文件'),
-  staleRebasePrimary: h.includes("btn('rebasePlan', '升级计划（保留目标版本）'") &&
+  staleRebasePrimary: h.includes("btn('rebasePlan', '升级计划'") &&
     h.includes("type: 'rebasePlan'") && provider.includes('rebasePlanOnly'),
-  staleAiRebasesFirst: provider.includes('rebaseUpgradePlan(root, check.planId') &&
-    provider.includes('交给 AI 前升级计划') && provider.includes('计划基线已更新'),
-  staleAiAnalysis: h.includes("btn('analyzePlan', 'AI 分析后再决定'") &&
-    h.includes("type: 'analyzeStalePlan'") && provider.includes('copyStalePlanAnalysis') &&
+  staleActionsOneRow: h.includes('wz-stale-actions') &&
+    h.includes('grid-template-columns: repeat(3, minmax(0, 1fr))') &&
+    h.includes("btn('createPlan', '重新生成'") && h.includes("btn('analyzePlan', 'AI 分析'"),
+  staleAiHidden: h.includes('var planUnusable = planStale') &&
+    h.includes('!hubMode && !planUnusable && hasData && scopeBar'),
+  staleAiBlocked: !provider.includes('交给 AI 前升级计划') &&
+    provider.includes('当前升级计划已过期，不能直接交给 AI 处理'),
+  staleAiAnalysis: provider.includes('copyStalePlanAnalysis') &&
     provider.includes("rebasePlanId=' + check.planId") && provider.includes('绝不要 apply 旧计划')
 };
 console.log(checks);

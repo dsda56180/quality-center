@@ -3002,9 +3002,8 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
     if (scopes.includes('all') || allScopes.every((scope) => scopes.includes(scope))) {
       scopes = ['all'];
     }
-    // 计划过期时不能把旧计划直接交给 AI：先 rebase 到当前 pom，再生成指令。
-    // 仅 stale（0 项落盘）可自动升级；drift（已有落盘又被改）必须由用户重新决定基线。
-    let rebaseNote = '';
+    // AI 处理会消费当前升级计划：计划过期/偏离时不能直接交给 AI。
+    // 唯一例外是只读的“AI 分析后再决定”，它不写计划、不改 pom。
     if (scopes.includes('all') || scopes.includes('upgrade')) {
       let check: ReturnType<typeof checkUpgradePlan> | undefined;
       try {
@@ -3012,27 +3011,17 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       } catch {
         check = undefined;
       }
-      if (check?.state === 'drift') {
+      if (check?.state === 'stale') {
         void vscode.window.showWarningMessage(
-          '当前升级计划与 pom 已偏离，不能直接交给 AI；先重新生成计划或回滚，再复制指令。'
+          '当前升级计划已过期，不能直接交给 AI 处理；请先点「升级计划」或「重新生成」，或用「AI 分析后再决定」先判断方案。'
         );
         return;
       }
-      if (check?.state === 'stale') {
-        try {
-          const rebased = rebaseUpgradePlan(root, check.planId, { source: 'panel' });
-          this.log(
-            `交给 AI 前升级计划：${check.planId} → ${rebased.plan.planId}，保留 ${rebased.plan.candidates.length} 项目标版本`
-          );
-          rebaseNote =
-            `\n计划基线已更新：旧计划 ${check.planId} 已按当前 pom 升级为 ${rebased.plan.planId}，` +
-            `保留 ${rebased.plan.candidates.length} 项目标版本；请以新计划为准，不要引用旧 planId。\n`;
-        } catch (error) {
-          void vscode.window.showErrorMessage(
-            `交给 AI 前升级计划失败：${error instanceof Error ? error.message : String(error)}`
-          );
-          return;
-        }
+      if (check?.state === 'drift') {
+        void vscode.window.showWarningMessage(
+          '当前升级计划与 pom 已偏离，不能直接交给 AI 处理；请先重新生成计划或回滚，再复制指令。'
+        );
+        return;
       }
     }
     const severityValues: Severity[] = ['critical', 'high', 'medium', 'low', 'info'];
@@ -3108,11 +3097,8 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
     ].join('\n');
     await vscode.env.clipboard.writeText(
       buildAgentPrompt(root, { mode: 'autopilot', scopes, minSeverity, repairMode }) +
-      rebaseNote + previousBlock + confirmBlock
+      previousBlock + confirmBlock
     );
-    if (rebaseNote) {
-      this.push();
-    }
     const labelText = scopes.map((scope) => label[scope]).join(' + ');
     const severityText = minSeverity === 'info' ? '全部严重度' : `${severityLabel[minSeverity]}及以上`;
     void vscode.window.showInformationMessage(

@@ -787,6 +787,11 @@ export function getHtml(nonce: string): string {
   .wz-empty { margin-top: 7px; font-size: 11px; line-height: 1.6; color: var(--vscode-descriptionForeground); }
   .wz-empty-step { margin-top: 2px; }
   .wz-primary-row { margin-top: 9px; }
+  .wz-stale-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  .wz-stale-actions button {
+    width: 100%; min-width: 0; padding: 7px 4px; font-size: 11px; line-height: 1.35;
+    text-align: center; white-space: nowrap;
+  }
   .wz-primary {
     display: block; width: 100%; padding: 7px 10px; font-size: 12px; font-weight: 600;
     text-align: left; cursor: pointer; border: 1px solid transparent; border-radius: 4px;
@@ -2282,6 +2287,7 @@ export function getHtml(nonce: string): string {
     }
     var scopeBar = '';
     var planStale = !!(n && n.state === 'stale' && n.plan);
+    var planUnusable = planStale || !!(n && n.state === 'drift' && n.plan);
     if (hasData) {
       // 范围选择决定“允许 AI 碰哪些类别”；这里再把类别里的真实可执行量拆开，避免全选被当成全修
       var staticAutoCount = (state.issues || []).filter(function (item) {
@@ -2363,14 +2369,12 @@ export function getHtml(nonce: string): string {
       scopeBar = '<div class="wz-ai"><div class="wz-scope-row">' +
         '<button id="scopeCopyBtn" class="wz-scope-run" data-wz="copyScopes"' +
         (validPick.length && (initialTotals.auto || initialTotals.ai) ? '' : ' disabled') +
-        ' title="' + esc((planStale
-          ? '当前计划已过期：点击后先按当前 pom 升级计划（保留原目标版本），再把新计划交给 AI；'
-          : '') + (initialTotals.auto || initialTotals.ai
+        ' title="' + esc(initialTotals.auto || initialTotals.ai
           ? '按当前范围给 AI：' + (initialTotals.auto ? '预计自动写入 ' + initialTotals.auto + ' 项；' : '') +
             (initialTotals.ai ? '静态缺陷可逐条尝试，AI 先给 diff，确认后才写入；' : '') +
             initialTotals.confirm + ' 项需确认，' + initialTotals.report + ' 项只报告' +
             (initialTotals.auth ? '，另有 ' + initialTotals.auth + ' 项待授权' : '')
-          : '当前范围没有可自动写入项；密钥只能报告位置，需先人工轮换')) + '">AI 处理</button>' +
+          : '当前范围没有可自动写入项；密钥只能报告位置，需先人工轮换') + '">AI 处理</button>' +
         '<details class="wz-scope-picker"><summary><span class="pick-label">范围</span>' +
         '<span id="scopePickSummary">' + pickText + '</span>' +
         '<span class="wz-scope-caret" aria-hidden="true"></span></summary>' +
@@ -2518,10 +2522,12 @@ export function getHtml(nonce: string): string {
     // 计划过期时不能再拿旧计划继续写：把“升级计划”提到主操作
     var manualHint = '';
     if (planStale && n.action === 'plan') {
-      primary = btn('rebasePlan', '升级计划（保留目标版本）', true);
-      primaryHint = '只按当前 pom 重算基线，保留原计划的目标版本；只写计划文件，不改 pom。';
-      secondary.unshift(btn('createPlan', '重新生成计划（重新推导版本）', false));
-      secondary.unshift(btn('analyzePlan', 'AI 分析后再决定', false));
+      primary = '<div class="wz-stale-actions">' +
+        btn('rebasePlan', '升级计划', true, 'wz-stale-action') +
+        btn('createPlan', '重新生成', false, 'wz-stale-action') +
+        btn('analyzePlan', 'AI 分析', false, 'wz-stale-action') +
+        '</div>';
+      primaryHint = '升级计划：按当前 pom 重算基线并保留原目标版本；重新生成：重新推导目标版本；AI 分析：只判断该选哪一种，不改计划。';
       manualHint = primaryHint;
     } else if ((n.action === 'apply' || n.action === 'confirm' || n.action === 'plan') && n.plan) {
       manualHint = primaryHint;
@@ -2548,9 +2554,10 @@ export function getHtml(nonce: string): string {
         '</div><div class="wz-secondary">' + secondary.join('') + '</div>' +
         (secondaryNote ? '<div class="wz-secondary-hint">' + esc(secondaryNote) + '</div>' : '')
       : '';
-    var aiScopeBlock = !hubMode && hasData && scopeBar
-      ? '<div class="wz-section-label">' +
-        (planStale ? 'AI 处理 · 计划已过期，会自动先升级计划' : 'AI 处理 · 先选范围') + '</div>' +
+    // 计划过期或偏离时不能拿旧计划直接交给 AI：先让用户选 rebase/重新生成；
+    // 唯一可用的 AI 入口是只读的“AI 分析后再决定”。
+    var aiScopeBlock = !hubMode && !planUnusable && hasData && scopeBar
+      ? '<div class="wz-section-label">AI 处理 · 先选范围</div>' +
         scopeBar.replace('<div class="wz-ai">', '<div class="wz-ai wz-ai-primary">')
       : '';
     var deep = state.deepScan;
