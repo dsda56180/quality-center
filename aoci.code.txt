@@ -16,8 +16,8 @@ publish-idea-plugin.yml[OV6T]: F:确定版本号后把 IDEA 插件发布到 JetB
 publish.yml[OV7T]: F:编译打包 VSIX 并发布到 Open VSX，同时附加到 GitHub Release | R:code:package.json | A:npm run package,ovsx publish,softprops/action-gh-release | S:idea- 开头的 tag 被排除，避免与 IDEA 插件发布重复；打包时把 ASTGREP_NPM_REGISTRY 固定为官方源
 
 ===/<repository>/docs/===
-OPTIMIZATION-PLAN.md[SQ7M]: F:定义完成契约、风险接受门禁、静态治理、构建检查点与三级发布就绪度，并记录批次状态和决策。 | R:code:docs/PROJECT-STATUS.md,code:docs/risk-cards/R-REDIS-SERIALIZER-01.md | A:T01-T18,eligibleRemaining,completion,scopeCoverage,release-policy | S:本文件是方案与决策记录，现状与实施证据以 PROJECT-STATUS 为准；0.31.1 已落地规则族决定/账本/范围覆盖/发布策略，T04 风险卡仍 pending，批次4未开始。
-PROJECT-STATUS.md[SQ7S]: F:归档插件现状、真实验证快照、已实施能力与剩余缺口，作为每轮计划的事实基线。 | R:code:docs/OPTIMIZATION-PLAN.md | A:0.31.1,T01-T12,releaseReady | S:只记录已验证事实；0.31.1 已收口 completion/scopeCoverage/rule-family-decisions/release-policy/risk-audit，Redis 仍 P0 pending；每次变更记录日期、版本、提交与验证。
+OPTIMIZATION-PLAN.md[SQ7L]: F:定义完成契约、风险接受门禁、静态治理、构建检查点与三级发布就绪度，并记录批次状态、任务清单与并行分配。 | R:code:docs/PROJECT-STATUS.md,code:docs/risk-cards/R-REDIS-SERIALIZER-01.md | A:T01-T23,eligibleRemaining,completion,scopeCoverage,release-policy | S:本文件是方案与决策记录，现状与实施证据以 PROJECT-STATUS 为准；0.31.1 已落地规则族决定/账本/范围覆盖/发布策略；批次5 T19–T23优先，批次4顺延；并行按文件所有权分轨，同文件同波次只能一个任务持有。
+PROJECT-STATUS.md[SQ9M]: F:归档插件现状、真实验证快照、已实施能力与剩余缺口，作为每轮计划的事实基线。 | R:code:docs/OPTIMIZATION-PLAN.md | A:0.31.1,T01-T23,releaseReady | S:只记录已验证事实；0.31.1 已收口 completion/scopeCoverage/rule-family-decisions/release-policy/risk-audit，但执行闭环未硬约束、策略字段部分生效；Redis 仍 P0 pending；任务清单已加批次5并标注并行波次。
 RULES.md[SS7S]: F:安全规则的能力边界清单，逐条对应扫描器与 fixture 用例 | R:code:src/scanners/qcsec.ts,code:src/scanners/astscan.ts,code:src/scanners/spotbugs.ts | A:PERMISSIVE_CORS,SPRING_CSRF_PROTECTION_DISABLED,qcsec | S:新增规则必须先在本清单立项再补 fixture，矩阵转绿才算完成；没有扫描器承担的规则必须显式标成缺口，不能只埋在扫描器代码里
 
 ===/<repository>/idea-plugin/===
