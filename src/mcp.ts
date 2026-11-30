@@ -30,6 +30,7 @@ import {
   revertUpgradePlan
 } from './upgradePlanFile';
 import { digestScan } from './scanDigest';
+import { scanFreshness } from './scanFreshness';
 import { projectStatus } from './status';
 import { defaultPolicyDocument } from './upgradePolicy';
 import { buildNextAction } from './nextAction';
@@ -607,15 +608,14 @@ async function callTool(name: string, params: Record<string, unknown>): Promise<
         delta: Boolean(params.delta)
       });
       const run = readRunState(root);
-      const staleJar =
-        run?.phase === 'apply' && run?.build?.gate === 'compile' && only?.some((item) => item === 'trivy');
+      // 全量扫描同样要判断：compile 之后 Trivy 读的是旧 jar，不能给 CVE 验收背书
+      const freshness = scanFreshness(run?.build?.gate, only);
       return asText({
         exitCode: scan.exitCode,
         seconds: Number(scan.seconds.toFixed(1)),
         ...digest.body,
-        ...(staleJar
-          ? { freshnessWarning: '刚做的是 compile；Trivy 可能读旧 jar。需要验收 CVE 时先 quality_build（package）再复扫。' }
-          : {})
+        cveEvidenceValid: freshness.cveEvidenceValid,
+        ...(freshness.warning ? { freshnessWarning: freshness.warning } : {})
       });
     }
     case 'quality_build': {

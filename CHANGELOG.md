@@ -1,11 +1,21 @@
 # Changelog
 
+## 0.31.4
+
+- 扫描新鲜度抽成 `scanFreshness()`：最近一次构建只到 `compile` 且本次扫描包含 Trivy（全量或 `only=trivy`）时，`quality_scan` 返回 `cveEvidenceValid=false` 与 `freshnessWarning`，Trivy 结果不能作为 CVE 验收证据
+- 全量扫描不再漏检：旧逻辑只在 `phase=apply && only=trivy` 时提示，全量复扫会给出“看起来完整、实际读旧 jar”的结果；现在只看 build gate，不看 run phase
+- `scanFreshness` 固定返回 `includesTrivy/compiledOnly/cveEvidenceValid`，便于面板和后续自动门禁复用；非 Trivy 扫描、`package` 构建、无构建记录均不误报
+- 验证：新增 `verify:freshness` 5 项断言并纳入 `verify:all`；`npm run verify:all` 全绿
+
 ## 0.31.3
 
 - `quality_rule_family` 写入校验：只接受当前 `RULE_FAMILY_TABLE` 中存在的 `familyId`；未知 ID（含 backlog 规则名）返回 `isError` 与 `validFamilyIds`，且不写 `rule-family-decisions.json`
 - 校验抽成 `applyRuleFamilyDecision()`（`ruleFamilyState.ts`），同时拒绝非法 `status`，避免覆盖已有决定
 - `ruleFamilies.ts` 新增只读查询 `ruleFamilyIds()`/`isRuleFamilyId()`，规则表保持唯一合法集合
-- 验证：`verify:families` 增加已知族可写、未知 ID 拒绝且零写入、非法状态不覆盖断言；MCP 实测通过
+- 发布策略全字段生效：`requireTests=false` 不再强制“测试未执行”条件；`maxManualItems` 超出阈值时降为 `conditional`，不再让惰性字段只声明不生效
+- 账本一致性：`completion.manual` 与 `counts.manual` 同源；`completion.eligibleRemaining` 改为逐项求和，AI 额外声明的可执行项进 `declared-eligible`；计划分母排除策略拒绝/跨大版本阻断项
+- 范围覆盖补齐 `consolidation`：依赖收敛建议计入人工项与 `scopeCoverage`，不再在全量授权下被漏掉
+- 验证：`verify:families` 增加已知族可写、未知 ID 拒绝且零写入、非法状态不覆盖断言；`verify:upgrade` 增加策略矩阵、账本/计数/范围对账；`verify:all` 164 通过
 
 ## 0.31.2
 
