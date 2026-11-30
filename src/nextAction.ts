@@ -362,6 +362,17 @@ function computeNextAction(root: string): NextActionPayload {
     eligible: check.total ?? plan.candidates.length,
     blocked: plan.skipped.length
   };
+  const planHistory = (readUpgradeIndex(root)?.plans ?? []).map((item) => ({
+    planId: item.planId,
+    state: item.state,
+    active: item.active,
+    createdAt: item.createdAt,
+    applied: item.applied,
+    total: item.total ?? item.candidates,
+    eligible: item.eligible ?? item.candidates,
+    blocked: item.blocked ?? item.skipped,
+    supersededAt: item.supersededAt
+  }));
   const buildState = readBuildState(root);
   const buildMatchesPom = buildState?.pomHash === status.pom.hash;
   const lastStepAt = steps.length > 0 ? steps[steps.length - 1].at : plan.createdAt;
@@ -385,6 +396,7 @@ function computeNextAction(root: string): NextActionPayload {
         state: check.state,
         appliedCount: 0,
         total: 0,
+        history: planHistory,
         groups
       },
       pom: status.pom,
@@ -417,6 +429,7 @@ function computeNextAction(root: string): NextActionPayload {
         eligible: planTotals.eligible,
         blockedCount: planTotals.blocked,
         diffSummary: check.diffSummary,
+        history: planHistory,
         groups
       },
       pom: status.pom,
@@ -447,6 +460,7 @@ function computeNextAction(root: string): NextActionPayload {
         eligible: planTotals.eligible,
         blockedCount: planTotals.blocked,
         diffSummary: check.diffSummary,
+        history: planHistory,
         groups
       },
       pom: status.pom,
@@ -463,17 +477,7 @@ function computeNextAction(root: string): NextActionPayload {
     eligible: check.counts?.eligible ?? check.total ?? 0,
     blockedCount: check.counts?.blocked ?? plan.skipped.length,
     diffSummary: check.diffSummary,
-    history: (readUpgradeIndex(root)?.plans ?? []).map((item) => ({
-      planId: item.planId,
-      state: item.state,
-      active: item.active,
-      createdAt: item.createdAt,
-      applied: item.applied,
-      total: item.total ?? item.candidates,
-      eligible: item.eligible ?? item.candidates,
-      blocked: item.blocked ?? item.skipped,
-      supersededAt: item.supersededAt
-    })),
+    history: planHistory,
     directCount: plan.candidates.filter((item) => item.mode !== 'manage').length,
     /** cross-line 候选：可落盘但需要人确认，不计入“阻塞”，在进度里单独标注 */
     pendingConfirm: plan.candidates.filter((item) => item.group === 'cross-line').length,

@@ -1380,6 +1380,13 @@ async function main() {
       ),
     JSON.stringify(staleNext.plan?.diffSummary)
   );
+  check(
+    'stale 仍带计划历史',
+    Array.isArray(staleNext.plan?.history) &&
+      staleNext.plan.history.length >= 1 &&
+      staleNext.plan.history.some((item) => item.active === true),
+    JSON.stringify(staleNext.plan?.history)
+  );
 
   const driftDir = prepare();
   const driftPlan = JSON.parse(run(['upgrade', 'plan', driftDir, '--json']).out);
