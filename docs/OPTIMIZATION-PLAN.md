@@ -473,7 +473,7 @@
 | T20 | 发布策略全字段生效 | `finalize.ts`、`releasePolicy.ts`、`verify-upgrade.mjs` | `requireTests=false` 时不再强制测试条件；`maxManualItems` 超阈值进入 `conditional`；默认/自定义策略矩阵均有断言 | P1-B |
 | T21 | 账本与范围一致性 | `finalize.ts` 的 `completion`/`scopeCoverage` 对账、`verify-upgrade.mjs` | `completion.manual === counts.manual`；`scopeCoverage` 覆盖 `consolidation`；计划 eligible 与 finalize eligible 口径一致 | P2-A |
 | T22 | 规则族写入校验 | `quality_rule_family`、`ruleFamilyState.ts`、`check-rule-families.cjs` | 只接受当前 `ruleFamilies` 中存在的 familyId；未知 ID 返回 `isError` 且不落盘；backlog 不可伪装成已决定族 | P2-B |
-| T23 | 扫描新鲜度与验收证据 | `mcp.ts` 的扫描结果标记、独立 scan-freshness 断言文件 | 全量 `quality_scan` 也检查上次构建 gate；apply 阶段只有 compile 时，Trivy 结果标记“不可作为 CVE 验收证据” | P2-C（依赖 T22） |
+| T23 | 扫描新鲜度与验收证据 | `mcp.ts` 的扫描结果标记、独立 scan-freshness 断言文件 | 全量 `quality_scan` 也检查上次构建 gate；最近构建只有 compile 时，Trivy 结果标记“不可作为 CVE 验收证据” | P2-C（依赖 T22） |
 | T04 | Redis P0 处置（存量） | `docs/risk-cards/R-REDIS-SERIALIZER-01.md`、验证项目决策记录 | C 双读兼容/B 停机清缓存/A 暂不切换三选一；P0 接受必须有 `acceptedBy/acceptedAt/mitigation/expiresAt`；未选中前不得标已修复 | P1-C（独立仓库） |
 
 ### 15.2 并行分配规则
@@ -482,12 +482,12 @@
 
 | ID | 认领人 | 状态 | 独占文件 | 说明 |
 | --- | --- | --- | --- | --- |
-| T19 | 会话 A（MainAgent） | 已完成（0.31.2） | `src/runState.ts`、`src/nextAction.ts`、`src/status.ts`、`src/panel/QualityViewProvider.ts`、`src/panel/html.ts`、`scripts/check-runstate.cjs` | 运行续跑守门：`closedAt` 收尾标记、`needsContinue`/`continueHint`、`unfinished` 状态、面板「继续本轮」；空闲任意时长都复用 runId 与基线 |
+| T19 | 会话 A（MainAgent） | 已完成（0.31.2 / `8865f4e`） | `src/runState.ts`、`src/nextAction.ts`、`src/status.ts`、`src/panel/QualityViewProvider.ts`、`src/panel/html.ts`、`scripts/check-runstate.cjs` | 运行续跑守门：`closedAt` 收尾标记、`needsContinue`/`continueHint`、`unfinished` 状态、面板「继续本轮」；空闲任意时长都复用 runId 与基线 |
 | T20 | 并行会话（B 轨） | 已完成（`cd3c7fd`） | `src/finalize.ts`、`src/releasePolicy.ts`、`scripts/verify-upgrade.mjs` | 发布策略 `requireTests`/`maxManualItems` 全字段生效 |
-| T21 | 并行会话（A 轨） | 进行中 | `src/finalize.ts`、`scripts/verify-upgrade.mjs` | 账本与范围一致性 |
-| T22 | 会话 A（MainAgent） | 已完成（0.31.3） | `src/ruleFamilies.ts`（新增只读查询）、`src/ruleFamilyState.ts`、`src/mcp.ts`、`scripts/check-rule-families.cjs` | 规则族写入校验：只接受当前规则表中存在的 familyId，未知 ID 不落盘并返回 isError |
-| T23 | 未认领 | 待认领（依赖 T22） | `src/mcp.ts`、独立 scan-freshness 断言 | 扫描新鲜度与验收证据 |
-| T04 | 未认领 | 待认领 | 验证项目（外部仓） | 不动插件仓库 |
+| T21 | 并行会话（A 轨） | 已完成（`68f6ae2`） | `src/finalize.ts`、`scripts/verify-upgrade.mjs` | 账本与范围一致性：`completion` 逐项求和、`counts` 同源、`consolidation` 纳入范围覆盖、计划分母排除阻断项 |
+| T22 | 会话 A（MainAgent） | 已完成（0.31.3 / `4e4d9b5`） | `src/ruleFamilies.ts`（新增只读查询）、`src/ruleFamilyState.ts`、`src/mcp.ts`、`scripts/check-rule-families.cjs` | 规则族写入校验：只接受当前规则表中存在的 familyId，未知 ID 不落盘并返回 isError |
+| T23 | 会话 A（MainAgent） | 已完成（0.31.4 / `3ea994e`） | `src/mcp.ts`、`src/scanFreshness.ts`、`scripts/check-scan-freshness.cjs` | 扫描新鲜度与验收证据：全量扫描也检查 build gate，compile 后 Trivy 结果不可作 CVE 验收 |
+| T04 | 待用户决策（MainAgent 准备材料） | 待决策 | 验证项目（外部仓） | 不动插件仓库；用户未选 A/B/C 前不得标已修复 |
 
 > 认领只表示文件所有权；合并顺序仍按 15.3。每个任务完成时更新本表状态，波次结束后再统一归档 `PROJECT-STATUS.md`。
 
@@ -498,11 +498,34 @@
 - 复核发现（可继续优化，未纳入 T19）：`active` 仍是 30 分钟窗口、与 `needsContinue` 语义并存，面板因此有两套“是否还在跑”的判断；`unfinished` 只覆盖 `done/clean`，`applied`/`verify` 仍按原动作推进（符合预期，但文案未统一）。这两点并入批次 4 的 T18（面板/状态口径统一）一并处理。
 - 协作事实：并行会话的 `finalize.ts` 在研改动会让 `npm run compile` 短暂失败，T19 的编译与全量验证是在其可编译时点完成的；提交只包含 T19 的 10 个文件。
 
-#### 15.2.2 T22 落地记录（0.31.3）
+#### 15.2.2 T20 落地记录（0.31.3，`cd3c7fd`）
+
+- 交付：`requireTests=false` 时不再追加“测试未实际执行”条件；已执行测试仍受 `minExecutedTests` 约束。`maxManualItems` 改为按 `completion.manual` 判定，超出阈值进入 `conditional`，不再只看 `reportOnlyTotal`。
+- 验证：`verify:upgrade` 新增 `requireTests=false + maxManualItems` 策略矩阵；默认策略仍是 `minExecutedTests=10/requireTests=true/maxManualItems=0`，旧项目行为不变。
+- 复核发现（已转 T21）：T20 让 `maxManualItems` 开始消费 `completion.manual`，但当时 `counts.manual` 仍来自 `reportOnlyTotal + secrets`，两者会在规则族人工项或依赖收敛项存在时不一致；T21 统一为同一账本。
+- 仍未关闭：T04 Redis P0 待用户三选一。
+
+#### 15.2.3 T21 落地记录（0.31.3，`68f6ae2`）
+
+- 交付：`completion.eligibleRemaining` 改为逐项求和（计划可执行 + 未决定规则族 + AI 额外声明项）；AI 声明大于账本时新增 `declared-eligible` 项，不再用 `max()` 悄悄放大分母。
+- 计划分母：`planPending` 排除 `plan.blocked`（策略拒绝/跨大版本），阻断项计入 `blockedPolicy`，不再重复算成“还能继续修”。
+- `scopeCoverage` 补齐 `consolidation`；依赖收敛建议作为人工项进入 `completion.manual`，避免“全量授权但重复依赖未处理”仍显示 ready。
+- `counts.manual` 改为 `completion.manual`，`counts.eligibleRemaining` 改为 `completion.eligibleRemaining`；`final-report.json` 的三个入口同源。
+- 验证：`verify:upgrade` 新增“`completion` 与 `counts`/`scopeCoverage` 对账”和“`consolidation` 计入范围覆盖”断言；164 通过。
+- 复核发现（可继续优化）：`completion.manual` 现在包含规则族人工 + backlog + 依赖收敛，项目若保留重复依赖建议会默认降为 `conditional`；这是有意收紧，但面板文案仍统一叫“人工”，未区分“规则族/依赖收敛/静态残项”，并入批次 4 T18 做展示口径统一。
+
+#### 15.2.4 T22 落地记录（0.31.3）
 
 - 交付：`ruleFamilies.ts` 暴露 `ruleFamilyIds()`/`isRuleFamilyId()`（规则表仍是唯一合法集合）；`ruleFamilyState.ts` 新增 `applyRuleFamilyDecision()`，先校验 status 与 familyId，未知族/非法状态直接返回 `ok:false` 且不写文件；`mcp.ts` 的 `quality_rule_family` 改走该校验路径，失败返回 `isError` 与 `validFamilyIds`；`check-rule-families.cjs` 增加“已知族可写、backlog 规则名被拒、未知 ID 不改文件、非法状态不覆盖”断言。
 - 验证：`verify:families` PASS；真实 MCP 调用（临时 pom 项目）确认 `NEW_UNKNOWN_RULE` → `isError:true` 且 `rule-family-decisions.json` 未生成，`endpoint-marker` → `isError:false` 且正常落盘；`verify:all` 164 通过。
-- 复核发现（转 T23）：`quality_rule_family` 现在会返回 `validFamilyIds`，但 `agentPrompt`/README 尚未把这个错误口径写进给模型的指令；T23 做扫描新鲜度时会同时补“失败后如何纠正”的提示，避免模型重试同一个未知 ID。
+- 复核发现：错误体已带 `validFamilyIds`，调用方可直接纠正；但 `agentPrompt`/README 尚未把这个错误口径写进给模型的固定指令，属于文案层优化，留给批次 4 T18 统一，不单独扩任务。
+
+#### 15.2.5 T23 落地记录（0.31.4）
+
+- 交付：新增 `scanFreshness()`（`src/scanFreshness.ts`），只根据最近一次 `build.gate === 'compile'` 和本次来源判断，不再依赖 `phase === 'apply'`；`quality_scan` 同时返回 `cveEvidenceValid` 与 `freshnessWarning`。
+- 覆盖全量与单源：`only` 缺省、`only=[]`（MCP 空数组仍走全量）和 `only=['trivy']` 都判 stale；`only=['checkstyle']`、`gate=package`、无构建记录不误报。
+- 验证：新增 `scripts/check-scan-freshness.cjs`，6 项断言覆盖全量、空数组、仅 Trivy、非 Trivy、package、无构建；纳入 `verify:all` 后全绿。
+- 复核发现（未静默改语义）：`finalize` 目前不消费 `cveEvidenceValid`，仍可能把 stale Trivy 结果当作 CVE 已处理证据；若要彻底闭环，需要把“最近扫描的 CVE 证据有效性”写进 `ScanResult`/run state，并在 `finalize` 增加条件或阻断。该改动会影响收尾口径，留作独立任务，不在 T23 里扩大范围。
 
 1. **并行单位是文件所有权，不是任务数量。** 同一波次内，两个任务不得写同一个文件；需要同文件时自动串行，后一个任务基于前一个合并后的 HEAD 开始。
 2. **一个任务一个 worktree/分支。** 每个任务先跑自己的最小验证；合并前再跑 `npm run verify:all`。面板类任务必须带 `verify:panel` 断言。

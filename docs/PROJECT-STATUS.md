@@ -1,8 +1,8 @@
 # Quality Center 项目现状归档
 
 > 快照日期：2026-11-30
-> 插件版本：0.31.1
-> 主分支提交：`a4ea3c0`（`main` 已推送 GitHub）
+> 插件版本：0.31.4
+> 主分支提交：`3ea994e`（T23 代码，随后文档提交；`main` 已推送 GitHub）
 > 用途：本文件是“系统当前状况”的唯一归档入口。后续每次优化、发版、验证结论变化，都在文末“变更记录”追加条目，不覆盖历史快照。
 
 ## 1. 结论摘要
@@ -12,7 +12,8 @@
 - 真实项目验证结果：三轮扫描 543 → 506 → 495，净减少仅 48；单 run 约 2 小时 52 分，生成 6 个计划、3 次回滚、62 次工具调用（10 次失败）、18 次构建。
 - 当前真实项目存在一个未提交的 Redis 序列化器切换，属于 P0 高风险改动；现有报告仍标“构建成功”，没有风险登记，不能作为上线依据。
 - 0.29.0–0.31.1 已关闭上述三个缺口（完成契约、P0 风险门禁、三级就绪度），并落地规则族/构建检查点/续跑/测试与风险到期；0.31.0 把计划过期与扫描过期拆开；0.31.1 再把规则族决定、可执行项账本、授权范围覆盖与发布策略落盘。
-- 当前仍未解决的两类问题：**执行闭环**——`mustContinue/mustFinalize` 还没有消费方，模型仍可绕过 finalize 直接停（批次 5：T19）；**可读性**——17 个计划没有归属、进度分母把 skipped 算进去、差异只有哈希、复用不可见（批次 4：T14–T18，见 `docs/OPTIMIZATION-PLAN.md` 第 13/15 节）。Redis P0 是独立发布门禁，不随批次 4/5 自动关闭。
+- 0.31.2–0.31.4 把批次 5 收口：T19 运行续跑守门（未 finalize 不显示完成、空闲复用 runId/基线）、T20 发布策略全字段生效、T21 账本/计数/范围覆盖同源、T22 规则族未知 ID 拒绝落盘、T23 全量扫描的 compile/Trivy 新鲜度标记。
+- 当前仍未解决：**可读性**——17 个计划没有归属、进度分母把 skipped 算进去、差异只有哈希、复用不可见（批次 4：T14–T18）；**证据闭环**——T23 已返回 `cveEvidenceValid`，但 `finalize` 尚未消费，stale Trivy 仍可能被当作 CVE 验收证据；Redis P0 是独立发布门禁，需用户三选一，不随批次 4/5 自动关闭。
 
 ## 2. 插件侧现状
 
@@ -255,7 +256,15 @@ SpotBugs 结构：
 - 校验逻辑抽到 `applyRuleFamilyDecision()`（`ruleFamilyState.ts`），MCP 与后续 CLI/面板可复用，不再各写一份 if。
 - 非法 `status`（非 accepted/rejected/manual）同样拒绝且不覆盖已有决定。
 - 验证：`verify:families` 新增 4 类断言；真实 MCP 调用确认未知族不落盘；`verify:all` 164 通过。
-- 仍未关闭：T21（并行会话在研）、T23 未开始；T04 Redis P0 pending。
+- 更正（2026-11-30）：6.5 记录时点之后，T21 已由 `68f6ae2` 完成，T23 已由 `3ea994e` 完成；见 6.6。
+
+### 6.6 0.31.4 状态（T20/T21/T23 收口，2026-11-30）
+
+- T20：`release-policy.json` 的 `requireTests` 与 `maxManualItems` 不再只解析不生效；`requireTests=false` 允许无测试执行，`maxManualItems` 超阈值进入 `conditional`。
+- T21：`completion.eligibleRemaining` 改为逐项求和，AI 额外声明项落为 `declared-eligible`；计划分母排除 `plan.blocked`；`counts.manual` 与 `completion.manual` 同源；`scopeCoverage` 增加 `consolidation`，重复依赖建议计入人工项。
+- T23：`quality_scan` 用 `scanFreshness()` 判断最近构建 gate；全量扫描（`only` 缺省或空数组）和 `only=['trivy']` 在 `compile` 后都返回 `cveEvidenceValid=false` + `freshnessWarning`，不能作为 CVE 验收证据；非 Trivy、`package`、无构建记录不误报。
+- 验证：`verify:freshness` 6 项断言；`verify:upgrade` 164 通过；`npm run verify:all` 全绿。
+- 仍未关闭：批次 4 T14–T18；`finalize` 尚未消费 `cveEvidenceValid`（stale Trivy 仍可能被当作验收证据）；T04 Redis P0 待用户选 A/B/C。
 
 ## 7. 归档规则
 
@@ -277,3 +286,6 @@ SpotBugs 结构：
 | 2026-11-30 | 文档修订（0.31.1 之后） | 任务清单新增批次 5（T19–T23）并把批次 4 顺延；并行分配按文件所有权分轨；6.2 标注为历史记录，补执行闭环与策略字段缺口 | 本轮仅文档更新，无代码改动 |
 | 2026-11-30 | `0.31.2` / T19 | run 收尾标记与续跑守门：`closedAt`、`needsContinue`、`unfinished`、面板「继续本轮」；复用不再受 30 分钟窗口限制；修 runId 同秒冲突 | `verify:runstate` 10 项断言通过；其余 8 个检查通过；`verify:upgrade` 163 通过 |
 | 2026-11-30 | `0.31.3` / T22 | `quality_rule_family` 写入校验：未知 familyId 返回 `isError` 且不落盘；校验抽成 `applyRuleFamilyDecision()` | `verify:families` 新增断言 PASS；MCP 实测未知族 zero-write；`verify:all` 164 通过 |
+| 2026-11-30 | `0.31.3` / T20 / `cd3c7fd` | `requireTests=false` 不再强制测试条件；`maxManualItems` 超阈值降为 `conditional` | `verify:upgrade` 新增默认/自定义策略矩阵，163 通过 |
+| 2026-11-30 | `0.31.3` / T21 / `68f6ae2` | `completion` 账本逐项求和、`counts` 同源、计划分母排除阻断项、`consolidation` 纳入范围覆盖 | `verify:upgrade` 新增账本/计数/范围对账，164 通过 |
+| 2026-11-30 | `0.31.4` / T23 / `3ea994e` | 全量扫描也检查 compile 新鲜度；Trivy 结果返回 `cveEvidenceValid=false` 与 `freshnessWarning` | 新增 `verify:freshness` 6 项断言；`verify:all` 全绿 |
