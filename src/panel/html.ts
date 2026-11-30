@@ -1619,12 +1619,14 @@ export function getHtml(nonce: string): string {
         action('一键接入', 'setupMcp', '生成项目 MCP 配置'));
     }
 
-    // AI 执行情况：执行中/阻塞/待确认时给一条可回溯到状态卡的摘要
+    // AI 执行情况：执行中/阻塞/待确认/未收尾时给一条可回溯到状态卡的摘要
     var run = state.run;
-    if (run && (run.status === 'running' || run.status === 'blocked' || run.status === 'needs_confirm')) {
+    if (run && (run.needsContinue || run.status === 'running' || run.status === 'blocked' || run.status === 'needs_confirm')) {
       var age = run.updatedAt ? Math.max(0, Math.floor((Date.now() - Date.parse(run.updatedAt)) / 1000)) : 0;
       var working = run.status === 'running' && age < 1800;
       var blockErr = run.lastToolError ? ' · ' + esc(shortError(run.lastToolError)) : '';
+      var idleMin = (typeof run.idleMinutes === 'number') ? run.idleMinutes : Math.floor(age / 60);
+      var runTail = run.runId ? ' · run ' + esc(String(run.runId).slice(-8)) : '';
       if (working) {
         var phase = run.phase === 'done' ? uiPhaseForTool(run.lastTool, run) : run.phase;
         var phaseText = ({
@@ -1639,6 +1641,10 @@ export function getHtml(nonce: string): string {
         add('error', '⛔ AI 已阻塞 · ' + esc(run.lastTool || '等待处理') + blockErr, focus('查看详情', 'aistatus'));
       } else if (run.status === 'needs_confirm') {
         add('warn', '⏸ AI 等待你确认 · ' + esc(run.lastTool || '继续执行'), focus('查看详情', 'aistatus'));
+      } else if (run.needsContinue && idleMin >= 30) {
+        add('warn',
+          '⏳ 本轮未收尾 · 空闲 ' + idleMin + ' 分钟' + runTail + '（事实已就绪不等于收尾；继续会复用该 run 与基线）',
+          action('继续本轮', 'continueRun', '复用当前 runId 与基线，不新建、不重建') + focus('查看详情', 'aistatus'));
       }
     }
 

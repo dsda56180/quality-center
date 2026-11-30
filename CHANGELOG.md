@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.31.2
+
+- 运行收尾标记：`RunState` 新增 `closedAt/closedStatus`，只有 `finishRun` 写入；`runSnapshot` 暴露 `closed/open/needsContinue/idleMinutes/continueHint`，未收尾的空闲轮次不再被读成“已完成”
+- 续跑守门：`beginRun` 改为“未收尾就复用”，空闲超过 30 分钟也不再新建 run 或重建基线（无计划时最多 24h、有活动计划时 12h）；收尾后 `ensureRun` 强制开新一轮
+- 状态与下一步：`quality_status` 同步 run 字段并在未收尾时追加入口提示；`quality_next` 在 `done`/`clean` 但 run 开着时降级为 `unfinished`，`handoff.md` 增加本轮运行行
+- 面板：消息栏新增「本轮未收尾 · 空闲 N 分钟」与「继续本轮」，`continueRun()` 复用 runId 与基线；收尾后点击只提示已收尾
+- 修正 `newRunId()` 同秒同 pid 冲突：追加 4 位随机后缀，收尾后立刻继续或并发开轮不再共用 runId
+- 验证：`verify:runstate` 增加未收尾/空闲提示/空闲复用/收尾关闭/收尾后新 run 5 项断言
+
 ## 0.31.1
 
 - 规则族决定持久化：新增 `quality_rule_family` 工具与 `.quality-center/rule-family-decisions.json`，支持整族 `accepted/rejected/manual`；`finalize` 读取决定，未决定的族仍计入可执行项，拒绝后转人工并允许收尾（`conditional`）

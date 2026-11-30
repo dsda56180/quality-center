@@ -478,6 +478,16 @@
 
 ### 15.2 并行分配规则
 
+#### 15.2.0 本轮认领（2026-11-30，会话 A）
+
+| ID | 认领人 | 状态 | 独占文件 | 说明 |
+| --- | --- | --- | --- | --- |
+| T19 | 会话 A（MainAgent） | 已完成（0.31.2） | `src/runState.ts`、`src/nextAction.ts`、`src/status.ts`、`src/panel/QualityViewProvider.ts`、`src/panel/html.ts`、`scripts/check-runstate.cjs` | 运行续跑守门：`closedAt` 收尾标记、`needsContinue`/`continueHint`、`unfinished` 状态、面板「继续本轮」；空闲任意时长都复用 runId 与基线 |
+| T20 | 并行会话（B 轨） | 已完成（`cd3c7fd`） | `src/finalize.ts`、`src/releasePolicy.ts`、`scripts/verify-upgrade.mjs` | 发布策略 `requireTests`/`maxManualItems` 全字段生效 |
+| T04 | 未认领 | 待认领 | 验证项目（外部仓） | 不动插件仓库 |
+
+> 认领只表示文件所有权；合并顺序仍按 15.3。每个任务完成时更新本表状态，波次结束后再统一归档 `PROJECT-STATUS.md`。
+
 1. **并行单位是文件所有权，不是任务数量。** 同一波次内，两个任务不得写同一个文件；需要同文件时自动串行，后一个任务基于前一个合并后的 HEAD 开始。
 2. **一个任务一个 worktree/分支。** 每个任务先跑自己的最小验证；合并前再跑 `npm run verify:all`。面板类任务必须带 `verify:panel` 断言。
 3. **共享文件登记**：`src/finalize.ts`、`src/mcp.ts`、`src/nextAction.ts`、`src/panel/html.ts`、`src/panel/QualityViewProvider.ts`、`scripts/verify-upgrade.mjs`。任何并行波次中，这些文件在同一时刻只能由一个任务持有。

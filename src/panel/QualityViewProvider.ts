@@ -26,7 +26,7 @@ import { applyUpgrade, planUpgrades, UpgradeCandidate, UpgradeContext } from '..
 import { defaultPolicyDocument, loadPolicy } from '../upgradePolicy';
 import { buildAgentPrompt, type AgentScope } from '../agentPrompt';
 import { McpStatus, probeMcp } from '../mcpStatus';
-import { readRunState, runSnapshot, setRunActor } from '../runState';
+import { beginRun, readRunState, runSnapshot, setRunActor } from '../runState';
 import {
   applyUpgradePlan,
   checkUpgradePlan,
@@ -847,6 +847,9 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       case 'scan':
         await this.scanAndPush(true);
         break;
+      case 'continueRun':
+        await this.continueRun();
+        break;
       case 'pauseScan':
         this.runner.pause();
         this.push();
@@ -1008,6 +1011,32 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
     }
     this.log(`启动扫描：${describeInputsChange(existing.inputs, inputs)}`);
     await this.scanAndPush();
+  }
+
+  /**
+   * 面板「继续本轮」：复用未收尾的 runId 与基线，只刷新活动时间。
+   * 收尾过的 run 不允许续用，提示用户新的动作会开新一轮。
+   */
+  async continueRun(): Promise<void> {
+    const root = this.runner.root();
+    if (!root) {
+      return;
+    }
+    const state = readRunState(root);
+    if (!state) {
+      void vscode.window.showInformationMessage('还没有进行中的轮次；下一次扫描会开新一轮。');
+      return;
+    }
+    const snap = runSnapshot(root);
+    if (snap && snap.closed) {
+      void vscode.window.showInformationMessage(
+        `本轮 ${state.runId} 已收尾（${state.closedStatus ?? state.status}）；新的扫描/修复会重新固定基线。`
+      );
+      return;
+    }
+    beginRun(root, state.mode, { phase: state.phase });
+    void vscode.window.showInformationMessage(`已继续本轮 ${state.runId}：复用原基线，不重建。`);
+    this.push();
   }
 
   /** force=true 表示用户主动开始，忽略「自动扫描暂停」状态 */

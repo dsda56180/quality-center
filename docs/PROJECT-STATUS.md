@@ -53,6 +53,8 @@
 | `stale` | 当前 pom ≠ 基线，且计划**0 落盘** | 只给警告「计划已过期」；唯一动作是重新生成计划（`upgrade plan --replace`） |
 | `drift` | 当前 pom ≠ 基线，且**已有落盘** | 阻塞 apply 与构建：再写会覆盖手工改动 |
 | `inputs` | `pomHash + gitHead + gitStatusHash`（`git status` 排除 `.quality-center`） | 打开项目时输入未变即复用上次扫描结果，变了才重扫并写原因 |
+| `run open` | `run-state.json` 无 `closedAt` 且 `status != done` | `status`/`next`/面板都标“本轮未收尾”；空闲 ≥ 30 分钟给出继续入口；`done`/`clean` 降级为 `unfinished` |
+| `run closed` | 有 `closedAt` 或 `status == done` | 不再复用；下一次扫描/修复开新 run 并重新固定基线 |
 
 ## 3. 真实验证项目快照
 
@@ -236,6 +238,17 @@ SpotBugs 结构：
 - 0.31.1 复查新增缺口：`mustContinue/mustFinalize` 没有消费方，模型仍可绕过 finalize 直接停；`release-policy.json` 的 `requireTests`/`maxManualItems` 只解析未生效；`completion` 人工项与 `counts.manual` 缺对账；`scopeCoverage` 未覆盖 consolidation；`quality_rule_family` 未校验未知 familyId；全量扫描缺少旧 jar 新鲜度提示。
 - 任务清单已更新：批次 5（T19–T23）优先，批次 4 顺延；并行按文件所有权分轨，详见 `docs/OPTIMIZATION-PLAN.md` 第 15 节。
 
+### 6.4 0.31.2 状态（T19 运行续跑守门，2026-11-30）
+
+- 事实层面“已处理完”不再等于“本轮已收尾”：`RunState` 新增 `closedAt/closedStatus`，只有 `finishRun` 会写入；`runSnapshot` 暴露 `closed/open/needsContinue/idleMinutes/continueHint`。
+- `quality_status` 的 run 段同步这些字段，未收尾且空闲 ≥ 30 分钟时在 `nextStep` 追加“本轮 X 未收尾，继续会复用该 run 与基线”。
+- `quality_next` 在 `done`/`clean` 但 run 未收尾时降级为 `unfinished`（动作 `confirm`，理由指向 `quality_finalize`）；`handoff.md` 增加本轮运行行，避免下次开会话把上一轮读成完成。
+- 复用窗口改为“未收尾即复用（24h 内，或有活动计划时 12h）”，空闲超过 30 分钟也不再新建 run；收尾后 `ensureRun` 强制开新一轮。
+- 面板消息栏新增「本轮未收尾 · 空闲 N 分钟」与「继续本轮」按钮，`continueRun()` 复用 runId 与基线并刷新活动时间；收尾后点击只提示已收尾。
+- 顺带修正 `newRunId()` 的秒级+pid 冲突：收尾后立刻继续或并发开轮会撞同一 runId，现加 4 位随机后缀。
+- 验证：`verify:runstate` 新增 5 项断言（未收尾、空闲提示、空闲复用、收尾关闭、收尾后新 run）；`verify:all` 在无并行在研改动时全绿。
+- 仍未关闭：T04 Redis P0 仍 pending；T21–T23 与批次 4 未开始；T20 已由并行会话提交 `cd3c7fd`。
+
 ## 7. 归档规则
 
 - 本文件只记录“已经发生的事实、验证数据、当前缺口、未决项”，不写未实现的承诺。
@@ -254,3 +267,4 @@ SpotBugs 结构：
 | 2026-11-30 | `0.31.0` / `eef71af` | 计划 `stale`/`drift` 分层；`ScanResult`/`issues.json` 记录 `inputs`，启动只在 pom/HEAD/工作区变化时重扫；CLI/MCP/next/面板同步；批次 4（T14–T18）立项 | `npm run verify:all` 155 通过；验证项目由 drift 阻塞变 stale（基线 `19bc9a…` vs 当前 `5905fa…`） |
 | 2026-11-30 | `0.31.1` / `a4ea3c0` | 规则族决定持久化、可执行项账本、授权范围覆盖、项目级发布策略、风险 append-only 审计、`runClosed/releaseReady` 语义拆分、失败 package 不计数 | `npm run verify:all` 161 通过；VSIX 打包并安装到 Trae CN |
 | 2026-11-30 | 文档修订（0.31.1 之后） | 任务清单新增批次 5（T19–T23）并把批次 4 顺延；并行分配按文件所有权分轨；6.2 标注为历史记录，补执行闭环与策略字段缺口 | 本轮仅文档更新，无代码改动 |
+| 2026-11-30 | `0.31.2` / T19 | run 收尾标记与续跑守门：`closedAt`、`needsContinue`、`unfinished`、面板「继续本轮」；复用不再受 30 分钟窗口限制；修 runId 同秒冲突 | `verify:runstate` 10 项断言通过；其余 8 个检查通过；`verify:upgrade` 163 通过 |

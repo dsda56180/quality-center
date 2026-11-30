@@ -37,6 +37,7 @@ export type NextState =
   | 'build-failed'
   | 'verify'
   | 'done'
+  | 'unfinished'
   | 'needs-confirm';
 
 export type NextActionKind =
@@ -124,6 +125,16 @@ export interface NextActionPayload {
     summary?: Record<string, number>;
   };
   pom?: { file: string; hash: string };
+  /** 本轮运行态：用于判断「事实已就绪但本轮没有收尾」，避免把未收尾读成完成 */
+  run?: {
+    runId: string;
+    mode: string;
+    phase: string;
+    status: string;
+    idleMinutes: number;
+    needsContinue: boolean;
+    closedAt?: string;
+  };
   policy?: { buildGate: string; frameworkTarget?: string; allowNextFrameworkLine: boolean };
   blockers: NextBlocker[];
   warnings: NextBlocker[];
@@ -172,6 +183,18 @@ function severitySummary(summary: Record<string, number> | undefined): string {
 /** 计算唯一下一步；默认同时刷新 .quality-center/handoff.md */
 export function buildNextAction(root: string, options?: { writeHandoff?: boolean }): NextActionPayload {
   const payload = computeNextAction(root);
+  // 事实层面“已处理完”不等于“本轮已收尾”：run 还开着时降级为 unfinished，
+  // 否则下次开会话会把上一轮当成完成，直接开新 run 并重建基线。
+  if (payload.run?.needsContinue && (payload.state === 'done' || payload.state === 'clean')) {
+    payload.state = 'unfinished';
+    payload.title = `事实已就绪，但本轮 ${payload.run.runId} 未收尾（空闲 ${payload.run.idleMinutes} 分钟）`;
+    payload.action = 'confirm';
+    payload.command = '';
+    payload.mustContinue = false;
+    payload.mustFinalize = true;
+    payload.why =
+      '继续会复用该 run 与基线（不新建、不重建基线）；确认没有后续动作（含静态缺陷/密钥阶段）后调用 quality_finalize 显式收尾，在此之前不要把回答当成完成';
+  }
   if (options?.writeHandoff !== false) {
     const file = writeHandoff(root, payload);
     payload.handoffFile = path.relative(root, file);
@@ -185,13 +208,35 @@ function computeNextAction(root: string): NextActionPayload {
   const warnings: NextBlocker[] = [];
   const generatedAt = new Date().toISOString();
 
+  const runInfo = status.run as
+    | {
+        runId: string;
+        mode: string;
+        phase: string;
+        status: string;
+        idleMinutes: number;
+        needsContinue: boolean;
+        closedAt?: string;
+      }
+    | null;
   const base = {
     schemaVersion: '1' as const,
     generatedAt,
     mustContinue: true,
     mustFinalize: true,
     blockers,
-    warnings
+    warnings,
+    run: runInfo
+      ? {
+          runId: runInfo.runId,
+          mode: runInfo.mode,
+          phase: runInfo.phase,
+          status: runInfo.status,
+          idleMinutes: runInfo.idleMinutes,
+          needsContinue: runInfo.needsContinue,
+          closedAt: runInfo.closedAt
+        }
+      : undefined
   };
 
   if (!status.pom.hash) {
@@ -642,6 +687,10 @@ export function handoffMarkdown(root: string, next: NextActionPayload): string {
     '',
     next.title,
     next.progress ? `进度：${next.progress}` : '',
+    next.run
+      ? `本轮运行：${next.run.runId}（${next.run.status}/${next.run.phase}，空闲 ${next.run.idleMinutes} 分钟）` +
+        (next.run.needsContinue ? ' · **未收尾**：继续复用该 run，不新建、不重建基线' : ' · 已收尾')
+      : '',
     ''
   ].filter((line) => line !== undefined);
 

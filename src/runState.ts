@@ -26,6 +26,11 @@ export type RunPhase =
   | 'paused';
 export type RunStatus = 'running' | 'idle' | 'done' | 'blocked' | 'needs_confirm' | 'paused' | 'failed';
 
+/** 空闲超过该阈值（分钟）时，面板/状态必须明确说“本轮未收尾”，不能当作已结束 */
+export const RUN_IDLE_LIMIT_MINUTES = 30;
+/** 未收尾的 run 在该窗口（小时）内继续时复用 runId 与基线；超过后需显式 force 才回到新 run */
+export const RUN_RESUME_WINDOW_HOURS = 24;
+
 export interface RunActor {
   kind: 'mcp' | 'cli' | 'panel' | 'unknown';
   client?: string;
@@ -65,6 +70,10 @@ export interface RunState {
   lastScan?: { at?: string; total: number; bySource: Record<string, number> };
   build?: { at: string; ok: boolean; planId?: string; drift?: boolean; tests?: string; seconds?: number; gate?: string };
   blocked: RunBlockingItem[];
+  /** 显式收尾时间；没有它表示本轮仍然开着，不能被当成“完成” */
+  closedAt?: string;
+  /** 收尾时的结论（done/blocked/...），只在 closedAt 存在时有意义 */
+  closedStatus?: RunStatus;
 }
 
 export interface RunEvent {
@@ -98,6 +107,15 @@ export interface RunSnapshot {
   baselineTotal?: number;
   build?: RunState['build'];
   active: boolean;
+  /** 本轮是否已显式收尾（没有 closedAt 就是未收尾） */
+  closed: boolean;
+  open: boolean;
+  /** 未收尾的 run：事实层面不能显示成“完成”，需要继续或显式收尾 */
+  needsContinue: boolean;
+  idleMinutes: number;
+  /** 空闲超过阈值时给面板/agent 的一句话，避免“看起来已经结束” */
+  continueHint?: string;
+  closedAt?: string;
   revision: string;
 }
 
@@ -133,7 +151,10 @@ function newRunId(): string {
     .replace(/[-:]/g, '')
     .replace(/\.\d+Z$/, '')
     .replace('T', '-');
-  return `run-${stamp}-${process.pid}`;
+  // 同一秒内开新一轮（收尾后立刻继续、或面板与 CLI 并发）不能用「秒 + pid」当唯一键，
+  // 否则两次 run 会共用 runId，历史与“是否续跑”的判断都失真。
+  const unique = Math.random().toString(36).slice(2, 6);
+  return `run-${stamp}-${process.pid}-${unique}`;
 }
 
 function writeJsonAtomic(file: string, value: unknown): void {
@@ -164,7 +185,12 @@ export function readRunState(root: string): RunState | undefined {
   }
 }
 
-/** 开始一次运行；同一模式下仍在运行/待确认的 run 直接复用，避免每次 brief 都新开 */
+/** 本轮是否已收尾：有 closedAt 或状态已 done 才算结束；failed 仍需人介入，不算收尾 */
+function isRunClosed(state: RunState): boolean {
+  return Boolean(state.closedAt) || state.status === 'done';
+}
+
+/** 开始一次运行；未收尾的 run 直接复用（不新建、不重建基线），force 才开新一轮 */
 export function beginRun(
   root: string,
   mode: RunMode,
@@ -172,20 +198,24 @@ export function beginRun(
 ): RunState {
   const existing = readRunState(root);
   const ageMs = existing ? Date.now() - Date.parse(existing.updatedAt) : Infinity;
-  // 活动计划存在时，续跑优先复用 runId/基线，避免隔一段时间就新开 run 把“修复前”清掉
+  // 未收尾的 run 在 24h 内继续：复用 runId 与基线，哪怕已经空闲超过 30 分钟；
+  // 否则一次“AI 停了很久再回来”会开新 run 并清掉修复前基线。
+  const withinResumeWindow = ageMs < RUN_RESUME_WINDOW_HOURS * 60 * 60_000;
   const activePlanResume = Boolean(existing?.planId) && ageMs < 12 * 60 * 60_000;
   if (
     !options.force &&
     existing &&
     existing.mode === mode &&
-    ['running', 'needs_confirm', 'blocked', 'paused'].includes(existing.status) &&
-    (ageMs < 30 * 60_000 || activePlanResume)
+    !isRunClosed(existing) &&
+    existing.status !== 'failed' &&
+    (withinResumeWindow || activePlanResume)
   ) {
+    const idleMinutes = Math.max(0, Math.round(ageMs / 60_000));
     return patchRun(
       root,
       { actor: options.actor ?? currentActor, lastTool: undefined, lastToolError: undefined },
       'run.resumed',
-      { mode, planId: existing.planId, ageMinutes: Math.round(ageMs / 60_000) }
+      { mode, planId: existing.planId, idleMinutes, withinResumeWindow }
     ) ?? existing;
   }
   const state: RunState = {
@@ -220,10 +250,11 @@ export function beginRun(
 /** 没有显式 begin 时（例如 MCP 直接 scan）补一个 manual run，保证面板能看到 */
 export function ensureRun(root: string, actor?: RunActor, mode: RunMode = 'manual'): RunState {
   const existing = readRunState(root);
-  if (existing) {
+  // 已收尾的 run 不再续用：新的动作属于下一轮，必须重新固定基线
+  if (existing && !isRunClosed(existing)) {
     return existing;
   }
-  return beginRun(root, mode, { phase: 'idle', actor: actor ?? currentActor });
+  return beginRun(root, mode, { phase: 'idle', actor: actor ?? currentActor, force: Boolean(existing) });
 }
 
 function appendEvent(
@@ -446,7 +477,12 @@ export function finishRun(root: string, status: RunStatus = 'done', data?: Recor
       { ...data, delegated: true, actor: currentActor.kind }
     );
   }
-  return patchRun(root, { status, phase: status === 'done' ? 'done' : 'finalize' }, 'run.finished', data);
+  return patchRun(
+    root,
+    { status, phase: status === 'done' ? 'done' : 'finalize', closedAt: nowIso(), closedStatus: status },
+    'run.finished',
+    data
+  );
 }
 
 export function recordScan(root: string, payload: { generatedAt?: string; total: number; bySource: Record<string, number> }): void {
@@ -507,6 +543,9 @@ export function runSnapshot(root: string): RunSnapshot | undefined {
   const longTool = state.lastTool && /^(quality_build|quality_scan|quality_fix|quality_upgrade_apply|quality_upgrade_plan)$/.test(state.lastTool);
   const stalledAfter = longTool ? 600 : 90;
   const active = ['running', 'idle', 'paused'].includes(state.status) && ageSeconds < 30 * 60;
+  const closed = isRunClosed(state);
+  const idleMinutes = Math.floor(ageSeconds / 60);
+  const needsContinue = !closed && state.status !== 'failed';
   return {
     runId: state.runId,
     mode: state.mode,
@@ -528,6 +567,15 @@ export function runSnapshot(root: string): RunSnapshot | undefined {
     baselineTotal: state.baselineTotal,
     build: state.build,
     active,
+    closed,
+    open: !closed,
+    needsContinue,
+    idleMinutes,
+    closedAt: state.closedAt,
+    continueHint:
+      needsContinue && idleMinutes >= RUN_IDLE_LIMIT_MINUTES
+        ? `本轮未收尾（空闲 ${idleMinutes} 分钟）：继续会复用 runId 与基线，不新建、不重建基线；也可以显式收尾`
+        : undefined,
     revision: state.revision
   };
 }

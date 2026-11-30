@@ -9,7 +9,7 @@ import * as path from 'path';
 import { toolsStatusPayload } from './agentOps';
 import { checkUpgradePlan, hashText } from './upgradePlanFile';
 import { readDigest } from './scanDigest';
-import { readRunState } from './runState';
+import { readRunState, runSnapshot } from './runState';
 
 export interface ProjectStatus {
   tools: { id: string; found: boolean; path: string; installable: boolean }[];
@@ -72,6 +72,7 @@ export function projectStatus(root: string): ProjectStatus {
   }
 
   const runState = readRunState(root);
+  const runSnap = runSnapshot(root);
   const run = runState
     ? {
         runId: runState.runId,
@@ -82,7 +83,12 @@ export function projectStatus(root: string): ProjectStatus {
         lastTool: runState.lastTool,
         blocked: runState.blocked,
         baselineTotal: runState.baselineTotal,
-        build: runState.build
+        build: runState.build,
+        closed: Boolean(runSnap?.closed),
+        open: Boolean(runSnap?.open),
+        needsContinue: Boolean(runSnap?.needsContinue),
+        idleMinutes: runSnap?.idleMinutes ?? 0,
+        closedAt: runState.closedAt
       }
     : null;
 
@@ -104,6 +110,12 @@ export function projectStatus(root: string): ProjectStatus {
   } else {
     nextStep = `计划 ${String(upgradePlan.planId)} 处于 ${String(upgradePlan.state)}；按 groups 顺序推进，别重新 plan`;
   }
+
+  // 未收尾的 run 不能被读成“已经结束”：空闲超过阈值时把续跑方式写进 nextStep
+  if (runState && run && run.needsContinue && (run.idleMinutes ?? 0) >= 30) {
+    nextStep += `（本轮 ${runState.runId} 未收尾，已空闲 ${run.idleMinutes} 分钟：继续会复用该 run 与基线，不新建、不重建基线；确认无后续动作再显式收尾）`;
+  }
+
 
   return {
     tools,

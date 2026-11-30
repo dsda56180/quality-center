@@ -56,8 +56,33 @@ try {
   const failedPackageNotCounted = afterFailedPackage === 0 && afterOkPackage === 1;
 
   const checks = { delegatedKeepsRunning, buildRestoresPhase, conciseError, activePlanResume, failedPackageNotCounted };
+
+  // 未收尾：没有 closedAt 就是开着，不能被当作完成
+  const beforeFinish = rs.runSnapshot(root);
+  const openNeedsContinue = Boolean(beforeFinish && beforeFinish.open && beforeFinish.needsContinue && !beforeFinish.closed);
+
+  // 空闲超过阈值：要给出继续提示，但继续仍然复用 runId（不新建、不重建基线）
+  const persisted2 = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+  persisted2.updatedAt = new Date(Date.now() - 45 * 60_000).toISOString();
+  delete persisted2.planId; // 没有活动计划时也必须复用，避免“隔夜回来”重建基线
+  fs.writeFileSync(stateFile, JSON.stringify(persisted2, null, 2), 'utf8');
+  const idleSnap = rs.runSnapshot(root);
+  const idleHint = Boolean(idleSnap && idleSnap.idleMinutes >= 30 && idleSnap.continueHint);
+  const runIdBeforeIdle = persisted2.runId;
+  const resumedIdle = rs.beginRun(root, 'autopilot', { phase: 'fix' });
+  const idleResumeSameRun = resumedIdle.runId === runIdBeforeIdle;
+
+  // 显式收尾：写 closedAt，之后不再是 needsContinue；ensureRun 必须开新一轮
+  rs.setRunActor({ kind: 'mcp', client: 'Trae' });
+  rs.finishRun(root, 'done');
+  const closedSnap = rs.runSnapshot(root);
+  const closedAfterFinish = Boolean(closedSnap && closedSnap.closed && !closedSnap.needsContinue && closedSnap.closedAt);
+  const restarted = rs.ensureRun(root, { kind: 'manual' }, 'autopilot');
+  const closedStartsNewRun = restarted.runId !== closedSnap.runId && !restarted.closedAt;
+
+  Object.assign(checks, { openNeedsContinue, idleHint, idleResumeSameRun, closedAfterFinish, closedStartsNewRun });
   console.log(checks, state);
-  if (!delegatedKeepsRunning || !buildRestoresPhase || !conciseError || !activePlanResume || !failedPackageNotCounted) {
+  if (Object.values(checks).some((value) => value !== true)) {
     process.exit(1);
   }
 } finally {
