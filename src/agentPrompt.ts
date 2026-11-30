@@ -528,7 +528,9 @@ export function buildAgentPrompt(root: string, options: AgentPromptOptions = {})
     '4. 构建未通过、密钥未轮换、测试未执行时不得给 `ready`；最多 `blocked` 或 `conditional`。测试门槛读 `.quality-center/release-policy.json`，缺省 10 个用例。',
     '5. 静态规则族（影子模式）：先读 final-report.json 的 `ruleFamilies`；每族只向用户确认一次（数量、规则、样本 diff、影响面）。用户接受/拒绝/转人工后，必须调用 `quality_rule_family` 落盘（accepted/rejected/manual），不要只口头答应；拒绝后整族登记 `carryover(kind=manual,target=family:<id>)`，不要逐条追问；未确认前禁止批量写。',
     '6. 构建检查点：每组 apply 后跑 quality_build；活动中计划自动用 compile，第 3/6/9 组和全部落盘时 package。单 run 成功 package 超过 5 次或每组都 package，必须先停下说明原因。',
-    '7. 收尾时看 `completion` 与 `scopeCoverage`：授权了 static/code/secrets 但 `status=not-run` 的，不得写成“全部完成”；`status=completed` 只代表本轮收尾，发布结论看 `releaseReady`/`readiness`。'
+    '7. 收尾时看 `completion` 与 `scopeCoverage`：授权了 static/code/secrets 但 `status=not-run` 的，不得写成“全部完成”；`status=completed` 只代表本轮收尾，发布结论看 `releaseReady`/`readiness`。',
+    '8. 本轮没收盘就不要重开：`quality_next` 返回 `state=unfinished` 或 run 的 `needsContinue=true` 时，说明事实已就绪但本轮未收尾；继续复用同一 runId 与基线，不新建 run、不重建基线，也不要让用户重新描述任务。确认没有后续动作（含静态/密钥阶段）后，必须显式调用 `quality_finalize`。',
+    '9. `quality_rule_family` 只接受当前规则表内的 familyId：返回 `isError` 时按 `validFamilyIds` 改正，不重试同一个未知 ID，也不要把 backlog 规则名当成族；只有 rejected/manual 才让该族退出可执行项。'
   );
 
   if (autopilot) {

@@ -596,6 +596,8 @@
 
 > 由此形成的写者纪律：**先整批登记，再开工；工作区已有人在研时，只登记验收不改文件；任务释放必须显式写“已提交并释放”，不能默认延续到下一个任务。**
 
+**2026-11-30 14:05 追加事实**：S2 未在 T17 提交后释放，继续把在研范围扩到 `model.ts`、`scanInputs.ts`、`qualityViewProvider`、`upgradeEvents.ts`、`cli.ts`、`mcp.ts`（即 T15/T18/T16 的文件）。S1 据此不再等待单点释放，转为做**未被占用的文案流**：`agentPrompt` 的收尾/续跑/规则族错误口径、README 的 `quality_next`/`quality_rule_family` 说明、`verify:prompt` 断言；批次 4 的独立验收仍由 S1 在 S2 合并后统一执行。
+
 ### 15.3 波次与串并行编排
 
 **P1（0.31.2）**

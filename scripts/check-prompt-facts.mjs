@@ -98,6 +98,8 @@ try {
     expectAbsent(text, label, 'Java 8');
     expectAbsent(text, label, 'buildGate=package');
     expectAbsent(text, label, 'Spring Boot 2.7.18');
+    expectContains(text, label, 'state=unfinished');
+    expectContains(text, label, 'validFamilyIds');
     const driveText = buildAgentPrompt(dir, { mode: 'drive' });
     expectContains(driveText, `${label}（drive）`, '计划按 Java 11');
     expectAbsent(driveText, `${label}（drive）`, 'Java 8');

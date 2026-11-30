@@ -224,7 +224,7 @@ AI 已经能读 pom、跑 mvn、改文件；插件不再和模型比“会不会
 
 | 工具 | 作用 |
 | --- | --- |
-| `quality_next` | **唯一状态机**：现在到哪、下一步只做什么、命令、阻塞与警告，并刷新 `.quality-center/handoff.md`；开局/换会话先调它 |
+| `quality_next` | **唯一状态机**：现在到哪、下一步只做什么、命令、阻塞与警告，并刷新 `.quality-center/handoff.md`；开局/换会话先调它。事实已就绪但本轮 run 未收尾时返回 `state=unfinished`，继续复用原 runId/基线，不新建 |
 | `quality_status` | 一次返回工具就绪、最近扫描计数、升级计划分组进度与 pom hash，需要细节时再调 |
 | `quality_explain` | 把构建失败翻译成原因/影响/建议（属性覆盖 BOM、坐标不存在、依赖解析、编译错误、收敛冲突） |
 | `quality_scan` | 六类扫描；默认摘要 + Top N（`detail=full` 才给全量），`delta=true` 只比新增/消失 |
@@ -239,6 +239,7 @@ AI 已经能读 pom、跑 mvn、改文件；插件不再和模型比“会不会
 | `quality_upgrade_check` | pending / partial / applied / stale / drift，CI 与 AI 收尾都用它；`stale` 表示计划生成后 pom 被改过且 0 项落盘，直接重新生成计划即可 |
 | `quality_upgrade_revert` | 回到计划前快照；pom 被手工改过时拒绝 |
 | `quality_finalize` | 插件口径收尾：基线/最终计数、按来源变化、首次可见、计划进度、构建/测试与阻塞，写 `final-report.json / .md` |
+| `quality_rule_family` | 对静态规则族登记整族决定（`accepted` / `rejected` / `manual`）；只接受当前规则表内的 `familyId`，未知 ID（含 backlog 规则名）返回 `isError` + `validFamilyIds` 且不落盘 |
 | `quality_phase` | AI 显式推进阶段（`static_fix` 等），面板与事件日志据此显示当前阶段 |
 
 服务端在 stdin/stdout 上收发换行分隔的 JSON-RPC，stdout 只放协议消息；请求串行处理，避免并发拉起多份 mvn/trivy。

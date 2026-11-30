@@ -281,6 +281,13 @@ SpotBugs 结构：
 - 本会话已按“进入阶段一次标全”的规则，在 `OPTIMIZATION-PLAN.md` §15.2.6 一次性登记批次 4 的 T17 → T15 →（T16 ∥ T18）→ T14 全部五项；不再逐项补登。
 - 外部执行体未持有批次 4 的任何文件或分支；若需接手，必须先在该表显式改归属并释放对应文件。
 
+### 6.7 0.31.4 之后的协作与文案收口（2026-11-30）
+
+- 另一执行会话（S2）在研批次 4 全部代码（`upgradePlanFile`/`nextAction`/`status`/`panel`/`model`/`scanInputs`/`cli`/`mcp`/`upgradeEvents`），工作区编译通过、`verify:all` 178 通过；未提交前不作为已交付事实。
+- S1 完成未被占用的文案流：`agentPrompt` 新增“本轮未收尾不得重开 run（state=unfinished / needsContinue）”与“quality_rule_family 未知 familyId 按 validFamilyIds 纠正、backlog 不是族”两条规则；README 同步 `quality_next` 的 `unfinished` 与 `quality_rule_family` 的 isError 契约；`verify:prompt` 增加两处断言。
+- 归属纪律已固化：一阶段一整批登记；工作区有人在研时后到者只登记验收、不改文件；任务释放必须显式写“已提交并释放”。
+- 未关闭：批次 4 的 T17/T15/T16/T18/T14 仍未提交；S2 完成后由 S1 做独立验收（不写补丁）。
+
 ## 7. 归档规则
 
 - 本文件只记录“已经发生的事实、验证数据、当前缺口、未决项”，不写未实现的承诺。
@@ -302,6 +309,7 @@ SpotBugs 结构：
 | 2026-11-30 | `0.31.2` / T19 | run 收尾标记与续跑守门：`closedAt`、`needsContinue`、`unfinished`、面板「继续本轮」；复用不再受 30 分钟窗口限制；修 runId 同秒冲突 | `verify:runstate` 10 项断言通过；其余 8 个检查通过；`verify:upgrade` 163 通过 |
 | 2026-11-30 | `0.31.3` / T22 | `quality_rule_family` 写入校验：未知 familyId 返回 `isError` 且不落盘；校验抽成 `applyRuleFamilyDecision()` | `verify:families` 新增断言 PASS；MCP 实测未知族 zero-write；`verify:all` 164 通过 |
 | 2026-11-30 | 文档/风险卡（T04，A 方案） | Redis 序列化器 P0 由 pending 转 accepted（暂不切换）：风险卡与验证项目 `accepted-risks.json` 写入签字、缓解、到期 2027-02-28 | 未上线，无运行时验证；`quality_finalize` 可读取接受记录，CVE 仍计分 |
+| 2026-11-30 | 文案/提示词（0.31.4 之后） | `agentPrompt` 增加 unfinished/needsContinue 续跑规则与 quality_rule_family 错误口径；README 同步；`verify:prompt` 增断言 | `npm run verify:prompt` 通过；批次 4 在研代码 `verify:all` 178 通过（未提交） |
 | 2026-11-30 | `0.31.3` / T20 / `cd3c7fd` | `requireTests=false` 不再强制测试条件；`maxManualItems` 超阈值降为 `conditional` | `verify:upgrade` 新增默认/自定义策略矩阵，163 通过 |
 | 2026-11-30 | `0.31.3` / T21 / `68f6ae2` | `completion` 账本逐项求和、`counts` 同源、计划分母排除阻断项、`consolidation` 纳入范围覆盖 | `verify:upgrade` 新增账本/计数/范围对账，164 通过 |
 | 2026-11-30 | `0.31.4` / T23 / `3ea994e` | 全量扫描也检查 compile 新鲜度；Trivy 结果返回 `cveEvidenceValid=false` 与 `freshnessWarning` | 新增 `verify:freshness` 6 项断言；`verify:all` 全绿 |
