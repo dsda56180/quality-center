@@ -2117,7 +2117,7 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       return;
     }
 
-    // 面板与 CLI/MCP 走同一条路：先出 Plan V3（plan.json + pom.diff），再按 planId + pomHash 落盘。
+    // 面板与 CLI/MCP 走同一条路：先出 Plan V4（plan.json + pom.diff），再按 planId + pomHash 落盘。
     let plan: ReturnType<typeof createUpgradePlan>;
     try {
       plan = createUpgradePlan(root, readIssues(root), { source: 'panel' });

@@ -13,7 +13,8 @@
 - 当前真实项目存在一个未提交的 Redis 序列化器切换；用户已选择方案 A（暂不切换），该改动不采纳、不上线，风险按 accepted 记录到 2027-02-28，不能作为上线依据。
 - 0.29.0–0.31.1 已关闭上述三个缺口（完成契约、P0 风险门禁、三级就绪度），并落地规则族/构建检查点/续跑/测试与风险到期；0.31.0 把计划过期与扫描过期拆开；0.31.1 再把规则族决定、可执行项账本、授权范围覆盖与发布策略落盘。
 - 0.31.2–0.31.4 把批次 5 收口：T19 运行续跑守门（未 finalize 不显示完成、空闲复用 runId/基线）、T20 发布策略全字段生效、T21 账本/计数/范围覆盖同源、T22 规则族未知 ID 拒绝落盘、T23 全量扫描的 compile/Trivy 新鲜度标记。
-- 当前仍未解决：**可读性**——17 个计划没有归属、进度分母把 skipped 算进去、差异只有哈希、复用不可见（批次 4：T14–T18，已由本会话一次性登记）；**证据闭环**——T23 已返回 `cveEvidenceValid`，但 `finalize` 尚未消费，stale Trivy 仍可能被当作 CVE 验收证据；Redis P0 已按用户选择 A 接受（`accepted`，到期 2027-02-28），不再等待三选一，但验证项目仍有 59 个文件未提交、未上线，不能标“已修复”。
+- 0.32.0 把批次 4 收口：计划 `counts {total,eligible,blocked}` 与进度分母同源、`stale/drift` 差异摘要、`upgrade plan --rebase`、`active/superseded` 计划生命周期、扫描复用原因可见。
+- 当前仍未解决：**证据闭环**——T23 已返回 `cveEvidenceValid`，但 `finalize` 尚未消费，stale Trivy 仍可能被当作 CVE 验收证据；批次 4 的能力已在 0.32.0 交付，但真实验证项目尚未用 0.32.0 复扫，真实计数/差异/旧计划迁移未验收；Redis P0 已按用户选择 A 接受（`accepted`，到期 2027-02-28），不再等待三选一，但验证项目仍有 59 个文件未提交、未上线，不能标“已修复”。
 
 ## 2. 插件侧现状
 
@@ -100,8 +101,8 @@ SpotBugs 结构：
 - 计划基线 `pomHash = sha256:19bc9a19…`，`pomHashAfter = sha256:7e7d7ebd…`；当前 `pom.xml = sha256:5905faa0…`，最后写入 2026-11-30 11:13:11。
 - 实际差异：`git diff --stat -- pom.xml` 为 **+226 / −15 行**（Boot 2.4.2→2.7.18、批量版本 pin、新增 `dependencyManagement`）；工作区共 59 个文件未提交。
 - 0.31.0 判定：**`stale`（计划过期）**，因为 0 项落盘；面板只提示“重新生成计划”，不再红色阻塞，也不需要回滚。
-- 目录堆积：`upgrade/` 下 17 个计划（12 pending、3 partial、2 reverted），`index.json` 没有 `active` 字段，活动计划只能按“最新未回滚”推定。
-- 结论：22 个计划项不等于 22 个可修项，真正可执行的只有 5 个；用 22 当分母会持续误导进度。
+- 目录堆积（0.32.0 前的迁移前快照）：`upgrade/` 下 17 个计划（12 pending、3 partial、2 reverted），`index.json` 旧版没有 `active` 字段。0.32.0 起索引写 `active/superseded`，面板只铺开活动 + 最近 2 个；旧计划文件、log、revert 仍保留。
+- 结论：22 个计划项不等于 22 个可修项，真正可执行的只有 5 个；0.32.0 起进度分母只用 eligible，显示“0/5 可执行（17 阻塞）”。真实验证项目尚未用 0.32.0 复扫，本节保留迁移前数据，复扫后应收敛为活动计划一行。
 
 ### 3.4 构建与测试
 
@@ -264,7 +265,7 @@ SpotBugs 结构：
 - T21：`completion.eligibleRemaining` 改为逐项求和，AI 额外声明项落为 `declared-eligible`；计划分母排除 `plan.blocked`；`counts.manual` 与 `completion.manual` 同源；`scopeCoverage` 增加 `consolidation`，重复依赖建议计入人工项。
 - T23：`quality_scan` 用 `scanFreshness()` 判断最近构建 gate；全量扫描（`only` 缺省或空数组）和 `only=['trivy']` 在 `compile` 后都返回 `cveEvidenceValid=false` + `freshnessWarning`，不能作为 CVE 验收证据；非 Trivy、`package`、无构建记录不误报。
 - 验证：`verify:freshness` 6 项断言；`verify:upgrade` 164 通过；`npm run verify:all` 全绿。
-- 仍未关闭：批次 4 T14–T18（已由本会话一次性登记）；`finalize` 尚未消费 `cveEvidenceValid`（stale Trivy 仍可能被当作验收证据）。T04 已按用户选择 A 收口，见 6.7，不再列为待决。
+- 仍未关闭：批次 4 T14–T18 已在 0.32.0 交付（见 6.9），真实项目复扫待做；`finalize` 尚未消费 `cveEvidenceValid`（stale Trivy 仍可能被当作验收证据）。T04 已按用户选择 A 收口，见 6.7，不再列为待决。
 
 ### 6.7 T04 收口（Redis 序列化器，用户选 A，2026-11-30）
 
@@ -281,12 +282,12 @@ SpotBugs 结构：
 - 本会话已按“进入阶段一次标全”的规则，在 `OPTIMIZATION-PLAN.md` §15.2.6 一次性登记批次 4 的 T17 → T15 →（T16 ∥ T18）→ T14 全部五项；不再逐项补登。
 - 外部执行体未持有批次 4 的任何文件或分支；若需接手，必须先在该表显式改归属并释放对应文件。
 
-### 6.7 0.31.4 之后的协作与文案收口（2026-11-30）
+### 6.9 0.31.4 之后的协作与 0.32.0 交付（2026-11-30）
 
-- 另一执行会话（S2）在研批次 4 全部代码（`upgradePlanFile`/`nextAction`/`status`/`panel`/`model`/`scanInputs`/`cli`/`mcp`/`upgradeEvents`），工作区编译通过、`verify:all` 178 通过；未提交前不作为已交付事实。
-- S1 完成未被占用的文案流：`agentPrompt` 新增“本轮未收尾不得重开 run（state=unfinished / needsContinue）”与“quality_rule_family 未知 familyId 按 validFamilyIds 纠正、backlog 不是族”两条规则；README 同步 `quality_next` 的 `unfinished` 与 `quality_rule_family` 的 isError 契约；`verify:prompt` 增加两处断言。
-- 归属纪律已固化：一阶段一整批登记；工作区有人在研时后到者只登记验收、不改文件；任务释放必须显式写“已提交并释放”。
-- 未关闭：批次 4 的 T17/T15/T16/T18/T14 仍未提交；S2 完成后由 S1 做独立验收（不写补丁）。
+- S2 完成批次 4 全部代码（`upgradePlanFile`/`nextAction`/`status`/`panel`/`model`/`scanInputs`/`cli`/`mcp`/`upgradeEvents`），`npm run verify:all` 全绿（`verify:upgrade` 180 通过、`verify:panel` 全 true），已以 `368f05c` 提交并推送；0.31.4 之后 178 通过的记录是在研快照，不再作为最终结果。
+- S1 完成未被占用的文案流（`23f1898`）：`agentPrompt` 新增“本轮未收尾不得重开 run（state=unfinished / needsContinue）”与“quality_rule_family 未知 familyId 按 validFamilyIds 纠正、backlog 不是族”两条规则；README 同步 `quality_next` 的 `unfinished` 与 `quality_rule_family` 的 isError 契约；`verify:prompt` 增加两处断言。
+- 归属纪律已固化：一阶段一整批登记；工作区有人在研时后到者只登记验收、不改文件；任务释放必须显式写“已提交并释放”。15.2.7 的改派未在 S2 会话确认，实际交付以 `368f05c` 与 `OPTIMIZATION-PLAN.md` 15.2.6/15.2.8 为准。
+- 未关闭：批次 4 的能力已提交，但真实验证项目尚未用 0.32.0 复扫；S1 的独立验收仍可继续，不写补丁。
 
 ## 7. 归档规则
 
@@ -312,4 +313,5 @@ SpotBugs 结构：
 | 2026-11-30 | 文案/提示词（0.31.4 之后） | `agentPrompt` 增加 unfinished/needsContinue 续跑规则与 quality_rule_family 错误口径；README 同步；`verify:prompt` 增断言 | `npm run verify:prompt` 通过；批次 4 在研代码 `verify:all` 178 通过（未提交） |
 | 2026-11-30 | `0.31.3` / T20 / `cd3c7fd` | `requireTests=false` 不再强制测试条件；`maxManualItems` 超阈值降为 `conditional` | `verify:upgrade` 新增默认/自定义策略矩阵，163 通过 |
 | 2026-11-30 | `0.31.3` / T21 / `68f6ae2` | `completion` 账本逐项求和、`counts` 同源、计划分母排除阻断项、`consolidation` 纳入范围覆盖 | `verify:upgrade` 新增账本/计数/范围对账，164 通过 |
+| 2026-11-30 | `0.32.0` / 批次 4 / `368f05c` | T17 计划 `counts` 与进度分母、T15 `stale/drift` 差异摘要、T16 `upgrade plan --rebase` 与 MCP、T14 `active/superseded` 生命周期、T18 扫描复用原因可见 | `verify:upgrade` 180 通过 0 失败；`verify:panel` 全 true；`verify:all` 全绿；真实项目复扫未做 |
 | 2026-11-30 | `0.31.4` / T23 / `3ea994e` | 全量扫描也检查 compile 新鲜度；Trivy 结果返回 `cveEvidenceValid=false` 与 `freshnessWarning` | 新增 `verify:freshness` 6 项断言；`verify:all` 全绿 |

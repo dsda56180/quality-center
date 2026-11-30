@@ -1,5 +1,5 @@
 /**
- * 升级计划文件（Plan V3）：把「要升什么、升到哪、会改成什么样」落成可审、可回滚、可进 CI 的产物。
+ * 升级计划文件（Plan V4）：把「要升什么、升到哪、会改成什么样」落成可审、可回滚、可进 CI 的产物。
  *
  * 关键约定：
  * - plan 只写 .quality-center/upgrade/<planId>/ 下的 plan.json 与 pom.diff，绝不改 pom.xml；

@@ -137,7 +137,7 @@ code --install-extension dsda56180.quality-center
 
 | 配置 | 默认值 | 说明 |
 | --- | --- | --- |
-| `qualityCenter.scanOnStartup` | `true` | 打开项目后，只在上次结果登记的输入（pom 哈希 / git HEAD / 工作区改动）变了才自动重扫；输入没变直接复用上次结果 |
+| `qualityCenter.scanOnStartup` | `true` | 打开项目后，只在上次结果登记的输入（pom 哈希 / git HEAD / 工作区改动）变了才自动重扫；输入没变直接复用上次结果，面板显示「结果 HH:mm · 输入未变（复用）」；非 git 仓库用 pom 哈希 + 源文件最大 mtime 兜底 |
 | `qualityCenter.scanOnSave` | `true` | 保存文件后自动触发扫描 |
 | `qualityCenter.exportForAgent` | `true` | 每轮扫描后写入 `.quality-center/issues.json` 与 `report.md`，供 AI agent 直接读取 |
 | `qualityCenter.report.openAfterScan` | `true` | 手动扫描完成后在编辑器页签打开 `report.md`；保存触发的扫描不自动打开 |
@@ -234,7 +234,7 @@ AI 已经能读 pom、跑 mvn、改文件；插件不再和模型比“会不会
 | `quality_report` | 读取已落盘的 issues.json / report.md，不重新扫描 |
 | `quality_fix` | 确定性修复，默认只预览，`write=true` 才落盘；落盘时保存 before 快照、patch 与 `fix-result.json` |
 | `quality_fix_rollback` | 按 `fixId` 回滚确定性修复；修复后又被改过的文件拒绝覆盖 |
-| `quality_upgrade_plan` | 出 Plan V3；默认只回分组概览 + 首组候选（`group=` 取别的组，`detail=full` 要全量），`reuse=true` 同 hash 复用计划 |
+| `quality_upgrade_plan` | 出 Plan V4；`counts {total, eligible, blocked}` 与进度分母同源；默认只回分组概览 + 首组候选（`group=` 取别的组，`detail=full` 要全量），`reuse=true` 同 hash 复用计划，`rebasePlanId` 在 0 落盘后保留原目标版本重算当前 pom |
 | `quality_upgrade_apply` | 按 `planId + pomHash` 分批落盘（`group` / `packages`），跨线需 `allowCrossLine` |
 | `quality_upgrade_check` | pending / partial / applied / stale / drift，CI 与 AI 收尾都用它；`stale` 表示计划生成后 pom 被改过且 0 项落盘，直接重新生成计划即可 |
 | `quality_upgrade_revert` | 回到计划前快照；pom 被手工改过时拒绝 |
@@ -275,6 +275,7 @@ node <扩展目录>/out/cli.js report --md                  # 复用已有结果
 
 ```bash
 node <扩展目录>/out/cli.js upgrade plan <项目>                     # 只读，产出 plan.json + pom.diff
+node <扩展目录>/out/cli.js upgrade plan <项目> --rebase <planId>   # 0 落盘后 pom 变了，保留原目标版本重算 currentVersion
 node <扩展目录>/out/cli.js upgrade apply <项目> --plan <id>         # 预览 diff，不动 pom
 node <扩展目录>/out/cli.js upgrade apply <项目> --plan <id> --hash <pomHash> --group framework --write
 node <扩展目录>/out/cli.js upgrade apply <项目> --plan <id> --hash <hashAfter> --only a:b,c:d --write
@@ -294,7 +295,7 @@ node <扩展目录>/out/cli.js integrate <项目> --all --check          # 漂�
 - `apply` 必须带当前 `pomHash`，不一致直接拒绝；整份计划一次落盘时，结果还要与 `pomHashAfter` 逐字节一致。
 - 跨大版本（poi 4→5、mssql 8→13 等）默认拒绝写入，需要显式 `--allow-cross-line` 或人工处理。
 - 需要新增 `<dependencyManagement>` 才能固定的传递依赖 CVE 默认只报告：策略里 `allowDependencyManagement=false` 时，面板会解释原因并允许按 artifact 写入 `dependencyManagementAllowlist`，只授权选中的包，不打开全局开关；确认版本组合可靠后再应用。
-- **同一时间只允许一个活动计划**：已有 `pending/partial` 计划时，`upgrade plan` / `quality_upgrade_plan` 会拒绝再生成第二个（CLI 用 `--replace`、MCP 用 `replace=true` 才能显式替换）；已 `revert` 的计划不再占用“当前计划”。
+- **同一时间只允许一个活动计划**：已有 `pending/partial` 计划时，`upgrade plan` / `quality_upgrade_plan` 会拒绝再生成第二个（CLI 用 `--replace`、MCP 用 `replace=true` 才能显式替换）；已 `revert` 的计划不再占用“当前计划”。0.32.0 起新计划会把旧活动计划标 `superseded`，`index.json` 写 `active`，面板只铺开活动 + 最近 2 个，旧计划文件 / `log` / `revert` 仍保留。
 - 每次落盘都记录 `steps.json` 与 `pom.before.xml`，`upgrade revert` 可回到计划前状态；手工改过 pom 时回滚会被拒绝。
 - **升级过程留档**：plan / apply / revert / 门禁执行都会追加事件到 `.quality-center/upgrade/upgrade-events.jsonl`，含来源（panel / cli / mcp）、前后哈希、包名、失败原因码与耗时；`index.json` 汇总每个计划的状态与进度，`<planId>/gates.json` 记录构建/复扫的退出码与耗时，回滚前的步骤轨迹也留在事件里，`upgrade log` 可直接读。
 - `integrate` 生成 `.quality-center/bin/qc.cjs` 启动器，MCP 配置统一写成它的**项目内绝对路径**并带 `cwd`（Trae 不展开 `${workspaceFolder}`）；扩展升级后不需要改各编辑器的配置；已适配 Trae / Cursor / VS Code / Copilot 与 Claude 风格 `.mcp.json`。面板检测到配置里仍是字面量变量时会显示“MCP 配置未展开变量”。
@@ -490,8 +491,8 @@ ch.qos.logback:logback-classic 1.2.3 命中高危漏洞，CVSS 7.5，
 
 计划按 `pomHash` 对账，pom 变了并不都等于“危险”，要分开看：
 
-- **一项都没落盘**：判 `stale`（计划过期）。面板只留一条提示「计划已过期（pom 已变）」，唯一动作是重新生成计划（`upgrade plan . --replace`），不会把项目长期钉在红色阻塞上；
-- **已有落盘**后又改 pom：判 `drift`（真漂移）。继续 apply 会覆盖手工改动，所以保持阻塞；先 `upgrade check` 看期望/实际哈希，必要时 `upgrade revert`，确认要保留改动再重新生成计划；
+- **一项都没落盘**：判 `stale`（计划过期）。面板只留一条提示「计划已过期（pom 已变）」并展示前 3 处差异；若还想保留原候选的目标版本，用 `upgrade plan . --rebase <planId>`，否则重新生成计划（`upgrade plan . --replace`）。不会把项目长期钉在红色阻塞上；
+- **已有落盘**后又改 pom：判 `drift`（真漂移）。继续 apply 会覆盖手工改动，所以保持阻塞；先 `upgrade check` 看差异摘要（文件、行号、旧值→新值），必要时 `upgrade revert`，确认要保留改动再重新生成计划；
 - 两种情况下 `apply` 都会被 `pomHash` 拒绝；构建门禁只在 `drift` 时直接拒绝，`stale` 允许构建但结果仍标记为不可作计划验收证据。
 
 ## 代码质量与密钥的中文说明
