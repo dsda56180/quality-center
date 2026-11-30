@@ -151,6 +151,14 @@ export interface Snapshot {
       conditions: string[];
       nextActions: string[];
     };
+    ruleFamilies?: {
+      id: string;
+      label: string;
+      action: string;
+      count: number;
+      reason: string;
+    }[];
+    ruleFamilyBacklogCount?: number;
     planId?: string;
     planApplied?: number;
     planTotal?: number;
@@ -2010,6 +2018,18 @@ export function getHtml(nonce: string): string {
           (f.risks.length > 3 ? '<div class="wz-result-more">另有 ' + (f.risks.length - 3) + ' 张在最终报告。</div>' : '') +
           '</div>';
       }
+      var familyHtml = '';
+      if (f.ruleFamilies && f.ruleFamilies.length) {
+        var familyRows = f.ruleFamilies.slice(0, 4).map(function (family) {
+          return '<div class="wz-result-why">· ' + esc(family.label) + '（' + family.count +
+            '） · ' + esc(family.action) + '</div>';
+        }).join('');
+        familyHtml = '<div class="wz-result-row"><div class="wz-result-row-head">' +
+          '<strong>静态规则族 · 影子分类</strong><span class="wz-result-tag">先 dry-run，不自动写</span></div>' +
+          familyRows +
+          (f.ruleFamilyBacklogCount ? '<div class="wz-result-more">规则表外 backlog：' + f.ruleFamilyBacklogCount + ' 项</div>' : '') +
+          '</div>';
+      }
       if (f.readiness && f.readiness.blockers.length) {
         nextText = '先解除阻断：' + f.readiness.blockers[0];
       }
@@ -2022,7 +2042,7 @@ export function getHtml(nonce: string): string {
         '</span></div>' +
         scanNote +
         (staleNote ? '<div class="wz-result-stale">' + staleNote + '</div>' : '') +
-        readinessHtml + countsLine + riskHtml +
+        readinessHtml + countsLine + riskHtml + familyHtml +
         '<div class="wz-result-why">消失 ' + f.removed + ' / 新增 ' + f.added +
         (planLine ? ' · ' + planLine : '') + (buildLine ? ' · ' + buildLine : '') + '</div>' +
         (resultCells ? '<div class="wz-result-grid">' + resultCells + '</div>' : '') +

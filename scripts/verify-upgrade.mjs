@@ -547,7 +547,8 @@ async function main() {
           acceptedBy: 'user',
           acceptedAt: new Date().toISOString(),
           mitigation: '停机窗口清缓存并重灌',
-          verification: '大屏/告警/微信推送冒烟通过'
+          verification: '大屏/告警/微信推送冒烟通过',
+          expiresAt: '2030-12-31'
         }
       }]
     }
@@ -559,6 +560,32 @@ async function main() {
       acceptedRisk.readiness?.level === 'conditional' &&
       fs.existsSync(path.join(dir, '.quality-center', 'accepted-risks.json')),
     JSON.stringify({ status: acceptedRisk.status, readiness: acceptedRisk.readiness })
+  );
+
+  const expiredRiskCall = await client.request('tools/call', {
+    name: 'quality_finalize',
+    arguments: {
+      path: dir,
+      eligibleRemaining: 0,
+      risks: [{
+        ...riskCard,
+        acceptance: {
+          status: 'accepted',
+          acceptedBy: 'user',
+          acceptedAt: new Date().toISOString(),
+          mitigation: '停机窗口清缓存并重灌',
+          verification: '大屏/告警/微信推送冒烟通过',
+          expiresAt: '2020-01-01'
+        }
+      }]
+    }
+  });
+  const expiredRisk = JSON.parse(expiredRiskCall.result?.content?.[0]?.text ?? '{}');
+  check(
+    '已接受风险过期后自动降级 blocked',
+    expiredRisk.status === 'blocked' && expiredRisk.readiness?.level === 'blocked' &&
+      String(expiredRisk.reason).includes('过期'),
+    JSON.stringify({ status: expiredRisk.status, readiness: expiredRisk.readiness, reason: expiredRisk.reason })
   );
 
   const leftoverCall = await client.request('tools/call', {

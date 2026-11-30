@@ -372,6 +372,18 @@ function readFinalSummary(
               : []
           }
         : undefined,
+      ruleFamilies: Array.isArray(raw.ruleFamilies)
+        ? raw.ruleFamilies.map((item: Record<string, any>) => ({
+            id: String(item.id ?? ''),
+            label: String(item.label ?? ''),
+            action: String(item.action ?? 'manual'),
+            count: Number(item.count ?? 0),
+            reason: String(item.reason ?? '')
+          }))
+        : undefined,
+      ruleFamilyBacklogCount: Array.isArray(raw.ruleFamilyBacklog)
+        ? raw.ruleFamilyBacklog.reduce((sum: number, item: Record<string, any>) => sum + Number(item.count ?? 0), 0)
+        : undefined,
       buildOk: build.ok === undefined ? undefined : build.ok === true,
       tests: typeof tests === 'string' ? tests : tests?.state,
       reportFile: raw.reportFile ? String(raw.reportFile) : '.quality-center/final-report.json',

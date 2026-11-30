@@ -9,6 +9,12 @@ import * as path from 'path';
 import { checkUpgradePlan, PLAN_GROUP_LABEL, readUpgradePlan } from './upgradePlanFile';
 import { readScanBaseline } from './scanDigest';
 import { patchRun, readRunState } from './runState';
+import type { Issue } from './model';
+import {
+  buildRuleFamilies,
+  buildRuleFamilyBacklog,
+  type RuleFamilySummary
+} from './ruleFamilies';
 
 export type RiskLevel = 'P0' | 'P1' | 'P2';
 export type RiskAcceptanceStatus = 'pending' | 'accepted' | 'rejected';
@@ -99,6 +105,9 @@ export interface FinalizeResult {
     manual: number;
     acceptedRisk: number;
   };
+  /** 静态规则族：第一轮只做影子分类与 dry-run，不自动改 */
+  ruleFamilies?: RuleFamilySummary[];
+  ruleFamilyBacklog?: { source: string; rules: string[]; count: number }[];
   risks?: RiskItem[];
   readiness?: ReadinessResult;
   evidence?: string[];
@@ -184,15 +193,16 @@ function sanitizeAcceptance(input: unknown): RiskAcceptance {
   const acceptedAt = cleanText(raw.acceptedAt, 40);
   const mitigation = cleanText(raw.mitigation, 600);
   const verification = cleanText(raw.verification, 600);
-  // P0 接受必须有签字人、时间、缓解措施；缺一项就退回 pending，不能让“接受”变成一句口头禅
-  const complete = acceptedBy && acceptedAt && mitigation;
+  const expiresAt = cleanText(raw.expiresAt, 20);
+  // P0 接受必须有签字人、时间、缓解措施与到期日；缺一项就退回 pending，不能让“接受”变成一句口头禅
+  const complete = acceptedBy && acceptedAt && mitigation && expiresAt;
   return {
     status: requested === 'accepted' && !complete ? 'pending' : requested,
     acceptedBy: acceptedBy || undefined,
     acceptedAt: acceptedAt || undefined,
     mitigation: mitigation || undefined,
     verification: verification || undefined,
-    expiresAt: cleanText(raw.expiresAt, 20) || undefined
+    expiresAt: expiresAt || undefined
   };
 }
 
@@ -268,7 +278,34 @@ function writeAcceptedRisks(root: string, risks: RiskItem[]): void {
   );
 }
 
+function riskExpiry(risks: RiskItem[]): { expired: string[]; expiring: string[] } {
+  const expired: string[] = [];
+  const expiring: string[] = [];
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  for (const risk of risks) {
+    if (risk.acceptance.status !== 'accepted' || !risk.acceptance.expiresAt) {
+      continue;
+    }
+    const expiry = Date.parse(risk.acceptance.expiresAt);
+    if (!Number.isFinite(expiry)) {
+      continue;
+    }
+    const days = Math.ceil((expiry - today.getTime()) / 86_400_000);
+    if (days < 0) {
+      expired.push(`${risk.riskId}（${risk.acceptance.expiresAt}）`);
+    } else if (days <= 7) {
+      expiring.push(`${risk.riskId}（${days} 天后到期）`);
+    }
+  }
+  return { expired, expiring };
+}
+
 function riskBlockReason(risks: RiskItem[]): string | undefined {
+  const { expired } = riskExpiry(risks);
+  if (expired.length > 0) {
+    return `有 ${expired.length} 个已接受风险已过期：${expired.join(', ')}。重新评估并续期，或撤销接受。`;
+  }
   const pendingP0 = risks.filter(
     (item) => item.level === 'P0' && item.acceptance.status !== 'accepted'
   );
@@ -543,6 +580,8 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
     : blocked.length;
   const manual = reportOnlyTotal + Number(remaining?.secrets ?? 0);
   const acceptedRisk = risks.filter((item) => item.acceptance.status === 'accepted').length;
+  const ruleFamilies = buildRuleFamilies(currentRaw.issues as Issue[]);
+  const ruleFamilyBacklog = buildRuleFamilyBacklog(currentRaw.issues as Issue[]);
 
   const readiness: ReadinessResult = { level: 'ready', blockers: [], conditions: [], nextActions: [] };
   if (eligibleRemaining > 0) {
@@ -563,6 +602,10 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
   }
   if (acceptedRisk > 0) {
     readiness.conditions.push(`已接受 ${acceptedRisk} 个风险，必须按风险卡的缓解与验证执行`);
+  }
+  const { expiring } = riskExpiry(risks);
+  if (expiring.length > 0) {
+    readiness.conditions.push(`有 ${expiring.length} 个已接受风险将在 7 天内到期：${expiring.join(', ')}`);
   }
   if (remaining?.policyDenied.length) {
     readiness.conditions.push(`${remaining.policyDenied.length} 项间接依赖未授权写 dependencyManagement`);
@@ -627,6 +670,8 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
       manual,
       acceptedRisk
     },
+    ruleFamilies,
+    ruleFamilyBacklog,
     risks,
     readiness,
     evidence: [
@@ -733,6 +778,30 @@ function renderMarkdown(result: FinalizeResult): string {
         lines.push(`- ${group.label}：${group.applied}/${group.total} 已落盘`);
       }
     }
+  }
+  if (result.ruleFamilies && result.ruleFamilies.length > 0) {
+    lines.push('', '## 静态规则族（影子模式）', '');
+    lines.push('> 第一轮只分类和 dry-run，不自动写；连续 2 个 run 分类准确率达标后才允许 batch-auto 族自动改。');
+    lines.push('');
+    lines.push('| 规则族 | 数量 | 处理方式 | 为什么 |', '| --- | ---: | --- | --- |');
+    for (const family of result.ruleFamilies) {
+      const actionLabel: Record<string, string> = {
+        informational: '信息项',
+        'batch-auto': '可批量 auto',
+        'batch-confirm': '批量出 diff 后确认',
+        'group-auto-manual': '分组，部分自动',
+        manual: '人工判断',
+        backlog: 'backlog'
+      };
+      lines.push(
+        `| ${family.label}（${family.id}） | ${family.count} | ${actionLabel[family.action] ?? family.action} | ${family.reason} |`
+      );
+    }
+    if (result.ruleFamilyBacklog && result.ruleFamilyBacklog.length > 0) {
+      const backlogCount = result.ruleFamilyBacklog.reduce((sum, item) => sum + item.count, 0);
+      lines.push('', `- 规则表外 backlog：${backlogCount} 项，按来源/规则单列，不硬塞进已知族。`);
+    }
+    lines.push('');
   }
   if (result.risks && result.risks.length > 0) {
     lines.push('', '## 高风险变更与风险接受', '');

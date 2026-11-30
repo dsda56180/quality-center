@@ -95,6 +95,7 @@ function readPreviousRoundSection(root: string): string[] {
   const blocked = Array.isArray(report?.blocked) ? report.blocked : [];
   const carryItems: any[] = Array.isArray(report?.carryover) ? report.carryover : [];
   const risks: any[] = Array.isArray(report?.risks) ? report.risks : [];
+  const families: any[] = Array.isArray(report?.ruleFamilies) ? report.ruleFamilies : [];
   const readiness = report?.readiness ?? {};
   const riskPending = risks.filter((item: any) => item?.acceptance?.status !== 'accepted');
   const riskAccepted = risks.filter((item: any) => item?.acceptance?.status === 'accepted');
@@ -132,6 +133,7 @@ function readPreviousRoundSection(root: string): string[] {
     `- 上轮遗留：策略拒绝 ${policyDenied.length} 项${deniedNames ? `（${deniedNames} 等）` : ''}；跨大版本 ${crossLine.length} 项；只报告 ${reportOnly.length} 类；密钥 ${remaining.secrets ?? 0} 处；阻塞 ${blocked.length} 项。`,
     `- 上轮发布就绪度：${readiness.level ?? '未知'}；阻断 ${Array.isArray(readiness.blockers) ? readiness.blockers.length : 0} 项；条件 ${Array.isArray(readiness.conditions) ? readiness.conditions.length : 0} 项。`,
     `- 上轮风险卡：未接受 ${riskPending.length} 项${riskPending.length ? `（${riskPending.slice(0, 3).map((item: any) => item?.riskId).filter(Boolean).join('、')}）` : ''}；已接受 ${riskAccepted.length} 项。P0 未接受时本轮不得把它当“已修复”。`,
+    `- 上轮静态规则族：${families.length} 族${families.length ? `（${families.slice(0, 3).map((item: any) => `${item?.label ?? item?.id}:${item?.count ?? 0}`).join('、')}）` : ''}；影子分类只作 dry-run 依据，未确认前不得批量写。`,
     ...(carryItems.length > 0
       ? [
           `- 上轮 AI 登记：失败未落盘 ${carryByKind('failed').length} 项；已隔离 ${carryByKind('quarantined').length} 项；未完成 ${carryByKind('unfinished').length} 项；待人工 ${carryByKind('manual').length} 项${carryPreview ? `（${carryPreview} 等）` : ''}。`
@@ -523,7 +525,9 @@ export function buildAgentPrompt(root: string, options: AgentPromptOptions = {})
     '1. eligibleRemaining=0：当前策略下还能继续修的项全部处理完；还有 pending 计划项时不要收尾。',
     '2. P0 风险必须有风险卡：实际改动、影响面、失败表现、A/B/C 方案、回滚、上线前/后验证；用户明确接受并写入 accepted-risks.json 后才可继续，不得用一句“上线前清缓存”代替。',
     '3. 策略阻塞（待授权间接依赖/跨大版本）、人工判断项、已接受风险都要登记并写清原因；它们不是“继续修”，但也不是“已修复”。',
-    '4. 构建未通过、密钥未轮换、测试未执行时不得给 `ready`；最多 `blocked` 或 `conditional`。用户看到的是发布结论，不是“构建成功”。'
+    '4. 构建未通过、密钥未轮换、测试未执行时不得给 `ready`；最多 `blocked` 或 `conditional`。用户看到的是发布结论，不是“构建成功”。',
+    '5. 静态规则族（影子模式）：先读 final-report.json 的 `ruleFamilies`；每族只向用户确认一次（数量、规则、样本 diff、影响面）。接受后整族批量处理，拒绝后整族登记 `carryover(kind=manual,target=family:<id>)`，不要逐条追问；未确认前禁止批量写。',
+    '6. 构建检查点：每组 apply 后跑 quality_build；活动中计划自动用 compile，第 3/6/9 组和全部落盘时 package。单 run package 超过 5 次或每组都 package，必须先停下说明原因。'
   );
 
   if (autopilot) {

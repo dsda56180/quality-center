@@ -311,13 +311,43 @@ function readTestSummary(root: string, expectedSkip: boolean): TestSummary {
   return { state: total > 0 || failures > 0 || errors > 0 ? 'executed' : 'none', total, failures, errors, skipped };
 }
 
+/** 每组只 compile；每 3 组或全部落盘后 package，避免一个 run 里反复 package */
+export function chooseBuildGate(
+  defaultGate: string,
+  check: { state?: string; appliedCount?: number; planId?: string; total?: number } | undefined
+): string {
+  if (!check) {
+    return defaultGate;
+  }
+  if (check.state === 'partial') {
+    const applied = Number(check.appliedCount ?? 0);
+    return applied > 0 && applied % 3 === 0 ? defaultGate : 'compile';
+  }
+  return defaultGate;
+}
+
 /** 执行构建门禁；门禁级别与 mavenArgs 来自 .quality-center/upgrade-policy.json */
 export async function buildProject(
   root: string,
   onLine?: (line: string) => void
 ): Promise<BuildOutcome> {
   const loaded = loadPolicy(root);
-  const gate = loaded.policy.buildGate;
+
+  let planId: string | undefined;
+  let drift = false;
+  let planCheck:
+    | { state?: string; appliedCount?: number; planId?: string; total?: number }
+    | undefined;
+  try {
+    const { checkUpgradePlan } = await import('./upgradePlanFile');
+    planCheck = checkUpgradePlan(root);
+    planId = planCheck.planId;
+    drift = planCheck.state === 'drift';
+  } catch {
+    // 没有计划：普通构建
+  }
+
+  const gate = chooseBuildGate(loaded.policy.buildGate, planCheck);
   const goal = gate === 'compile' ? 'compile' : gate === 'test' ? 'test' : 'package';
   const testsEnabled = loaded.policy.runTests && goal !== 'compile';
   const args = ['-B', ...loaded.policy.mavenArgs];
@@ -337,16 +367,6 @@ export async function buildProject(
     }
   }
 
-  let planId: string | undefined;
-  let drift = false;
-  try {
-    const { checkUpgradePlan } = await import('./upgradePlanFile');
-    const check = checkUpgradePlan(root);
-    planId = check.planId;
-    drift = check.state === 'drift';
-  } catch {
-    // 没有计划：普通构建
-  }
   if (drift) {
     return recordBuild(
       root,

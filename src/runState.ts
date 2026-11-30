@@ -163,18 +163,21 @@ export function beginRun(
   options: { phase?: RunPhase; force?: boolean; actor?: RunActor; scopes?: string[] } = {}
 ): RunState {
   const existing = readRunState(root);
+  const ageMs = existing ? Date.now() - Date.parse(existing.updatedAt) : Infinity;
+  // 活动计划存在时，续跑优先复用 runId/基线，避免隔一段时间就新开 run 把“修复前”清掉
+  const activePlanResume = Boolean(existing?.planId) && ageMs < 12 * 60 * 60_000;
   if (
     !options.force &&
     existing &&
     existing.mode === mode &&
     ['running', 'needs_confirm', 'blocked', 'paused'].includes(existing.status) &&
-    Date.now() - Date.parse(existing.updatedAt) < 30 * 60_000
+    (ageMs < 30 * 60_000 || activePlanResume)
   ) {
     return patchRun(
       root,
       { actor: options.actor ?? currentActor, lastTool: undefined, lastToolError: undefined },
       'run.resumed',
-      { mode }
+      { mode, planId: existing.planId, ageMinutes: Math.round(ageMs / 60_000) }
     ) ?? existing;
   }
   const state: RunState = {

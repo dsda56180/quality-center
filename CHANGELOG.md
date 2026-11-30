@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.30.0
+
+- 新增静态规则族影子分类：`ruleFamilies.ts` 用数据表把 10 个 Top 规则族分到 informational / batch-auto / batch-confirm / manual；`final-report.json` 增加 `ruleFamilies` 与表外 backlog，首轮只 dry-run
+- 规则族批量确认 UX：prompt 要求每族只确认一次；拒绝整族登记 `carryover(manual, target=family:<id>)`，不逐条追问；面板显示族名、数量、处理方式
+- 构建检查点：活动中计划每组自动 `compile`，第 3/6/9 组与全部落盘时 `package`，避免一个 run 反复 package；`chooseBuildGate` 可测试
+- 续跑稳定性：存在活动计划时 30 分钟窗口外也复用 `runId`/基线（12 小时），不因 reload 清掉“修复前”快照
+- 风险到期审计：接受风险必须带 `expiresAt`；过期自动降级 `blocked`，7 天内到期进入条件项
+- 发布就绪度面板补齐规则族与 backlog；`verify:all` 增加规则族/构建检查点断言
+- 文档归档：PROJECT-STATUS 与 OPTIMIZATION-PLAN 追加批次 2/3 实施状态
+
 ## 0.29.0
 
 - `quality_finalize` 增加完成契约：`eligibleRemaining` 大于 0 时拒绝收尾；未传时按未落盘计划项推导，不能把 pending 计划当已完成
