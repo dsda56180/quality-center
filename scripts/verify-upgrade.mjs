@@ -1452,6 +1452,21 @@ async function main() {
     rebasedIndex?.active === true && oldIndex?.active === false && oldIndex?.state === 'superseded',
     JSON.stringify({ old: oldIndex, next: rebasedIndex })
   );
+  fs.rmSync(path.join(rebaseDir, '.quality-center', 'upgrade', rebasePlan.planId, 'superseded.json'), {
+    force: true
+  });
+  const legacyLog = JSON.parse(run(['upgrade', 'log', rebaseDir, '--json']).out);
+  const legacyPlans = legacyLog.index?.plans || [];
+  const legacyActive = legacyPlans.filter((item) => item.active);
+  const legacyOld = legacyPlans.find((item) => item.planId === rebasePlan.planId);
+  check(
+    '旧索引无 superseded 标记时收敛为单一活动计划',
+    legacyActive.length === 1 &&
+      legacyActive[0].planId === rebasedPlan.planId &&
+      legacyOld?.state === 'superseded' &&
+      legacyOld?.supersededBy === rebasedPlan.planId,
+    JSON.stringify({ active: legacyActive.map((item) => item.planId), old: legacyOld })
+  );
   const rebaseNext = JSON.parse(run(['next', rebaseDir, '--json']).out);
   check(
     '面板历史只把新计划标为活动',

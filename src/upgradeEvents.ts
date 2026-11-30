@@ -332,7 +332,7 @@ export function refreshUpgradeIndex(root: string): UpgradeIndex {
         planId,
         createdAt: plan?.createdAt ?? '',
         state,
-        active: !revertedJson && !supersededJson,
+        active: !revertedJson && !supersededJson && Boolean(state === 'pending' || state === 'partial'),
         candidates: candidates.length,
         skipped: Array.isArray(plan?.skipped) ? plan!.skipped!.length : 0,
         eligible: typeof counts?.eligible === 'number' ? counts.eligible : candidates.length,
@@ -355,6 +355,20 @@ export function refreshUpgradeIndex(root: string): UpgradeIndex {
     // 目录还没建起来：返回空索引
   }
   plans.sort((a, b) => (a.createdAt || a.planId).localeCompare(b.createdAt || b.planId));
+
+  // 旧版本没有 superseded 标记：只在索引层做一次收敛，保留最新可推进计划，
+  // 其余 pending/partial 标为已替代；旧 plan.json/steps/事件不动，显式 planId 仍可 log/revert。
+  const legacyActive = plans.filter((plan) => plan.active && (plan.state === 'pending' || plan.state === 'partial'));
+  if (legacyActive.length > 1) {
+    const keeper = legacyActive[legacyActive.length - 1];
+    const supersededAt = new Date().toISOString();
+    for (const plan of legacyActive.slice(0, -1)) {
+      plan.state = 'superseded';
+      plan.active = false;
+      plan.supersededAt = supersededAt;
+      plan.supersededBy = keeper.planId;
+    }
+  }
   const index: UpgradeIndex = {
     schemaVersion: UPGRADE_INDEX_SCHEMA,
     generatedAt: new Date().toISOString(),

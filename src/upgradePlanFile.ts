@@ -10,6 +10,7 @@
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
+import { execFileSync } from 'child_process';
 import { Issue } from './model';
 import {
   applyUpgrade,
@@ -90,6 +91,8 @@ export interface PlanDiffItem {
   line: number;
   old: string;
   new: string;
+  /** 差异所在行的上下文，用来识别父 POM、dependencyManagement 等结构变更 */
+  context?: string;
 }
 
 export interface PlanDiffSummary {
@@ -1307,13 +1310,27 @@ function policyBlockedCandidates(
     }));
 }
 
-/** 解析计划自带的 pom.diff：给 stale/drift 面板一个可读的“差在哪” */
-export function readPlanDiffSummary(root: string, plan: UpgradePlanFile): PlanDiffSummary | undefined {
-  const patchFile = path.join(planRoot(root), plan.planId, 'pom.diff');
-  let patch = '';
-  try {
-    patch = fs.readFileSync(patchFile, 'utf8');
-  } catch {
+/** 高信号差异优先排到前面：结构变更、框架父版本、关键属性，避免前 3 条被普通属性淹没 */
+function diffItemScore(item: PlanDiffItem): number {
+  const text = `${item.context ?? ''}\n${item.old}\n${item.new}`;
+  let score = 0;
+  if (/<dependencyManagement>/i.test(item.new) && !/<\/dependencyManagement>/i.test(item.new)) {
+    score += 6;
+  }
+  if (/spring-boot-starter-parent|<parent>/i.test(text)) {
+    score += 5;
+  }
+  if (/guava/i.test(text)) {
+    score += 4;
+  }
+  if (/<version>/i.test(text) || /\.version>/i.test(text)) {
+    score += 1;
+  }
+  return score;
+}
+
+function parseDiffSummary(patch: string): PlanDiffSummary | undefined {
+  if (!patch.trim()) {
     return undefined;
   }
   const lines = patch.split(/\r?\n/);
@@ -1322,11 +1339,12 @@ export function readPlanDiffSummary(root: string, plan: UpgradePlanFile): PlanDi
   let totalChanges = 0;
   let file = 'pom.xml';
   let oldLine = 0;
-    let pendingRemoved: { line: number; text: string }[] = [];
+  let context = '';
+  let pendingRemoved: { line: number; text: string; context: string }[] = [];
   let inHunk = false;
   const flushRemoved = (): void => {
     for (const removed of pendingRemoved) {
-      items.push({ file, line: removed.line, old: removed.text, new: '' });
+      items.push({ file, line: removed.line, old: removed.text, new: '', context: removed.context });
       totalChanges += 1;
     }
     pendingRemoved = [];
@@ -1356,7 +1374,7 @@ export function readPlanDiffSummary(root: string, plan: UpgradePlanFile): PlanDi
       continue;
     }
     if (line.startsWith('-')) {
-      pendingRemoved.push({ line: oldLine, text: line.slice(1) });
+      pendingRemoved.push({ line: oldLine, text: line.slice(1), context });
       oldLine += 1;
       continue;
     }
@@ -1364,26 +1382,59 @@ export function readPlanDiffSummary(root: string, plan: UpgradePlanFile): PlanDi
       const newText = line.slice(1);
       const removed = pendingRemoved.shift();
       if (removed) {
-        items.push({ file, line: removed.line, old: removed.text, new: newText });
+        items.push({ file, line: removed.line, old: removed.text, new: newText, context: removed.context });
       } else {
-        items.push({ file, line: oldLine, old: '', new: newText });
+        items.push({ file, line: oldLine, old: '', new: newText, context });
       }
       totalChanges += 1;
       continue;
     }
     if (line.startsWith(' ')) {
       flushRemoved();
+      context = line.slice(1);
       oldLine += 1;
     }
   }
   flushRemoved();
+  const ordered = items
+    .map((item, index) => ({ item, index, score: diffItemScore(item) }))
+    .sort((a, b) => b.score - a.score || a.index - b.index)
+    .map((entry) => entry.item);
   return {
     file,
     hunks,
     totalChanges,
-    items: items.slice(0, 8),
+    items: ordered.slice(0, 8),
     truncated: totalChanges > 8
   };
+}
+
+/** 工作区 pom 的真实改动；stale/drift 时它比计划自带的 patch 更能回答“差在哪” */
+function workingTreePomDiff(root: string): string | undefined {
+  try {
+    const out = execFileSync('git', ['-C', root, 'diff', '--unified=3', '--', 'pom.xml'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      windowsHide: true
+    });
+    return out && /^@@ /m.test(out) ? out : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** 解析 pom 差异：优先工作区真实改动，非 git 环境回退到计划自带的 pom.diff */
+export function readPlanDiffSummary(root: string, plan: UpgradePlanFile): PlanDiffSummary | undefined {
+  const actual = workingTreePomDiff(root);
+  if (actual) {
+    return parseDiffSummary(actual);
+  }
+  const patchFile = path.join(planRoot(root), plan.planId, 'pom.diff');
+  try {
+    return parseDiffSummary(fs.readFileSync(patchFile, 'utf8'));
+  } catch {
+    return undefined;
+  }
 }
 
 /** 统一计数口径：可执行只算当前真能落盘的候选，skipped 与策略阻断都计入 blocked */
