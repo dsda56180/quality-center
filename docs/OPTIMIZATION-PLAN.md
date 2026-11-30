@@ -446,3 +446,17 @@
 - 全部新能力必须有 `verify:upgrade` / `verify:panel` 断言，不接受“只在面板上看一眼”；
 - T16 落地前，0 落盘场景继续走 0.31.0 的 `stale → 重新生成计划`；
 - 批次 4 完成后，`PROJECT-STATUS.md` 的“计划与策略边界”一节应只剩活动计划一行，不再列 17 份。
+
+## 14. 0.31.1 实现收口（2026-11-30）
+
+| ID | 任务 | 状态 | 落地 |
+| --- | --- | --- | --- |
+| T07b | 规则族决定持久化 | 完成 | `quality_rule_family` + `.quality-center/rule-family-decisions.json`；accepted/rejected/manual 不再只靠 prompt |
+| T01b | 可执行项账本 | 完成 | `completion` 逐项列出计划/规则族/backlog/密钥/策略；`eligibleRemaining=max(声明, 计划剩余, 未决定族)` |
+| T03b | 授权范围覆盖 | 完成 | `scopeCoverage` 四态；未进阶段的授权范围只作条件项，不冒充完成 |
+| T10b | 项目级发布策略 | 完成 | `.quality-center/release-policy.json`；`integrate` 生成默认；测试门槛不再硬编码 10 |
+| T12b | 风险 append-only 审计 | 完成 | `.quality-center/risk-audit.jsonl` 记录 accepted/renewed/revoked；快照仍在 `accepted-risks.json` |
+| T11b | 收尾/发布语义拆分 | 完成 | `status=completed` 只表示本轮收尾；新增 `runClosed/releaseReady`，面板分开显示 |
+| T08b | 构建计数修正 | 完成 | `packageBuilds` 只计 `ok && gate=package`；apply 阶段 compile 后扫 Trivy 返回 `freshnessWarning` |
+
+验收结果：`npm run verify:all` 161 通过；`quality-center-0.31.1.vsix` 已打包并安装到 Trae CN。仍未完成：Redis `R-REDIS-SERIALIZER-01` 仍 P0/pending，验证项目未提交；批次 4 T14–T18 未开始。

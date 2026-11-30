@@ -1,8 +1,8 @@
 # Quality Center 项目现状归档
 
 > 快照日期：2026-11-30
-> 插件版本：0.31.0
-> 主分支提交：`eef71af`（`main` 已推送 GitHub）
+> 插件版本：0.31.1
+> 主分支提交：`a4ea3c0`（`main` 已推送 GitHub）
 > 用途：本文件是“系统当前状况”的唯一归档入口。后续每次优化、发版、验证结论变化，都在文末“变更记录”追加条目，不覆盖历史快照。
 
 ## 1. 结论摘要
@@ -18,13 +18,13 @@
 
 | 项目 | 当前值 | 证据 |
 | --- | --- | --- |
-| 版本 | `0.31.0` | `package.json` |
+| 版本 | `0.31.1` | `package.json` |
 | 主分支 | `main` | `git branch --show-current` |
-| 最新提交 | `eef71af feat: 计划 stale 状态与扫描输入复用（0.31.0）` | `git log -1` |
+| 最新提交 | `a4ea3c0 feat: 规则族决定持久化、可执行项账本与发布策略（0.31.1）` | `git log -1` |
 | 远端 | `https://github.com/dsda56180/quality-center.git` | `git remote -v` |
-| 验证 | `npm run verify:all` 全绿；`verify:upgrade` 155 项 | 0.31.0 收尾记录 |
-| 本机安装 | Trae 扩展目录未检出 `dsda56180.quality-center*`；0.31.0 未安装 | `~/.trae/extensions` 实测 |
-| 发版产物 | 未生成（`quality-center-0.31.0.vsix` 待打包） | 仓库根目录 |
+| 验证 | `npm run verify:all` 全绿；`verify:upgrade` 161 项 | 0.31.1 收尾记录 |
+| 本机安装 | Trae CN 已安装 `dsda56180.quality-center@0.31.1`（安装脚本已执行，重启后生效） | 安装日志 |
+| 发版产物 | `quality-center-0.31.1.vsix`（14.64 MB，209 files） | 仓库根目录 |
 
 ### 2.1 已完成的流程能力
 
@@ -222,6 +222,18 @@ SpotBugs 结构：
 - 仍未解决：17 个计划的归属、进度分母、差异呈现、复用可见性、过期后的意图保留（见 4.6，已立项批次 4：T14–T18）。
 - 快照时插件仓库工作区另有**未提交的并行在研改动**（`finalize.ts` 约 286 行变动，含 completion/scopeCoverage；新增 `releasePolicy.ts`、`ruleFamilyState.ts`；另涉及 `agentPrompt.ts`、`ruleFamilies.ts`、`runState.ts`、`check-runstate.cjs` 等，合计约 +490/−21）。这些改动不属于本快照、未提交、未验收，本文件不据此调整结论。
 
+### 6.3 0.31.1 收口（2026-11-30）
+
+- 上述“未提交并行改动”已在 0.31.1 完成并提交 `a4ea3c0`，不再是工作区悬空改动。
+- 规则族决定持久化：`quality_rule_family` 写 `.quality-center/rule-family-decisions.json`；未决定族仍计入可执行项，`rejected/manual` 后才转人工，`finalize` 不能绕过。
+- 可执行项账本：`completion` 逐项列出计划剩余、规则族、backlog、密钥和策略阻断；`eligibleRemaining = max(AI 声明, 计划剩余, 未决定规则族)`。
+- 授权范围覆盖：`scopeCoverage` 区分 `covered/not-run/manual/blocked`；授权 static/code/secrets 但未进阶段的，只作条件项，不冒充完成。
+- 发布策略：`.quality-center/release-policy.json` 取代硬编码 10 个用例门槛，`integrate` 会生成默认文件。
+- 风险审计：新增 append-only `risk-audit.jsonl`；`status=completed` 只表示本轮收尾，另给 `runClosed/releaseReady`，面板分开显示。
+- 构建计数：失败 package 不占成功配额；apply 阶段 compile 后扫 Trivy 会提示可能读旧 jar。
+- 验证：`npm run verify:all` 161 通过；`quality-center-0.31.1.vsix` 已打包并安装到 Trae CN，重启/Reload 后生效。
+- 仍未关闭：Redis 序列化器 `R-REDIS-SERIALIZER-01` 仍为 P0/pending；验证项目 52 个文件未提交；批次 4 T14–T18 仍未开始。
+
 ## 7. 归档规则
 
 - 本文件只记录“已经发生的事实、验证数据、当前缺口、未决项”，不写未实现的承诺。
@@ -238,3 +250,4 @@ SpotBugs 结构：
 | 2026-11-30 | `0.30.0` / `457805f` | 实现 T06–T12：规则族影子分类、族级确认、构建检查点、续跑复用、测试门禁、就绪度面板、风险到期降级 | `npm run verify:all` 142 通过；Redis 验证项目仍未提交 |
 | 2026-11-30 | `0.30.1` / `8f1a494` | 补 T08 上限：`packageBuilds` 计数，活动计划达到 4 次 package 后改 compile，收尾最多第 5 次 | `npm run verify:all` 142 通过；新增触顶断言 |
 | 2026-11-30 | `0.31.0` / `eef71af` | 计划 `stale`/`drift` 分层；`ScanResult`/`issues.json` 记录 `inputs`，启动只在 pom/HEAD/工作区变化时重扫；CLI/MCP/next/面板同步；批次 4（T14–T18）立项 | `npm run verify:all` 155 通过；验证项目由 drift 阻塞变 stale（基线 `19bc9a…` vs 当前 `5905fa…`） |
+| 2026-11-30 | `0.31.1` / `a4ea3c0` | 规则族决定持久化、可执行项账本、授权范围覆盖、项目级发布策略、风险 append-only 审计、`runClosed/releaseReady` 语义拆分、失败 package 不计数 | `npm run verify:all` 161 通过；VSIX 打包并安装到 Trae CN |
