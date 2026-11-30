@@ -1508,7 +1508,7 @@ export function checkUpgradePlan(root: string, planId?: string): CheckPlanResult
         ok: false,
         planId: plan.planId,
         state: 'stale',
-        message: '计划生成后 pom 被改过（0 项落盘），计划已过期：重新生成计划即可',
+        message: '计划生成后 pom 被改过（0 项落盘）：当前 pom 比计划新，计划已过期',
         expectedHash: plan.pomHash,
         actualHash,
         appliedCount: 0,

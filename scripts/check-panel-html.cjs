@@ -6,6 +6,8 @@ const chooseBranch = h.slice(h.indexOf("key === 'chooseUpgrade'"), h.indexOf("} 
 const provider = fs.readFileSync(path.join(__dirname, '..', 'src', 'panel', 'QualityViewProvider.ts'), 'utf8');
 const finalize = fs.readFileSync(path.join(__dirname, '..', 'src', 'finalize.ts'), 'utf8');
 const extension = fs.readFileSync(path.join(__dirname, '..', 'src', 'extension.ts'), 'utf8');
+const nextAction = fs.readFileSync(path.join(__dirname, '..', 'src', 'nextAction.ts'), 'utf8');
+const planFile = fs.readFileSync(path.join(__dirname, '..', 'src', 'upgradePlanFile.ts'), 'utf8');
 const checks = {
   aiBusy: h.includes('body.ai-busy'),
   aiStatus: h.includes('id="aistatus"'),
@@ -199,6 +201,10 @@ const checks = {
     h.includes('!hubMode && !planUnusable && hasData && scopeBar'),
   staleAiBlocked: !provider.includes('交给 AI 前升级计划') &&
     provider.includes('当前升级计划已过期，不能直接交给 AI 处理'),
+  staleExplainsNoRollback: nextAction.includes('当前 pom 比计划新，且计划尚未落盘') &&
+    nextAction.includes('会丢掉你之后的修改') &&
+    planFile.includes('当前 pom 比计划新，计划已过期') &&
+    !nextAction.includes('不要回滚已验收的 pom'),
   staleAiAnalysis: provider.includes('copyStalePlanAnalysis') &&
     provider.includes("rebasePlanId=' + check.planId") && provider.includes('绝不要 apply 旧计划')
 };
