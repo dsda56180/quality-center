@@ -225,7 +225,7 @@
 
 ### 5.5 当前结论
 
-- Redis 序列化器切换在完成 5.4 前，状态必须是 `P0 / pending`，不能标记“已修复”。
+- Redis 序列化器切换在用户接受前，状态必须是 `P0 / pending`，不能标记“已修复”；接受后转为 `accepted`，仍需保留到期日与复评路径。
 - 验证项目中的未提交改动不得直接提交上线；先决定 A/B/C，再执行对应动作。
 
 ## 6. 静态缺陷治理
@@ -459,7 +459,7 @@
 | T11b | 收尾/发布语义拆分 | 完成 | `status=completed` 只表示本轮收尾；新增 `runClosed/releaseReady`，面板分开显示 |
 | T08b | 构建计数修正 | 部分完成 | `packageBuilds` 只计 `ok && gate=package`；显式 `only=trivy` 时给 freshnessWarning，全量扫描待 T23 |
 
-验收结果：`npm run verify:all` 161 通过；`quality-center-0.31.1.vsix` 已打包并安装到 Trae CN。仍未完成：Redis `R-REDIS-SERIALIZER-01` 仍 P0/pending，验证项目未提交；批次 4 T14–T18 未开始。
+验收结果：`npm run verify:all` 161 通过；`quality-center-0.31.1.vsix` 已打包并安装到 Trae CN。当时仍未完成：Redis `R-REDIS-SERIALIZER-01` 为 P0/pending（后由 `2e33f90` 按方案 A 接受），验证项目未提交；批次 4 T14–T18 未开始（后由 §15.2.6 一次性登记）。
 
 ## 15. 批次 5：执行闭环与策略生效（T19–T23）
 
@@ -482,12 +482,12 @@
 
 | ID | 认领人 | 状态 | 独占文件 | 说明 |
 | --- | --- | --- | --- | --- |
-| T19 | 会话 A（MainAgent） | 已完成（0.31.2 / `8865f4e`） | `src/runState.ts`、`src/nextAction.ts`、`src/status.ts`、`src/panel/QualityViewProvider.ts`、`src/panel/html.ts`、`scripts/check-runstate.cjs` | 运行续跑守门：`closedAt` 收尾标记、`needsContinue`/`continueHint`、`unfinished` 状态、面板「继续本轮」；空闲任意时长都复用 runId 与基线 |
-| T20 | 并行会话（B 轨） | 已完成（`cd3c7fd`） | `src/finalize.ts`、`src/releasePolicy.ts`、`scripts/verify-upgrade.mjs` | 发布策略 `requireTests`/`maxManualItems` 全字段生效 |
-| T21 | 并行会话（A 轨） | 已完成（`68f6ae2`） | `src/finalize.ts`、`scripts/verify-upgrade.mjs` | 账本与范围一致性：`completion` 逐项求和、`counts` 同源、`consolidation` 纳入范围覆盖、计划分母排除阻断项 |
-| T22 | 会话 A（MainAgent） | 已完成（0.31.3 / `4e4d9b5`） | `src/ruleFamilies.ts`（新增只读查询）、`src/ruleFamilyState.ts`、`src/mcp.ts`、`scripts/check-rule-families.cjs` | 规则族写入校验：只接受当前规则表中存在的 familyId，未知 ID 不落盘并返回 isError |
-| T23 | 会话 A（MainAgent） | 已完成（0.31.4 / `3ea994e`） | `src/mcp.ts`、`src/scanFreshness.ts`、`scripts/check-scan-freshness.cjs` | 扫描新鲜度与验收证据：全量扫描也检查 build gate，compile 后 Trivy 结果不可作 CVE 验收 |
-| T04 | 会话 A（MainAgent，用户选 A） | 已完成（A 暂不切换，2026-11-30） | 验证项目（外部仓）、`docs/risk-cards/R-REDIS-SERIALIZER-01.md` | 用户 2026-11-30 选择 A：保留 FastJson2、不上线、不混部；风险卡与验证项目 `accepted-risks.json` 已写入签字/时间/缓解/到期（2027-02-28） |
+| T19 | 外部执行体（仓库登记名：会话 A / MainAgent） | 已完成（0.31.2 / `8865f4e`） | `src/runState.ts`、`src/nextAction.ts`、`src/status.ts`、`src/panel/QualityViewProvider.ts`、`src/panel/html.ts`、`scripts/check-runstate.cjs` | 运行续跑守门：`closedAt` 收尾标记、`needsContinue`/`continueHint`、`unfinished` 状态、面板「继续本轮」；空闲任意时长都复用 runId 与基线 |
+| T20 | 本会话（B 轨） | 已完成（`cd3c7fd`） | `src/finalize.ts`、`src/releasePolicy.ts`、`scripts/verify-upgrade.mjs` | 发布策略 `requireTests`/`maxManualItems` 全字段生效 |
+| T21 | 本会话（A 轨） | 已完成（`68f6ae2`） | `src/finalize.ts`、`scripts/verify-upgrade.mjs` | 账本与范围一致性：`completion` 逐项求和、`counts` 同源、`consolidation` 纳入范围覆盖、计划分母排除阻断项 |
+| T22 | 外部执行体（仓库登记名：会话 A / MainAgent） | 已完成（0.31.3 / `4e4d9b5`） | `src/ruleFamilies.ts`（新增只读查询）、`src/ruleFamilyState.ts`、`src/mcp.ts`、`scripts/check-rule-families.cjs` | 规则族写入校验：只接受当前规则表中存在的 familyId，未知 ID 不落盘并返回 isError |
+| T23 | 本会话（MainAgent） | 已完成（0.31.4 / `3ea994e`） | `src/mcp.ts`、`src/scanFreshness.ts`、`scripts/check-scan-freshness.cjs` | 扫描新鲜度与验收证据：全量扫描也检查 build gate，compile 后 Trivy 结果不可作 CVE 验收 |
+| T04 | 外部执行体（仓库登记名：会话 A / MainAgent，用户选 A） | 已完成（A 暂不切换，2026-11-30） | 验证项目（外部仓）、`docs/risk-cards/R-REDIS-SERIALIZER-01.md` | 用户 2026-11-30 选择 A：保留 FastJson2、不上线、不混部；风险卡与验证项目 `accepted-risks.json` 已写入签字/时间/缓解/到期（2027-02-28） |
 
 > 认领只表示文件所有权；合并顺序仍按 15.3。每个任务完成时更新本表状态，波次结束后再统一归档 `PROJECT-STATUS.md`。
 
@@ -503,7 +503,7 @@
 - 交付：`requireTests=false` 时不再追加“测试未实际执行”条件；已执行测试仍受 `minExecutedTests` 约束。`maxManualItems` 改为按 `completion.manual` 判定，超出阈值进入 `conditional`，不再只看 `reportOnlyTotal`。
 - 验证：`verify:upgrade` 新增 `requireTests=false + maxManualItems` 策略矩阵；默认策略仍是 `minExecutedTests=10/requireTests=true/maxManualItems=0`，旧项目行为不变。
 - 复核发现（已转 T21）：T20 让 `maxManualItems` 开始消费 `completion.manual`，但当时 `counts.manual` 仍来自 `reportOnlyTotal + secrets`，两者会在规则族人工项或依赖收敛项存在时不一致；T21 统一为同一账本。
-- 仍未关闭：T04 Redis P0 待用户三选一。
+- 仍未关闭：无；T04 已由 `2e33f90` 按用户选择 A 收口（见 15.2.6）。
 
 #### 15.2.3 T21 落地记录（0.31.3，`68f6ae2`）
 
@@ -532,6 +532,27 @@
 3. **共享文件登记**：`src/finalize.ts`、`src/mcp.ts`、`src/nextAction.ts`、`src/panel/html.ts`、`src/panel/QualityViewProvider.ts`、`scripts/verify-upgrade.mjs`。任何并行波次中，这些文件在同一时刻只能由一个任务持有。
 4. **外部仓不占插件锁**：T04 只在 `nfdh-sms-backend-qcverify-20261125-v3` 工作，可与 P1 的 A/B 轨并行；但其结论要回写风险卡后才能进入发布评审。
 5. **文档与 AOCI 最后合并**：每个波次所有代码合并、`verify:all` 通过后，统一更新 `PROJECT-STATUS.md`/`OPTIMIZATION-PLAN.md` 与 AOCI，不在并行任务里各自改同一份归档。
+
+#### 15.2.6 执行体归属与当前阶段统一认领（2026-11-30）
+
+**已确认的外部执行体**
+
+- 登记基础：`15.2.0` 表中登记为「会话 A（MainAgent，用户选 A）」的 T19/T22/T04；没有独立 lease 文件，仓库文档就是唯一登记依据。
+- 证据链：`8865f4e`（T19）、`4e4d9b5`（T22 文档/0.31.3）、`2e33f90`（T04 方案 A 接受）；`git reflog` 显示三笔都在当前工作副本直接 commit。云主机没有本仓库，`quality-center-wt-upgrade` 干净且停在 `401480a`，因此只能确认是**另一个执行会话**，不能从仓库证明是独立物理机。
+- 已完成范围：T19、T22、T04。T04 为方案 A：风险卡与验证项目 `accepted-risks.json` 的 `acceptedBy=daisd`、`acceptedAt=2026-11-30T05:35:00Z`、`expiresAt=2027-02-28` 一致。
+- 未登记范围：批次 4 的 T14–T18 没有分支、没有未提交文件、没有测试记录；不得由外部执行体先行占用。
+
+**本会话当前阶段统一认领（一次标全，不逐项补登）**
+
+| 阶段 | 任务 | 归属 | 状态 | 独占范围 | 执行顺序 |
+| --- | --- | --- | --- | --- | --- |
+| 批次 4 | T17 可执行分母 | 本会话（DESKTOP-41JUMD6） | 已统一认领，未开始 | `src/upgradePlanFile.ts`、`src/nextAction.ts`、`src/status.ts`、`src/panel/html.ts` | 第 1 |
+| 批次 4 | T15 计划 diff 摘要 | 本会话（DESKTOP-41JUMD6） | 已统一认领，未开始 | `src/upgradePlanFile.ts`、`src/nextAction.ts`、`src/panel/html.ts` | 第 2 |
+| 批次 4 | T16 计划 rebase | 本会话（DESKTOP-41JUMD6） | 已统一认领，未开始 | `src/cli.ts`、`src/mcp.ts`、`src/upgradePlanFile.ts` | 第 3（与 T18 并行） |
+| 批次 4 | T18 复用可见化 | 本会话（DESKTOP-41JUMD6） | 已统一认领，未开始 | `src/scanInputs.ts`、`src/panel/QualityViewProvider.ts`、`src/panel/html.ts` | 第 3（与 T16 并行） |
+| 批次 4 | T14 计划生命周期 | 本会话（DESKTOP-41JUMD6） | 已统一认领，未开始 | `src/upgradePlanFile.ts`、`src/panel/html.ts` | 第 4（依赖 T16） |
+
+> 本阶段所有权在开工前一次性登记，避免“做一项标一项”被其他执行体插入。批次 4 全部任务由本会话持有；外部执行体已完成 T19/T22/T04，不再持有插件仓库或批次 4 的任何文件。若外部执行体要改批次 4，必须先在本表显式改归属并释放对应文件，不能在未登记状态下直接提交。
 
 ### 15.3 波次与串并行编排
 

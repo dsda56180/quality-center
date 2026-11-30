@@ -10,10 +10,10 @@
 - 插件已经具备“计划 → 执行 → 构建 → 收尾 → 报告”的主流程，并在 0.28.14–0.28.21 补上了策略选择、上一轮复盘、carryover、静态阶段硬门禁。
 - 0.29.0 之前存在三个结构性缺口：**没有完成契约**（AI 不知道何时可以真正停）、**没有风险披露门禁**（高风险改动只给一句备注）、**没有发布就绪度**（用户只看到“还剩多少条”，不知道能不能上线）。
 - 真实项目验证结果：三轮扫描 543 → 506 → 495，净减少仅 48；单 run 约 2 小时 52 分，生成 6 个计划、3 次回滚、62 次工具调用（10 次失败）、18 次构建。
-- 当前真实项目存在一个未提交的 Redis 序列化器切换，属于 P0 高风险改动；现有报告仍标“构建成功”，没有风险登记，不能作为上线依据。
+- 当前真实项目存在一个未提交的 Redis 序列化器切换；用户已选择方案 A（暂不切换），该改动不采纳、不上线，风险按 accepted 记录到 2027-02-28，不能作为上线依据。
 - 0.29.0–0.31.1 已关闭上述三个缺口（完成契约、P0 风险门禁、三级就绪度），并落地规则族/构建检查点/续跑/测试与风险到期；0.31.0 把计划过期与扫描过期拆开；0.31.1 再把规则族决定、可执行项账本、授权范围覆盖与发布策略落盘。
 - 0.31.2–0.31.4 把批次 5 收口：T19 运行续跑守门（未 finalize 不显示完成、空闲复用 runId/基线）、T20 发布策略全字段生效、T21 账本/计数/范围覆盖同源、T22 规则族未知 ID 拒绝落盘、T23 全量扫描的 compile/Trivy 新鲜度标记。
-- 当前仍未解决：**可读性**——17 个计划没有归属、进度分母把 skipped 算进去、差异只有哈希、复用不可见（批次 4：T14–T18）；**证据闭环**——T23 已返回 `cveEvidenceValid`，但 `finalize` 尚未消费，stale Trivy 仍可能被当作 CVE 验收证据；Redis P0 是独立发布门禁，需用户三选一，不随批次 4/5 自动关闭。
+- 当前仍未解决：**可读性**——17 个计划没有归属、进度分母把 skipped 算进去、差异只有哈希、复用不可见（批次 4：T14–T18，已由本会话一次性登记）；**证据闭环**——T23 已返回 `cveEvidenceValid`，但 `finalize` 尚未消费，stale Trivy 仍可能被当作 CVE 验收证据；Redis P0 已按用户选择 A 接受（`accepted`，到期 2027-02-28），不再等待三选一，但验证项目仍有 59 个文件未提交、未上线，不能标“已修复”。
 
 ## 2. 插件侧现状
 
@@ -207,7 +207,7 @@ SpotBugs 结构：
 
 1. 风险披露做成插件强制门禁，还是只在 AI 输出层加强提示。
 2. 规则分类是否先跑影子模式，再决定哪些规则族可自动批量处理。
-3. Redis 序列化器切换选择哪条路径：暂不切换 / 停机全量清缓存 / 双读兼容。
+3. Redis 序列化器切换选择哪条路径：暂不切换 / 停机全量清缓存 / 双读兼容——已由 6.7 选择“暂不切换”（方案 A），2027-02-28 前复评 B/C。
 4. `accepted-risks.json` 的字段、到期机制和审批人如何落地。
 5. 发布就绪度是否采用 P0/P1/P2 + 三级状态，而不是百分制。
 6. 旧计划只标 `superseded` 并折叠，还是按时间线自动归档（不删除、保留 steps/events）。
@@ -216,7 +216,7 @@ SpotBugs 结构：
 
 ### 6.1 本轮实现后的状态（2026-11-30，0.30.1）
 
-上述 1、3、4、5 已落地：`quality_finalize` 现在强制 `eligibleRemaining=0`、P0 风险接受门禁、`accepted-risks.json` 审计文件和三级 `readiness`；`final-report` 已包含五类计数、规则族、风险卡和发布就绪度，不再以“下一步”结尾。批次 2/3 也已落地：静态规则族影子分类、族级确认、构建检查点、活动计划续跑复用 runId/基线、测试覆盖门禁、风险到期降级。Redis 序列化器风险卡已归档，但验证项目中的改动仍未提交，状态仍为 **P0 / pending**，不能当作“已修复”。
+上述 1、3、4、5 已落地：`quality_finalize` 现在强制 `eligibleRemaining=0`、P0 风险接受门禁、`accepted-risks.json` 审计文件和三级 `readiness`；`final-report` 已包含五类计数、规则族、风险卡和发布就绪度，不再以“下一步”结尾。批次 2/3 也已落地：静态规则族影子分类、族级确认、构建检查点、活动计划续跑复用 runId/基线、测试覆盖门禁、风险到期降级。Redis 序列化器风险卡已归档，但验证项目中的改动仍未提交；本节为历史结论，T04 已在 2026-11-30 按用户选择 A 转为 accepted（见 6.7），但不能当作“已修复”。
 
 ### 6.2 0.31.0 之后的状态
 
@@ -235,7 +235,7 @@ SpotBugs 结构：
 - 风险审计：新增 append-only `risk-audit.jsonl`；`status=completed` 只表示本轮收尾，另给 `runClosed/releaseReady`，面板分开显示。
 - 构建计数：失败 package 不占成功配额；apply 阶段 compile 后扫 Trivy 会提示可能读旧 jar。
 - 验证：`npm run verify:all` 161 通过；`quality-center-0.31.1.vsix` 已打包并安装到 Trae CN，重启/Reload 后生效。
-- 仍未关闭：Redis 序列化器 `R-REDIS-SERIALIZER-01` 仍为 P0/pending；验证项目 52 个文件未提交；批次 4 T14–T18 仍未开始。
+- 仍未关闭：Redis 序列化器 `R-REDIS-SERIALIZER-01` 当时为 P0/pending（已由 6.7 转为 accepted A）；验证项目 52 个文件未提交；批次 4 T14–T18 当时未开始（现已由 §15.2.6 一次性登记）。
 - 0.31.1 复查新增缺口：`mustContinue/mustFinalize` 没有消费方，模型仍可绕过 finalize 直接停；`release-policy.json` 的 `requireTests`/`maxManualItems` 只解析未生效；`completion` 人工项与 `counts.manual` 缺对账；`scopeCoverage` 未覆盖 consolidation；`quality_rule_family` 未校验未知 familyId；全量扫描缺少旧 jar 新鲜度提示。
 - 任务清单已更新：批次 5（T19–T23）优先，批次 4 顺延；并行按文件所有权分轨，详见 `docs/OPTIMIZATION-PLAN.md` 第 15 节。
 
@@ -248,7 +248,7 @@ SpotBugs 结构：
 - 面板消息栏新增「本轮未收尾 · 空闲 N 分钟」与「继续本轮」按钮，`continueRun()` 复用 runId 与基线并刷新活动时间；收尾后点击只提示已收尾。
 - 顺带修正 `newRunId()` 的秒级+pid 冲突：收尾后立刻继续或并发开轮会撞同一 runId，现加 4 位随机后缀。
 - 验证：`verify:runstate` 新增 5 项断言（未收尾、空闲提示、空闲复用、收尾关闭、收尾后新 run）；`verify:all` 在无并行在研改动时全绿。
-- 仍未关闭：T04 Redis P0 仍 pending；T21–T23 与批次 4 未开始；T20 已由并行会话提交 `cd3c7fd`。
+- 仍未关闭：T04 Redis P0 当时 pending（已由 6.7 转为 accepted A）；T21–T23 与批次 4 当时未开始（T21/T23 见 6.6，批次 4 见 §15.2.6）；T20 已由本会话提交 `cd3c7fd`。
 
 ### 6.5 0.31.3 状态（T22 规则族写入校验，2026-11-30）
 
@@ -264,15 +264,22 @@ SpotBugs 结构：
 - T21：`completion.eligibleRemaining` 改为逐项求和，AI 额外声明项落为 `declared-eligible`；计划分母排除 `plan.blocked`；`counts.manual` 与 `completion.manual` 同源；`scopeCoverage` 增加 `consolidation`，重复依赖建议计入人工项。
 - T23：`quality_scan` 用 `scanFreshness()` 判断最近构建 gate；全量扫描（`only` 缺省或空数组）和 `only=['trivy']` 在 `compile` 后都返回 `cveEvidenceValid=false` + `freshnessWarning`，不能作为 CVE 验收证据；非 Trivy、`package`、无构建记录不误报。
 - 验证：`verify:freshness` 6 项断言；`verify:upgrade` 164 通过；`npm run verify:all` 全绿。
-- 仍未关闭：批次 4 T14–T18；`finalize` 尚未消费 `cveEvidenceValid`（stale Trivy 仍可能被当作验收证据）；T04 Redis P0 待用户选 A/B/C。
+- 仍未关闭：批次 4 T14–T18（已由本会话一次性登记）；`finalize` 尚未消费 `cveEvidenceValid`（stale Trivy 仍可能被当作验收证据）。T04 已按用户选择 A 收口，见 6.7，不再列为待决。
 
-### 6.6 T04 收口（Redis 序列化器，用户选 A，2026-11-30）
+### 6.7 T04 收口（Redis 序列化器，用户选 A，2026-11-30）
 
 - 用户选择 **A 暂不切换**：保留 `FastJson2JsonRedisSerializer`，序列化器改动不上线、不混部、不清缓存；CVE 仍计入扫描，不标“已修复”。
 - `docs/risk-cards/R-REDIS-SERIALIZER-01.md` 状态改为 `P0 / accepted`，写入 `acceptedBy=daisd`、`acceptedAt=2026-11-30T05:35:00Z`、缓解措施、到期 `2027-02-28`。
 - 验证项目 `.quality-center/accepted-risks.json` 写入同一份接受记录（`risks[]` 结构，含 title/change/evidence/impact/failureMode/options/recommended/rollback/verification），供 `quality_finalize` 合并，不再返回 P0 pending 阻塞。
 - 到期动作：2027-02-28 前复评 B（停机清缓存）/C（双读兼容）；续期必须重新签字并更新 acceptedAt/expiresAt。
 - 验证项目仍有 59 个文件未提交，本记录不改代码、不提交业务改动。
+
+### 6.8 执行体归属与批次 4 统一登记（2026-11-30）
+
+- 外部执行体（仓库登记名「会话 A / MainAgent」）已完成 T19（`8865f4e`）、T22 文档/0.31.3（`4e4d9b5`）、T04 方案 A（`2e33f90`）；`git reflog` 显示均为当前工作副本本地 commit。
+- 云主机没有本仓库，`quality-center-wt-upgrade` 干净且停在 `401480a`；因此可确认是另一个执行会话，但无法从仓库证据证明是独立物理机。
+- 本会话已按“进入阶段一次标全”的规则，在 `OPTIMIZATION-PLAN.md` §15.2.6 一次性登记批次 4 的 T17 → T15 →（T16 ∥ T18）→ T14 全部五项；不再逐项补登。
+- 外部执行体未持有批次 4 的任何文件或分支；若需接手，必须先在该表显式改归属并释放对应文件。
 
 ## 7. 归档规则
 
