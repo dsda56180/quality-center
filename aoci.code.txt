@@ -5,10 +5,10 @@
 .gitignore[FC5T]: F:忽略构建产物、打包件与运行时扫描输出 | R:- | A:- | S:.quality-center/ 整体忽略，报告与基线都不进版本库；*.vsix 也忽略，发布件只由 CI 生成
 .vscodeignore[FV5T]: F:定义 VSIX 打包时排除的源码、夹具与文档目录 | R:code:package.json | A:- | S:!node_modules/@ast-grep/** 反向放行内置 ast-grep 二进制；src/** 被排除，运行时代码只能来自编译产物，不能读 TS 源码
 AGENTS.md[SG8S]: F:说明 AOCI 认知层在本仓库的接入方式与模型创作约束 | R:code:aoci.txt,code:aoci.meta.txt,code:aoci.code.txt | A:aoci_rules,aoci_overview,aoci_maintain,aoci_update_entry | S:aoci:begin 与 aoci:end 之间由 aoci 生成，改写须保留区块标记否则下一轮被覆盖；索引语义只能由模型读源码后创作，路径与规则不得直接生成语义
-CHANGELOG.md[SV6L]: F:按版本倒序记录主扩展的行为变更与缺陷修复 | R:code:package.json | A:- | S:-
+CHANGELOG.md[SV6L]: F:按版本倒序记录扩展行为变更、缺陷修复与发布门禁口径，供升级前核对。 | R:code:package.json | A:- | S:-
 LICENSE[SZ3T]: F:MIT 许可证全文，版权人为 dongxin | R:- | A:- | S:-
 README.md[SG8L]: F:面向用户说明六类检查能力、安装方式与全部配置项默认值 | R:code:package.json,code:docs/RULES.md,code:docs/OPTIMIZATION-PLAN.md | A:qualityCenter.astgrep.enabled,qualityCenter.rules.mute,qualityCenter.exportForAgent | S:gitleaks、trivy、mvn 需用户自装，插件只在缺失时提示并给一键安装；配置默认值必须与 package.json 的 contributes 同步修改
-package.json[FV8M]: F:VS Code 扩展清单，声明版本、激活事件、视图容器、命令与全部 qualityCenter 配置项 | R:code:src/extension.ts,code:README.md | A:qualityCenter.main,contributes.configuration,engines.vscode | S:main 指向 out/extension.js，必须先编译再打包；新增配置项要在 package.json 与 README 两处同步；版本号是发版脚本的唯一起点
+package.json[FV8M]: F:VS Code 扩展清单，声明版本、激活事件、视图容器、命令与全部 qualityCenter 配置项。 | R:code:src/extension.ts,code:README.md | A:qualityCenter.main,contributes.configuration,engines.vscode | S:main 指向 out/extension.js，须先编译再打包；新增配置项要在 package.json 与 README 两处同步；版本号是发版脚本的唯一起点。
 tsconfig.json[FV5T]: F:TypeScript 编译配置，源码在 src、产物固定输出到 out | R:code:package.json | A:outDir,rootDir,strict | S:产物目录固定 out，扩展 main 与 CLI、MCP 入口都依赖这个路径，改目录会同时断掉打包与安装
 
 ===/<repository>/.github/workflows/===
@@ -16,8 +16,8 @@ publish-idea-plugin.yml[OV6T]: F:确定版本号后把 IDEA 插件发布到 JetB
 publish.yml[OV7T]: F:编译打包 VSIX 并发布到 Open VSX，同时附加到 GitHub Release | R:code:package.json | A:npm run package,ovsx publish,softprops/action-gh-release | S:idea- 开头的 tag 被排除，避免与 IDEA 插件发布重复；打包时把 ASTGREP_NPM_REGISTRY 固定为官方源
 
 ===/<repository>/docs/===
-OPTIMIZATION-PLAN.md[SQ7M]: F:定义修复工作的完成契约、风险接受门禁、静态治理与发布就绪度口径 | R:code:docs/PROJECT-STATUS.md,code:docs/RULES.md | A:final-report.json,终态桶,风险卡 | S:本文只是计划口径，现状以 PROJECT-STATUS 为准；批次与建议版本绑定，0.29.0 做完成契约、0.29.1 做构建效率、0.30.0 做就绪度展示
-PROJECT-STATUS.md[SQ7S]: F:归档插件现状、真实验证快照与核心缺口，作为计划的实施基线 | R:code:docs/OPTIMIZATION-PLAN.md | A:- | S:只记录已验证事实，推测与未复现项一律进未决事项；每次变更需在变更记录追加日期与结论
+OPTIMIZATION-PLAN.md[SQ7M]: F:定义完成契约、风险接受门禁、静态治理与三级发布就绪度，并记录批次状态和决策。 | R:code:docs/PROJECT-STATUS.md,code:docs/risk-cards/R-REDIS-SERIALIZER-01.md | A:T01-T05,eligibleRemaining,readiness | S:本文件是方案与决策记录，现状与实施证据以 PROJECT-STATUS 为准；0.29.0 已完成批次1，T04 风险卡仍 pending，批次2/3未完成。
+PROJECT-STATUS.md[SQ7S]: F:归档插件现状、真实验证快照、已实施能力与剩余缺口，作为每轮计划的事实基线。 | R:code:docs/OPTIMIZATION-PLAN.md | A:0.29.0,T01-T05 | S:只记录已验证事实，推测与未复现项进未决事项；每次变更在变更记录追加日期、版本、提交哈希与验证结论。
 RULES.md[SS7S]: F:安全规则的能力边界清单，逐条对应扫描器与 fixture 用例 | R:code:src/scanners/qcsec.ts,code:src/scanners/astscan.ts,code:src/scanners/spotbugs.ts | A:PERMISSIVE_CORS,SPRING_CSRF_PROTECTION_DISABLED,qcsec | S:新增规则必须先在本清单立项再补 fixture，矩阵转绿才算完成；没有扫描器承担的规则必须显式标成缺口，不能只埋在扫描器代码里
 
 ===/<repository>/idea-plugin/===
@@ -103,7 +103,7 @@ gitleaks.toml[FQ5T]: F:仓库根 media 下存放的 gitleaks 配置副本，排�
 ===/<repository>/scripts/===
 check-agent-scopes.cjs[XQ4T]: F:校验不同 scope 组合下 AI prompt 的范围边界文案 | R:code:src/agentPrompt.ts | A:buildAgentPrompt | S:直接 require 编译产物 out/agentPrompt.js，没编译会立刻失败
 check-duplicates.cjs[XQ4T]: F:用临时 pom 验证重复依赖识别与可合并建议 | R:code:src/duplicates.ts | A:buildConsolidationSuggestions | S:在临时目录造 fixture 再调用编译产物，不读仓库内真实 pom
-check-panel-html.cjs[XQ4S]: F:断言面板 HTML 的关键结构及其顺序，例如 AI 状态条在消息条之前 | R:code:src/panel/html.ts,code:src/panel/QualityViewProvider.ts | A:getHtml | S:检查项基于字符串位置与顺序，改模板结构必须同步改断言；同时读源码文件核对按钮与状态未回退
+check-panel-html.cjs[XQ4S]: F:断言面板 HTML 结构与顺序，并核对最终报告卡含就绪度、风险卡与三级结论。 | R:code:src/panel/html.ts,code:src/panel/QualityViewProvider.ts | A:getHtml | S:检查项基于字符串位置与顺序；改结果卡结构必须同步断言，并同时核对按钮与状态未回退。
 check-projects.cjs[XQ4T]: F:验证多项目工作区的项目发现、标签去重与路径归属 | R:code:src/projectDiscovery.ts | A:discoverProjectsInRoot,assignUniqueLabels,projectForPath | S:用临时目录造工程结构；标签重复时必须自动去重，否则下拉无法区分项目
 check-prompt-facts.mjs[XQ5S]: F:校验 prompt 里的 Java 级别、框架目标与构建门禁只来自 plan 与 pom 推导 | R:code:src/agentPrompt.ts | A:prompt-facts | S:这些值一旦写死成文案，同一段 prompt 会出现两个版本边界且 AI 按先读到的走；运行前必须先编译
 check-report.cjs[XQ4T]: F:断言扫描报告的核心看板在前、明细折叠与分布条格式 | R:code:src/report.ts | A:toMarkdown | S:报告版式靠字符串断言，改结构要同步更新期望
@@ -114,7 +114,7 @@ install.mjs[XV6M]: F:检测本机编辑器 CLI 并把 VSIX 安装进去，可选
 pack.mjs[XV7S]: F:在临时干净运行时树里打包 VSIX，并校验 ast-grep 原生模块确实带入 | R:code:scripts/fetch-astgrep.mjs,code:package.json | A:version,skip-platforms,vsce | S:不能用 vsce 的 no-dependencies，否则 ast-grep 的 napi 与 lang-java 打不进包，用户会看到 AST 引擎不可用；打包后必须校验原生模块存在
 release.mjs[XV8M]: F:一键发版，升级版本、生成 CHANGELOG、编译打包、commit 与打 tag 推送并等 Actions 完成 | R:code:package.json,code:CHANGELOG.md,code:.github/workflows/publish.yml | A:npm run release,gh release create,dry-run,no-wait | S:dry-run 只打印计划不改文件也不推送；默认要等到线上版本可查才结束；skip-docs 跳过 README 覆盖度校验
 rule-matrix.mjs[XQ4S]: F:用 fixtures 样例跑真实扫描，把预期规则与实际命中逐条对齐 | R:code:src/cli.ts | A:rules:matrix,no-build,PASS/FAIL/GAP | S:找不到 out/cli.js 直接退出码 2 并提示先 compile；只有 mvn 开 shell，因为 Node 18+ 不能直接 spawn .cmd 而 node 路径含空格会被 shell 截断
-verify-upgrade.mjs[XV5L]: F:升级流程端到端自检，不依赖编辑器 AI，只用 CLI 与 MCP 协议验证确定性部分 | R:code:src/cli.ts,code:src/mcp.ts | A:plan,pom.diff,upgrade check,integrate,isError | S:哈希不符必须拒绍落盘；integrate 必须幂等且能检出漂移；MCP 错误哈希要返回 isError 而不是抛异常
+verify-upgrade.mjs[XV5L]: F:升级流程端到端自检，覆盖计划、写盘、门禁、MCP、收尾风险门禁与端点降噪。 | R:code:src/cli.ts,code:src/mcp.ts | A:plan,pom.diff,upgrade check,quality_finalize | S:哈希不符必须拒绝落盘；integrate 必须幂等且能检出漂移；P0 未接受或 eligibleRemaining>0 时 finalize 必须失败。
 
 ===/<repository>/skills/===
 README.md[SA5T]: F:介绍 agent 接口包的组成、接入方式与退出码、落盘约定 | R:code:skills/manifest.json | A:out/cli.js,mcp,SKILL.md | S:CLI 在扩展目录里就能跑无需另装；fix 只做四条确定性规则且默认预览不落盘
@@ -139,7 +139,7 @@ SKILL.md[SA5T]: F:指引 agent 检查与安装 gitleaks、trivy、mvn 并构建 
 agentApi.ts[KA8L]: F:给 CLI 与 MCP 用的无界面扫描接口，用显式配置复刻面板的扫描与基线逻辑 | R:code:src/scanner.ts,code:src/baseline.ts,code:src/agentExport.ts | A:runAgentScan,buildPayload,summarize,toolStatuses,exitCodeFor | S:不能依赖 vscode API，只能读显式传入的 options；默认值必须与 package.json 保持一致；issues 同时给相对与绝对路径，相对用于讲解、绝对用于直接编辑
 agentExport.ts[PA7S]: F:把扫描结果写出 issues.json 与 report.md 供 AI 直接读取 | R:code:src/model.ts,code:src/report.ts | A:exportForAgent,formatIssueForCopy | S:导出目录与 IDE 缓存分开避免互相覆盖；id 连续编号供 AI 回指
 agentOps.ts[DA8L]: F:CLI 与 MCP 共用的操作层，把扫描、构建、工具安装、报告与修复做成返回纯数据的函数 | R:code:src/agentApi.ts,code:src/runState.ts | A:scanProject,buildProject,fixProject,rollbackFixProject,readReport,installToolHeadless | S:每次构建都写 build-result.json（成功也写），避免下一步只能靠 build.log 时间猜；无界面安装遇到需 root 的只返回命令不执行；回滚要求文件仍是修复后的内容，手工改过就拒绍覆盖
-agentPrompt.ts[SA8L]: F:生成交给 AI 的启动指令，只指入口、推进顺序与止损条件，不重复事实 | R:code:src/nextAction.ts,code:src/model.ts | A:buildAgentPrompt,buildAgentFacts,AgentScope | S:Java 级别、框架目标、buildGate 只能由 plan.json、upgrade-policy.json 与 pom 推导，写死会出现两个版本边界且 AI 按先读到的走；分组顺序取自计划本身
+agentPrompt.ts[SA8L]: F:生成 AI 启动指令，约束范围、推进顺序、完成契约、风险卡与止损条件。 | R:code:src/nextAction.ts,code:src/model.ts | A:buildAgentPrompt,AgentScope | S:Java/框架/buildGate 只能由 plan.json、upgrade-policy.json 与 pom 推导；finalize 必须带 eligibleRemaining 与 P0 风险卡，不得用一句清缓存代替披露。
 aggregate.ts[DA7T]: F:把同文件同规则的多处低危命中合并成一条，减少面板刷屏 | R:code:src/model.ts | A:aggregateIssues,AggregateOutcome | S:只合并 medium 及以下，高危必须逐条可见；命中数不到阈值不合并
 baseline.ts[PD7T]: F:用稳定指纹读写 .quality-center/baseline.json，把已确认忽略的问题分离 | R:code:src/model.ts | A:issueKey,splitByBaseline,addToBaseline,removeFromBaseline | S:指纹不含行号，代码移动后仍能匹配同一问题
 booleans.ts[DQ5T]: F:把 x == true 这类布尔字面量比较化简成等价写法 | R:code:src/fixerCore.ts | A:simplifyBooleanLine | S:只处理单行且不含字符串与注释的判断，无法安全改写时返回 undefined
@@ -149,16 +149,16 @@ duplicates.ts[DA6M]: F:识别重复依赖与可合并建议，按导入使用量
 exec.ts[RR7M]: F:统一封装外部命令执行、流式输出、进程树终止与二进制解析 | R:code:src/tools.ts | A:run,runStreaming,resolveBinary,killRunningCommands,stripAnsi | S:Windows 上优先用 ComSpec 的绝对路径启动，PATH 被裁剪时裸 cmd.exe 会 IOException；stdout 与 stderr 必须并行消费；插件停用时用 killRunningCommands 清掉残留进程
 explain.ts[DA7M]: F:把构建失败翻译成结构化解释，区分工具缺失、依赖冲突与属性覆盖 | R:code:src/model.ts | A:explainBuildFailure,readBuildState,detectManagedPropertyOverrides | S:判断依据是 build-result.json 与 build.log，两者都缺失时返回未确定而不是猜原因
 extension.ts[EM7M]: F:扩展激活入口，注册视图、命令、状态栏与自动扫描触发 | R:code:src/panel/QualityViewProvider.ts,code:src/agentOps.ts | A:activate,deactivate | S:注册的命令必须与 package.json 的 contributes.commands 一一对应；自动扫描等工作区加载完成后再触发
-finalize.ts[DR8L]: F:结束一轮运行，汇总未完成项并归入失败、隔离、未完成与人工四类 | R:code:src/runState.ts,code:src/agentOps.ts | A:finalizeRun,CarryoverKind,FinalizeResult | S:每条 carryover 必须带原始原因，否则下一轮无法判断能否重试；分流依据来自 build-result 与 runState 而不是推测
+finalize.ts[DR8L]: F:收尾验收：计算修复前后差异、五类计数、风险接受与三级发布就绪度，写最终报告。 | R:code:src/runState.ts,code:src/agentPrompt.ts | A:finalizeRun,RiskItem,ReadinessResult | S:eligibleRemaining>0、P0 未接受/缺证据、构建失败或密钥未清理时 status=blocked；accepted-risks.json 只在有接受记录时写；SPRING_ENDPOINT 不计入有效分母。
 fixer.ts[DQ6T]: F:按可修复规则批量改写源码文件并返回改动统计 | R:code:src/fixerCore.ts | A:isFixable,applyAutoFixes | S:只改 fixerCore 声明的四条规则，其它规则一律不动
 fixerCore.ts[DQ7S]: F:行级修复规划与内容改写核心，维护可修复规则集合 | R:code:src/modifiers.ts,code:src/booleans.ts | A:FIXABLE_RULES,planLineFix,applyFixesToContent | S:可修复集合与面板一键修复共用一份定义；新增规则必须同步提供规划函数与标签，否则面板上会出现无法执行的修复项
 integrate.ts[DA7L]: F:把修复结果与 AI 指令写入项目，支持 auto 与 all 两种整合模式 | R:code:src/agentPrompt.ts | A:integrate,IntegrateMode,IntegrateResult | S:auto 只写插件自己生成的文件，all 才覆盖已有 agent 文档；重复执行必须幂等
 maven.ts[RC6T]: F:初始化 Maven 临时目录并按需注入镜像参数 | R:code:src/exec.ts | A:initMaven,mavenMirrorArgs | S:用户已有 settings.xml 时不注入镜像，以免覆盖私服与代理配置
-mcp.ts[KA9L]: F:实现 MCP 服务端，暴露 quality 系列工具并复用 agentOps 的能力 | R:code:src/agentOps.ts,code:src/runState.ts | A:quality_scan,quality_fix,quality_build,quality_next | S:每次工具调用都要更新 runState 的 actor 与阶段，避免 CLI 兜底调用把整轮 AI 运行结束；工具返回结构化数据而非纯文本；错误以 isError 返回不抛异常
+mcp.ts[KA9L]: F:实现 MCP 服务端，暴露 quality 系列工具并复用 agentOps 的能力。 | R:code:src/agentOps.ts,code:src/runState.ts | A:quality_finalize,quality_next,quality_agent_brief | S:每次工具调用更新 runState 的 actor/阶段；quality_finalize 接收 eligibleRemaining 与 risks，错误以 isError 返回而不抛异常。
 mcpStatus.ts[KR6M]: F:探测编辑器里的 MCP 服务配置与连接状态，给出缺失或损坏提示 | R:code:src/agentOps.ts | A:probeMcp,McpStatus,McpState | S:状态区分 missing、configured 与 broken，只有 ready 才能在面板显示已连接
 model.ts[CG7T]: F:定义问题来源、严重度、Issue、建议与扫描结果的共享类型与标签 | R:- | A:Issue,Severity,ScanResult,SOURCE_LABEL,SEVERITY_ORDER | S:未知来源与严重度保留原值不丢弃；严重度顺序固定 critical 到 info，面板与报告都按它排序
 modifiers.ts[DQ5T]: F:按 Java 语言规范顺序重排修饰符 | R:code:src/fixerCore.ts | A:MODIFIER_ORDER,reorderModifiers | S:只改写行首修饰符序列，方法体与注解内部不动
-nextAction.ts[DA8L]: F:根据运行态与构建结果推导下一步、阻塞项与交接说明 | R:code:src/runState.ts,code:src/explain.ts | A:buildNextAction,handoffMarkdown,writeHandoff | S:只有报告里的 pom 哈希与当前一致时才认为结果有效，否则要求重跑；交接文档每次覆盖写
+nextAction.ts[DA8L]: F:根据运行态与构建结果推导下一步、阻塞项与交接说明；done 只表示计划完成。 | R:code:src/runState.ts,code:src/explain.ts | A:buildNextAction,handoffMarkdown | S:报告 pom 哈希与当前一致才认为结果有效；done 不自动允许 finalize，有可执行项或未接受 P0 时必须继续。
 pomInject.ts[DV6S]: F:把插件声明注入 pom 的 build 段，已存在则不重复注入 | R:- | A:injectPluginIntoBuild | S:已有同名插件时返回未修改状态，重复节点会让 Maven 报错
 projectDiscovery.ts[DC7M]: F:发现工作区中的项目、生成稳定 id 并保证标签唯一 | R:code:src/model.ts | A:discoverProjectsInRoot,assignUniqueLabels,readWorkspaceManifest,projectForPath | S:id 由相对路径派生并保持稳定，否则基线会整批失效；标签重名时追加序号
 projectProfile.ts[DC7S]: F:从 pom 推断 Java、框架与 JUnit 版本，供配方过滤 | R:code:src/recipes.ts | A:detectProjectProfile,recipeAdvice | S:占位符只展开同名 property；pom 缺失时返回空画像而不抛错
@@ -181,10 +181,10 @@ workspaceProjects.ts[DC4T]: F:从 VS Code 工作区发现项目列表并回填�
 zh.ts[SL7M]: F:维护 SpotBugs、Checkstyle 与 Gitleaks 规则的中文名称与建议 | R:code:src/model.ts | A:localizeSpotbugs,localizeCheckstyle,localizeGitleaks,SPOTBUGS_CATEGORY_LABEL | S:按规则 id 映射，未收录的保留原文案；本地化只改可读文本不改严重度
 
 ===/<repository>/src/panel/===
-QualityViewProvider.ts[EU9L]: F:面板的 WebView 提供者，负责消息分发、状态刷新与按钮交互 | R:code:src/panel/html.ts,code:src/agentOps.ts | A:QualityViewProvider,openIssue,resolveWebviewView | S:消息全部走分支分发，未知消息忽略而不是抛错；每次重建 webview 都换 nonce 并写进 CSP
+QualityViewProvider.ts[EU9L]: F:面板 WebView 提供者，读取 final-report 并投影基线、计划、风险卡与发布就绪度。 | R:code:src/panel/html.ts,code:src/agentOps.ts | A:QualityViewProvider,readFinalSummary | S:消息全走分支分发，未知消息忽略；重建 webview 换 nonce 并写 CSP；报告字段缺失按老报告兼容。
 autoFixPreview.ts[CU5S]: F:渲染一键修复的改动预览 HTML | R:code:src/fixerCore.ts | A:buildAutoFixPreviewHtml,AutoFixPreviewInfo | S:预览内容必须先转义再插入，避免源码里的尖括号破坏页面
 deepFixPanel.ts[CU7L]: F:渲染深度修复与依赖升级的预览页，含 diff 与跳过原因 | R:code:src/recipes.ts | A:buildDeepFixPreviewHtml,buildUpgradePreviewHtml,readPatchText | S:补丁读取失败时显示原始错误而不是空白页；升级预览要同时列出被跳过的坐标
-html.ts[CU8L]: F:生成主面板的完整 HTML 与内嵌样式与脚本 | R:code:src/model.ts | A:getHtml,Snapshot,SnapshotIssue | S:所有插入值必须经转义函数，nonce 由调用方传入并写进 CSP；脚本里不能直提拼接未转义的码值
+html.ts[CU8L]: F:生成主面板完整 HTML 与内嵌样式脚本，展示风险卡、五类计数与三级就绪度。 | R:code:src/model.ts,code:src/panel/QualityViewProvider.ts | A:getHtml,Snapshot | S:所有插入值经转义函数；nonce 由调用方传入并写 CSP；不能把构建成功显示成可上线。
 skippedPreview.ts[CU6M]: F:渲染被跳过的升级项及其原因 | R:- | A:buildSkippedPreviewHtml,SkippedPreviewInfo | S:原因缺失时显示未说明而不是留空
 
 ===/<repository>/src/scanners/===
@@ -197,3 +197,7 @@ trivy.ts[DQ8L]: F:跑 trivy 扫依赖漏洞，解析 CVE、修复版本与 CVSS 
 
 ===/<repository>/tools/===
 install-plugin.ps1[OV6S]: F:把本地构建的 IDEA 插件 zip 安装到 IDEA 并在需要时重启 | R:code:idea-plugin/build.gradle.kts | A:Zip,IdeaHome,NoRestart,ConfigRoot | S:默认 IdeaHome 指向 D:/Tools/IntelliJ IDEA 2026.3，换机器需显式传参；安装前从 disabled_plugins.txt 移除本插件 id；-NoRestart 可跳过重启
+
+===/<repository>/docs/risk-cards/===
+R-REDIS-SERIALIZER-01.md[SQ8M]: F:记录 Redis 序列化器切换的 P0 风险、32 个 key 影响面、A/B/C 方案、回滚与上线验证。 | R:code:docs/risk-cards/RISK-CARD-TEMPLATE.md,code:src/finalize.ts | A:R-REDIS-SERIALIZER-01,accepted-risks.json | S:状态仍为 P0 pending；旧 raw JSON 与裸字符串均无法被新序列化器读取；未签字接受前不得提交或标记已修复。
+RISK-CARD-TEMPLATE.md[SQ7T]: F:定义风险卡必填字段、P0/P1/P2 判定、接受记录与报告展示要求。 | R:code:src/finalize.ts,code:docs/risk-cards/R-REDIS-SERIALIZER-01.md | A:RiskItem,accepted-risks.json | S:P0 卡缺 evidence/impact/verification 或未接受时 finalize 阻断；接受需 acceptedBy、acceptedAt、mitigation，不能只留在聊天。

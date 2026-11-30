@@ -291,6 +291,18 @@
 | T04 | Redis P0 处置与披露模板 | 文档 + 验证项目风险记录 | `R-REDIS-SERIALIZER-01` 有 key 清单、A/B/C、回滚、验证；未接受前不提交 |
 | T05 | 静态端点标记降噪 | 扫描/报告逻辑 | `SPRING_ENDPOINT` 标 informational；原始/有效分母同时显示 |
 
+### 批次 1 实施状态（2026-11-30，0.29.0）
+
+| ID | 状态 | 证据 |
+| --- | --- | --- |
+| T01 | 已完成 | `finalize.ts` 拒绝 `eligibleRemaining>0` 与未落盘计划项；`mcp.ts` schema/handler 已接参 |
+| T02 | 已完成 | P0 未接受返回 `status=blocked`；接受后写 `.quality-center/accepted-risks.json`；面板展示风险卡 |
+| T03 | 已完成 | `final-report.json` 有 `status/counts/risks/readiness`；Markdown 增加完成度、风险、就绪度，移除“下一步” |
+| T04 | 风险卡已归档，验证项目仍 pending | `docs/risk-cards/R-REDIS-SERIALIZER-01.md` 补齐 key 清单/A-B-C/回滚/验证；未接受前不提交 |
+| T05 | 已完成 | `SPRING_ENDPOINT` 标 informational，报告/面板同时显示 338/261/77 |
+
+验证：`npm run verify:all` 141 通过，0 失败；新增 P0 未接受、P0 接受、`eligibleRemaining>0`、`SPRING_ENDPOINT` informational 四个断言。
+
 ### 批次 2：P1 少打断与构建效率（建议 0.29.1）
 
 | ID | 任务 | 交付物 | 验收标准 |
@@ -350,3 +362,4 @@
 | 日期 | 版本/提交 | 变更 | 验证 |
 | --- | --- | --- | --- |
 | 2026-11-30 | 基准 `0.28.21` / `401480a` | 建立最终方案：完成契约、风险门禁、三级就绪度、Redis P0 处置、静态族治理、T01–T13 任务清单 | 方案基于当次代码、真实项目数据与序列化探针结果 |
+| 2026-11-30 | `0.29.0` / `0afbe3d` | 落地批次 1：T01 完成契约、T02 P0 风险卡/接受门禁、T03 报告重写、T05 informational；T04 风险卡归档但仍 pending | `npm run verify:all` 141 通过；P0 未接受/已接受/eligible>0/endpoint 均有断言 |
