@@ -5,10 +5,10 @@
 .gitignore[FC5T]: F:忽略构建产物、打包件与运行时扫描输出 | R:- | A:- | S:.quality-center/ 整体忽略，报告与基线都不进版本库；*.vsix 也忽略，发布件只由 CI 生成
 .vscodeignore[FV5T]: F:定义 VSIX 打包时排除的源码、夹具与文档目录 | R:code:package.json | A:- | S:!node_modules/@ast-grep/** 反向放行内置 ast-grep 二进制；src/** 被排除，运行时代码只能来自编译产物，不能读 TS 源码
 AGENTS.md[SG8S]: F:说明 AOCI 认知层在本仓库的接入方式与模型创作约束 | R:code:aoci.txt,code:aoci.meta.txt,code:aoci.code.txt | A:aoci_rules,aoci_overview,aoci_maintain,aoci_update_entry | S:aoci:begin 与 aoci:end 之间由 aoci 生成，改写须保留区块标记否则下一轮被覆盖；索引语义只能由模型读源码后创作，路径与规则不得直接生成语义
-CHANGELOG.md[SV6L]: F:按版本倒序记录扩展行为变更、缺陷修复与发布门禁口径，供升级前核对。 | R:code:package.json | A:0.32.5,0.32.4,0.32.3,0.32.2,0.32.1,0.32.0 | S:只追加不重写历史；最新版本必须与package.json一致；0.32.5记录过期计划三按钮同行与隐藏AI处理，0.32.4记录AI分析按钮，0.32.3记录rebase主按钮，0.32.2记录扫描复用；行为变更写清回退方式。
+CHANGELOG.md[SV6L]: F:按版本倒序记录扩展行为变更、缺陷修复与发布门禁口径，供升级前核对。 | R:code:package.json | A:0.32.7,0.32.6,0.32.5,0.32.4,0.32.3,0.32.2 | S:只追加不重写历史；最新版本必须与package.json一致；0.32.7记录过期计划按钮改为单行紧凑并把说明放入悬浮提示，0.32.6记录两行按钮尝试，0.32.5记录三按钮同行与隐藏AI处理；行为变更写清回退方式。
 LICENSE[SZ3T]: F:MIT 许可证全文，版权人为 dongxin | R:- | A:- | S:-
 README.md[SG8L]: F:面向用户说明六类检查能力、安装方式、配置项默认值与计划/扫描的可读性口径。 | R:code:package.json,code:docs/RULES.md,code:docs/OPTIMIZATION-PLAN.md,code:src/scanInputs.ts,code:src/upgradePlanFile.ts | A:qualityCenter.scanOnStartup,qualityCenter.exportForAgent,PlanV4,counts,rebase,active/superseded | S:gitleaks、trivy、mvn 需用户自装，插件只在缺失时提示并给一键安装；配置默认值必须与 package.json 的 contributes 同步修改；启动扫描复用、stale/drift 与计划分母的措辞必须跟随 scanInputs.ts 与 upgradePlanFile.ts 的实际判定，不能把 skipped 当可执行分母。
-package.json[FV8M]: F:VS Code 扩展清单，声明版本、激活事件、视图容器、命令与全部 qualityCenter 配置项。 | R:code:src/extension.ts,code:README.md | A:qualityCenter.main,contributes.configuration,engines.vscode,qualityCenter.scanOnStartup,qualityCenter.scanOnSave | S:main 指向 out/extension.js，须先编译再打包；新增配置项要在 package.json 与 README 两处同步；scanOnSave 默认 false，避免切面板自动保存触发全量重扫；版本号是发版脚本唯一起点，0.32.5 与 package-lock 同步；verify:all 已纳入 verify:freshness。
+package.json[FV8M]: F:VS Code 扩展清单，声明版本、激活事件、视图容器、命令与全部 qualityCenter 配置项。 | R:code:src/extension.ts,code:README.md | A:qualityCenter.main,contributes.configuration,engines.vscode,qualityCenter.scanOnStartup,qualityCenter.scanOnSave | S:main 指向 out/extension.js，须先编译再打包；新增配置项要在 package.json 与 README 两处同步；scanOnSave 默认 false，避免切面板自动保存触发全量重扫；版本号是发版脚本唯一起点，0.32.7 与 package-lock 同步；verify:all 已纳入 verify:freshness。
 tsconfig.json[FV5T]: F:TypeScript 编译配置，源码在 src、产物固定输出到 out | R:code:package.json | A:outDir,rootDir,strict | S:产物目录固定 out，扩展 main 与 CLI、MCP 入口都依赖这个路径，改目录会同时断掉打包与安装
 
 ===/<repository>/.github/workflows/===
@@ -104,7 +104,7 @@ gitleaks.toml[FQ5T]: F:仓库根 media 下存放的 gitleaks 配置副本，排�
 ===/<repository>/scripts/===
 check-agent-scopes.cjs[XQ4T]: F:校验不同 scope 组合下 AI prompt 的范围边界文案 | R:code:src/agentPrompt.ts | A:buildAgentPrompt | S:直接 require 编译产物 out/agentPrompt.js，没编译会立刻失败
 check-duplicates.cjs[XQ4T]: F:用临时 pom 验证重复依赖识别与可合并建议 | R:code:src/duplicates.ts | A:buildConsolidationSuggestions | S:在临时目录造 fixture 再调用编译产物，不读仓库内真实 pom
-check-panel-html.cjs[XQ4S]: F:断言面板 HTML 结构与顺序，并核对计划历史/分母/差异卡、计划过期三按钮同行、AI 模块隐藏与只读分析入口。 | R:code:src/panel/html.ts,code:src/panel/QualityViewProvider.ts | A:planHistory,planDiffCard,staleRebase,staleAiAnalysis,staleActionsOneRow,staleAiHidden | S:检查项基于字符串位置与顺序；改结果卡、计划过期或运行态文案必须同步断言；过期计划必须断言三按钮同一行、AI 处理隐藏、服务端阻断与 AI 分析入口；未收尾轮次不得出现“正在执行”。
+check-panel-html.cjs[XQ4S]: F:断言面板 HTML 结构与顺序，并核对计划历史/分母/差异卡、计划过期三按钮同行、单行文案与悬浮提示、AI 模块隐藏。 | R:code:src/panel/html.ts,code:src/panel/QualityViewProvider.ts | A:planHistory,planDiffCard,staleRebase,staleAiAnalysis,staleActionsOneRow,staleAiHidden | S:检查项基于字符串位置与顺序；改结果卡、计划过期或运行态文案必须同步断言；过期计划必须断言三按钮同一行、单行标签、title 悬浮提示、AI 处理隐藏与服务端阻断；未收尾轮次不得出现“正在执行”。
 check-projects.cjs[XQ4T]: F:验证多项目工作区的项目发现、标签去重与路径归属 | R:code:src/projectDiscovery.ts | A:discoverProjectsInRoot,assignUniqueLabels,projectForPath | S:用临时目录造工程结构；标签重复时必须自动去重，否则下拉无法区分项目
 check-prompt-facts.mjs[XQ5S]: F:校验 prompt 里的 Java 级别、框架目标、构建门禁、未收尾续跑与规则族错误口径，覆盖 3 个项目场景。 | R:code:src/agentPrompt.ts | A:prompt-facts,state=unfinished,needsContinue,validFamilyIds | S:这些值一旦写死成文案，同一段 prompt 会出现两个版本边界且 AI 按先读到的走；运行前必须先编译；新增边界规则必须在 prompt 生成逻辑与断言中同时出现。
 check-report.cjs[XQ4T]: F:断言扫描报告的核心看板在前、明细折叠与分布条格式 | R:code:src/report.ts | A:toMarkdown | S:报告版式靠字符串断言，改结构要同步更新期望
@@ -192,7 +192,7 @@ zh.ts[SL7M]: F:维护 SpotBugs、Checkstyle 与 Gitleaks 规则的中文名称�
 QualityViewProvider.ts[EU9L]: F:面板 WebView 提供者，读取 final-report 并投影基线、计划历史、差异卡、扫描复用原因、风险卡、规则族、可执行项账本与运行收尾状态。 | R:code:src/panel/html.ts,code:src/agentOps.ts,code:src/scanInputs.ts,code:src/upgradeEvents.ts | A:QualityViewProvider,readFinalSummary,scanOnStartupIfStale,scanInputNote,scanReused,continueRun | S:消息走分支分发；重建 webview 换 nonce 并写 CSP；scanAndPush 开始即置“重扫中”并清 scanReused；计划过期/偏离时 copyScopePrompt 阻断 AI 处理并提示先升级或重新生成，不再自动改计划；rebasePlanOnly 保留目标版本，copyStalePlanAnalysis 只复制只读决策指令并禁止 apply 旧计划。
 autoFixPreview.ts[CU5S]: F:渲染一键修复的改动预览 HTML | R:code:src/fixerCore.ts | A:buildAutoFixPreviewHtml,AutoFixPreviewInfo | S:预览内容必须先转义再插入，避免源码里的尖括号破坏页面
 deepFixPanel.ts[CU7L]: F:渲染深度修复与依赖升级的预览页，含 diff 与跳过原因 | R:code:src/recipes.ts | A:buildDeepFixPreviewHtml,buildUpgradePreviewHtml,readPatchText | S:补丁读取失败时显示原始错误而不是空白页；升级预览要同时列出被跳过的坐标
-html.ts[CU8L]: F:生成主面板完整 HTML 与内嵌样式脚本，展示计划活动/历史、分母与差异卡、扫描输入原因、风险卡、计划过期入口、范围覆盖与运行收尾提示。 | R:code:src/model.ts,code:src/panel/QualityViewProvider.ts | A:getHtml,Snapshot,planDiffHtml,planHistoryHtml,eligibleCount,scanInputText | S:所有插入值经转义函数；nonce 由调用方传入并写 CSP；计划条分母只用 eligibleCount；stale/drift 卡展示前 3 处差异，计划过期顶部不重复原因；升级计划/重新生成/AI 分析三按钮在同一行等宽；过期或偏离时隐藏 AI 处理模块；运行态结束且无活动时显示“本轮未收尾”。
+html.ts[CU8L]: F:生成主面板完整 HTML 与内嵌样式脚本，展示计划活动/历史、分母与差异卡、扫描输入原因、风险卡、计划过期入口、范围覆盖与运行收尾提示。 | R:code:src/model.ts,code:src/panel/QualityViewProvider.ts | A:getHtml,Snapshot,planDiffHtml,planHistoryHtml,eligibleCount,scanInputText | S:所有插入值经转义函数；nonce 由调用方传入并写 CSP；计划条分母只用 eligibleCount；stale/drift 卡展示前 3 处差异，计划过期顶部不重复原因；升级计划（保目标）/重新生成（重推导）/AI 分析三按钮单行等宽，完整说明只在 title 悬浮提示；过期或偏离时隐藏 AI 处理模块。
 skippedPreview.ts[CU6M]: F:渲染被跳过的升级项及其原因 | R:- | A:buildSkippedPreviewHtml,SkippedPreviewInfo | S:原因缺失时显示未说明而不是留空
 
 ===/<repository>/src/scanners/===
