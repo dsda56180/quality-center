@@ -147,6 +147,19 @@ function findFamily(issue: Issue): RuleFamilyDefinition | undefined {
   );
 }
 
+/** 当前规则表里的全部 familyId（写入校验的合法集合） */
+export function ruleFamilyIds(): string[] {
+  return TABLE.map((family) => family.id);
+}
+
+/**
+ * 写入校验：只接受规则表里真实存在的族。
+ * 未知规则名（backlog）不能被当成族决定，否则 finalize 会把人工条件读成“已决定”。
+ */
+export function isRuleFamilyId(id: string): boolean {
+  return TABLE.some((family) => family.id === id);
+}
+
 /**
  * 按规则族聚合静态问题。未知规则保留在 backlog，不猜分类、不自动改；
  * CVE / 密钥不进入规则族统计，它们各自有独立流程。

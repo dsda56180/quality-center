@@ -1,10 +1,18 @@
 const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
 const path = require('path');
-const { buildRuleFamilies, buildRuleFamilyBacklog, RULE_FAMILY_TABLE } = require(path.join(
+const { buildRuleFamilies, buildRuleFamilyBacklog, RULE_FAMILY_TABLE, isRuleFamilyId, ruleFamilyIds } = require(path.join(
   __dirname,
   '..',
   'out',
   'ruleFamilies.js'
+));
+const { applyRuleFamilyDecision, readRuleFamilyDecisions } = require(path.join(
+  __dirname,
+  '..',
+  'out',
+  'ruleFamilyState.js'
 ));
 
 const issues = [
@@ -62,5 +70,34 @@ assert.strictEqual(chooseBuildGate('package', { state: 'partial', appliedCount: 
 assert.strictEqual(chooseBuildGate('package', { state: 'applied', appliedCount: 18 }, 5), 'compile');
 assert.strictEqual(chooseBuildGate('package', { state: 'applied', appliedCount: 4 }), 'package');
 assert.strictEqual(chooseBuildGate('package', undefined), 'package');
+
+// 写入校验：只接受规则表里的 familyId；backlog 规则名与未知 ID 不落盘
+assert(isRuleFamilyId('endpoint-marker'), 'known family id must pass validation');
+assert(!isRuleFamilyId('NEW_UNKNOWN_RULE'), 'backlog rule name must not be treated as a family');
+assert(ruleFamilyIds().length === RULE_FAMILY_TABLE.length);
+
+const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'qc-rule-family-'));
+try {
+  const okCall = applyRuleFamilyDecision(tmpRoot, 'endpoint-marker', 'manual', { decidedBy: 'verify' });
+  assert(okCall.ok, 'known family decision must be written');
+  assert.strictEqual(readRuleFamilyDecisions(tmpRoot)['endpoint-marker'].status, 'manual');
+
+  const beforeUnknown = fs.readFileSync(path.join(tmpRoot, '.quality-center', 'rule-family-decisions.json'), 'utf8');
+  const unknown = applyRuleFamilyDecision(tmpRoot, 'NEW_UNKNOWN_RULE', 'rejected');
+  assert(!unknown.ok, 'unknown family id must be rejected');
+  assert(unknown.validFamilyIds.includes('endpoint-marker'), 'rejection must return valid family ids');
+  const afterUnknown = fs.readFileSync(path.join(tmpRoot, '.quality-center', 'rule-family-decisions.json'), 'utf8');
+  assert.strictEqual(beforeUnknown, afterUnknown, 'unknown family id must not write the decision file');
+
+  const badStatus = applyRuleFamilyDecision(tmpRoot, 'endpoint-marker', 'ignored');
+  assert(!badStatus.ok, 'unknown status must be rejected');
+  assert.strictEqual(
+    Object.keys(readRuleFamilyDecisions(tmpRoot)).length,
+    1,
+    'invalid status must not add or overwrite decisions'
+  );
+} finally {
+  fs.rmSync(tmpRoot, { recursive: true, force: true });
+}
 
 console.log('rule families + build checkpoints: PASS');

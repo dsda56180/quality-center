@@ -36,7 +36,7 @@ import { buildNextAction } from './nextAction';
 import { buildAgentFacts, buildAgentPrompt, type AgentScope } from './agentPrompt';
 import { explainBuildFailure } from './explain';
 import { finalizeRun, type CarryoverItem, type RiskItem } from './finalize';
-import { writeRuleFamilyDecision, type RuleFamilyDecisionStatus } from './ruleFamilyState';
+import { applyRuleFamilyDecision, type RuleFamilyDecisionStatus } from './ruleFamilyState';
 import {
   beginRun,
   beginTool,
@@ -1085,13 +1085,14 @@ async function callTool(name: string, params: Record<string, unknown>): Promise<
     case 'quality_rule_family': {
       const familyId = typeof params.familyId === 'string' ? params.familyId.trim() : '';
       const status = params.status as RuleFamilyDecisionStatus;
-      if (!familyId || !['accepted', 'rejected', 'manual'].includes(status)) {
-        return asText({ error: 'familyId 和 status（accepted/rejected/manual）必填' }, true);
-      }
-      const decisions = writeRuleFamilyDecision(root, familyId, status, {
+      const result = applyRuleFamilyDecision(root, familyId, status, {
         decidedBy: typeof params.decidedBy === 'string' ? params.decidedBy : 'user',
         note: typeof params.note === 'string' ? params.note : undefined
       });
+      if (!result.ok) {
+        return asText({ error: result.error, familyId, validFamilyIds: result.validFamilyIds }, true);
+      }
+      const decisions = result.decisions;
       return asText({
         ok: true,
         familyId,

@@ -1,5 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import { isRuleFamilyId, ruleFamilyIds } from './ruleFamilies';
 
 export type RuleFamilyDecisionStatus = 'accepted' | 'rejected' | 'manual';
 
@@ -66,4 +67,34 @@ export function writeRuleFamilyDecision(
   );
   fs.renameSync(tmp, file);
   return current;
+}
+
+/**
+ * 校验并写入族决定：只接受当前规则表里的 familyId，未知 ID（含 backlog 规则名）不落盘。
+ * 返回结构给 MCP 直接映射成 isError，便于调用方区分“写失败”与“写成功但覆盖旧决定”。
+ */
+export function applyRuleFamilyDecision(
+  root: string,
+  familyId: string,
+  status: RuleFamilyDecisionStatus,
+  options: { decidedBy?: string; note?: string } = {}
+):
+  | { ok: true; decisions: Record<string, RuleFamilyDecision> }
+  | { ok: false; error: string; validFamilyIds: string[]; decisions: Record<string, RuleFamilyDecision> } {
+  const decisions = readRuleFamilyDecisions(root);
+  if (!STATUSES.includes(status)) {
+    return { ok: false, error: 'status 只能是 accepted/rejected/manual', validFamilyIds: ruleFamilyIds(), decisions };
+  }
+  if (!familyId) {
+    return { ok: false, error: 'familyId 必填', validFamilyIds: ruleFamilyIds(), decisions };
+  }
+  if (!isRuleFamilyId(familyId)) {
+    return {
+      ok: false,
+      error: `未知 familyId：${familyId}。未命中规则表的规则属于 backlog，不能登记成族决定`,
+      validFamilyIds: ruleFamilyIds(),
+      decisions
+    };
+  }
+  return { ok: true, decisions: writeRuleFamilyDecision(root, familyId, status, options) };
 }
