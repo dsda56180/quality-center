@@ -737,8 +737,84 @@ async function main() {
       customPolicy.runClosed === true,
     JSON.stringify({ default: defaultPolicy.readiness, custom: customPolicy.readiness })
   );
+
+  const manualPolicyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qc-policy-manual-'));
+  fs.mkdirSync(path.join(manualPolicyDir, '.quality-center'), { recursive: true });
+  fs.writeFileSync(
+    path.join(manualPolicyDir, '.quality-center', 'issues.json'),
+    JSON.stringify({
+      schemaVersion: '2',
+      generatedAt: new Date().toISOString(),
+      issues: [
+        { source: 'spotbugs', severity: 'warning', rule: 'REC_CATCH_EXCEPTION', message: '异常被直接吞掉', file: 'src/main/java/App.java', line: 10 }
+      ],
+      summary: { total: 1, spotbugs: 1, warning: 1 }
+    }, null, 2),
+    'utf8'
+  );
+  fs.writeFileSync(
+    path.join(manualPolicyDir, '.quality-center', 'build-result.json'),
+    JSON.stringify({
+      ok: true,
+      at: new Date().toISOString(),
+      tests: { state: 'skipped', total: 0, failures: 0, errors: 0, skipped: 1 }
+    }, null, 2),
+    'utf8'
+  );
+  fs.writeFileSync(
+    path.join(manualPolicyDir, '.quality-center', 'release-policy.json'),
+    JSON.stringify({ requireTests: false, maxManualItems: 1 }, null, 2),
+    'utf8'
+  );
+  fs.writeFileSync(
+    path.join(manualPolicyDir, '.quality-center', 'run-state.json'),
+    JSON.stringify({
+      schemaVersion: '1',
+      runId: 'run-policy-manual',
+      mode: 'manual',
+      scopes: ['all'],
+      declaredPhases: ['static_fix'],
+      phase: 'static_fix',
+      status: 'running',
+      actor: { kind: 'mcp' },
+      startedAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      lastEventSeq: 1,
+      revision: '1',
+      packageBuilds: 0,
+      blocked: []
+    }, null, 2),
+    'utf8'
+  );
+  const manualAllowedCall = await client.request('tools/call', {
+    name: 'quality_finalize',
+    arguments: { path: manualPolicyDir, eligibleRemaining: 0 }
+  });
+  const manualAllowed = JSON.parse(manualAllowedCall.result?.content?.[0]?.text ?? '{}');
+  check(
+    'requireTests=false 不强制测试，maxManualItems 放开人工项',
+    manualAllowed.readiness?.level === 'ready' && manualAllowed.releaseReady === true,
+    JSON.stringify(manualAllowed.readiness)
+  );
+  fs.writeFileSync(
+    path.join(manualPolicyDir, '.quality-center', 'release-policy.json'),
+    JSON.stringify({ requireTests: false, maxManualItems: 0 }, null, 2),
+    'utf8'
+  );
+  const manualBlockedCall = await client.request('tools/call', {
+    name: 'quality_finalize',
+    arguments: { path: manualPolicyDir, eligibleRemaining: 0 }
+  });
+  const manualBlocked = JSON.parse(manualBlockedCall.result?.content?.[0]?.text ?? '{}');
+  check(
+    '人工项超过 release-policy.json 阈值时降为 conditional',
+    manualBlocked.readiness?.level === 'conditional' &&
+      String(manualBlocked.readiness?.conditions ?? '').includes('超过发布策略阈值'),
+    JSON.stringify(manualBlocked.readiness)
+  );
   fs.rmSync(familyDir, { recursive: true, force: true });
   fs.rmSync(policyDir, { recursive: true, force: true });
+  fs.rmSync(manualPolicyDir, { recursive: true, force: true });
 
   // 旧扫描结果不得收尾：否则 AI 改完文件直接 finalize，面板永远看不到复扫
   const issuesPath = path.join(dir, '.quality-center', 'issues.json');

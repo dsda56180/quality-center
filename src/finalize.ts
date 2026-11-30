@@ -832,8 +832,10 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
   if (remaining?.crossLine.length) {
     readiness.conditions.push(`${remaining.crossLine.length} 项跨大版本未确认兼容性`);
   }
-  if (reportOnlyTotal > 0) {
-    readiness.conditions.push(`${reportOnlyTotal} 项静态/安全项需人工判断，未纳入自动修复`);
+  if (completion.manual > releasePolicy.maxManualItems) {
+    readiness.conditions.push(
+      `人工判断 ${completion.manual} 项，超过发布策略阈值 ${releasePolicy.maxManualItems}，最高只能到 conditional`
+    );
   }
   for (const scope of scopeCoverage) {
     if (scope.openCount > 0 && scope.status === 'not-run') {
@@ -841,7 +843,9 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
     }
   }
   if (testState !== 'executed') {
-    readiness.conditions.push(`测试未实际执行（${testState}），不能证明关键路径可用`);
+    if (releasePolicy.requireTests) {
+      readiness.conditions.push(`测试未实际执行（${testState}），不能证明关键路径可用`);
+    }
   } else if (Number(tests?.total ?? 0) < releasePolicy.minExecutedTests) {
     readiness.conditions.push(
       `测试仅 ${Number(tests?.total ?? 0)} 个用例，低于项目发布策略 ${releasePolicy.minExecutedTests}，最高只能到 conditional`

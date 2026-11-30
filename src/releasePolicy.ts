@@ -4,7 +4,7 @@ import * as path from 'path';
 export interface ReleasePolicy {
   /** 至少要执行的测试用例数；低于该值最高只能 conditional */
   minExecutedTests: number;
-  /** 是否要求至少执行一组测试；false 时 allow none 但仍不 ready */
+  /** 是否要求至少执行一组测试；false 时允许没有测试执行，但执行数下限仍生效 */
   requireTests: boolean;
   /** 允许进入 ready 的最大人工项数；未配置时用 0 */
   maxManualItems: number;
