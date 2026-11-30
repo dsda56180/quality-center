@@ -763,7 +763,12 @@ export function getHtml(nonce: string): string {
     margin-top: 5px; padding-top: 5px; border-top: 1px dashed var(--vscode-panel-border);
     font-family: var(--vscode-editor-font-family, monospace); font-size: 10px;
   }
-  .wz-gate-diff .wz-diff-head { opacity: .75; margin-bottom: 2px; }
+  .wz-gate-diff .wz-diff-head { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; opacity: .75; margin-bottom: 2px; }
+  .wz-diff-more {
+    flex: none; padding: 0; border: 0; background: none; cursor: pointer;
+    font-size: 9px; color: var(--vscode-textLink-foreground); opacity: 1;
+  }
+  .wz-diff-more:hover { text-decoration: underline; }
   .wz-diff-row { display: flex; gap: 4px; align-items: baseline; overflow-wrap: anywhere; }
   .wz-diff-row > span:first-child { opacity: .7; flex: none; }
   .wz-diff-row code { padding: 0 2px; border-radius: 2px; background: rgba(127,127,127,.12); }
@@ -2217,8 +2222,16 @@ export function getHtml(nonce: string): string {
         return '<div class="wz-diff-row"><span>' + esc(item.file) + ':' + item.line + '</span>' +
           '<code>' + esc(item.old || '（空）') + '</code><span>→</span><code>' + esc(item.new || '（空）') + '</code></div>';
       }).join('');
-      return '<div class="wz-gate-diff"><div class="wz-diff-head">计划差异 ' + diff.hunks + ' 个 hunk' +
-        (diff.truncated ? ' · 仅列前 ' + diff.items.length + ' 处' : '') + '</div>' + rows + '</div>';
+      var diffTitle = diff.basis === 'plan' ? '当前 pom 与计划的差异' : '工作区 pom 改动（无计划快照）';
+      var shown = Math.min(diff.items.length, 3);
+      var total = diff.totalChanges || diff.hunks;
+      return '<div class="wz-gate-diff"><div class="wz-diff-head"><span>' + diffTitle + ' · ' +
+        diff.hunks + ' 个 hunk' +
+        (total > shown ? ' · 显示 ' + shown + '/' + total + ' 处' : '') + '</span>' +
+        (total > shown || diff.truncated
+          ? '<button class="wz-diff-more" data-msg="openPlanDiff" title="在编辑器打开完整差异">查看全部</button>'
+          : '') +
+        '</div>' + rows + '</div>';
     }
     function buildGate(includeDependency) {
       var out = '';
@@ -2255,7 +2268,7 @@ export function getHtml(nonce: string): string {
         })[w.code] || '注意';
         out += '<div class="wz-gate warn"><div class="wz-gate-head">注意 · ' + esc(warnTitle) + '</div>' +
           '<div class="wz-gate-msg">' + esc(w.message) + '</div>' +
-          (w.suggestion ? '<div class="wz-gate-tip">建议：' + esc(w.suggestion) + '</div>' : '') +
+          (w.suggestion && w.code !== 'plan-stale' ? '<div class="wz-gate-tip">建议：' + esc(w.suggestion) + '</div>' : '') +
           (w.code === 'plan-stale' ? planDiffHtml() : '') +
           '</div>';
       });
@@ -2531,7 +2544,7 @@ export function getHtml(nonce: string): string {
     if (planStale && n.action === 'plan') {
       primary = '<div class="wz-stale-actions">' +
         staleBtn(
-          'rebasePlan', '升级计划（保目标）', true,
+          'rebasePlan', '更新计划（保目标）', true,
           '按当前 pom 重算基线，保留原计划目标版本；只写计划文件，不改 pom'
         ) +
         staleBtn(

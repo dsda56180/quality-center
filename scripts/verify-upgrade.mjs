@@ -1385,6 +1385,17 @@ async function main() {
       ),
     JSON.stringify(staleNext.plan?.diffSummary)
   );
+  const stalePlanDir = path.join(staleDir, '.quality-center', 'upgrade', stalePlan.planId);
+  check(
+    '计划落盘前后 pom 快照，供完整差异展开',
+    fs.existsSync(path.join(stalePlanDir, 'pom.before.xml')) &&
+      fs.existsSync(path.join(stalePlanDir, 'pom.after.xml'))
+  );
+  check(
+    'stale 差异以计划目标快照为基线',
+    staleNext.plan?.diffSummary?.basis === 'plan',
+    JSON.stringify(staleNext.plan?.diffSummary?.basis)
+  );
   check(
     'stale 仍带计划历史',
     Array.isArray(staleNext.plan?.history) &&

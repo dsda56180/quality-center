@@ -421,7 +421,7 @@ function computeNextAction(root: string): NextActionPayload {
       code: 'plan-stale',
       severity: 'warning',
       message: check.message,
-      suggestion: '当前 pom 比计划新，且计划尚未落盘：以当前 pom 为新基线，保留原目标版本或重新推导；不要为了迁就旧计划回滚 pom，会丢掉你之后的修改'
+      suggestion: ''
     });
     return {
       ...base,

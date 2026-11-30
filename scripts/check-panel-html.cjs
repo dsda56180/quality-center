@@ -179,19 +179,26 @@ const checks = {
     h.includes('wz-plan-history-more') && h.includes('activeRows'),
   planEligibleDenominator: h.includes("' 可执行'") && h.includes('eligibleCount'),
   planDiffCard: h.includes('function planDiffHtml') && h.includes('wz-diff-row') &&
-    h.includes("b.code === 'pom-drift'") && h.includes("w.code === 'plan-stale'"),
+    h.includes("b.code === 'pom-drift'") && h.includes("w.code === 'plan-stale'") &&
+    h.includes('当前 pom 与计划的差异') && h.includes('工作区 pom 改动（无计划快照）') &&
+    h.includes('data-msg="openPlanDiff"') && h.includes('查看全部'),
+  planDiffFull: provider.includes('openPlanDiff') && provider.includes("'vscode.diff'") &&
+    provider.includes('pom.after.xml') && provider.includes('pom.mismatch.diff'),
+  planSnapshots: planFile.includes("path.join(dir, 'pom.before.xml')") &&
+    planFile.includes("path.join(dir, 'pom.after.xml')") &&
+    planFile.includes('export function planMismatchPatch'),
   scanInputNote: h.includes('scanInputText') && h.includes('wz-scan-input') &&
     h.includes("state.scanInputNote"),
   honestIdle: h.includes('本轮未收尾 · 空闲') && h.includes('没有正在执行的任务') &&
     h.includes('run.needsContinue') && h.includes('terminalPhase'),
   actorAwareBusy: h.includes('actorName') && h.includes("run.actor.kind === 'mcp'"),
   staleNoDuplicatePurpose: !h.includes('pom 在计划生成后被改过，当前计划已过期；重新生成计划只写计划文件'),
-  staleRebasePrimary: h.includes("'rebasePlan', '升级计划（保目标）', true") &&
+  staleRebasePrimary: h.includes("'rebasePlan', '更新计划（保目标）', true") &&
     h.includes('按当前 pom 重算基线，保留原计划目标版本') &&
     h.includes("type: 'rebasePlan'") && provider.includes('rebasePlanOnly'),
   staleActionsOneRow: h.includes('wz-stale-actions') &&
     h.includes('grid-template-columns: repeat(3, minmax(0, 1fr))') &&
-    h.includes("'rebasePlan', '升级计划（保目标）'") &&
+    h.includes("'rebasePlan', '更新计划（保目标）'") &&
     h.includes("'createPlan', '重新生成（重推导）'") &&
     h.includes("'analyzePlan', 'AI 分析'") &&
     h.includes('wz-stale-action') && h.includes('esc(title)') &&
@@ -201,10 +208,9 @@ const checks = {
     h.includes('!hubMode && !planUnusable && hasData && scopeBar'),
   staleAiBlocked: !provider.includes('交给 AI 前升级计划') &&
     provider.includes('当前升级计划已过期，不能直接交给 AI 处理'),
-  staleExplainsNoRollback: nextAction.includes('当前 pom 比计划新，且计划尚未落盘') &&
-    nextAction.includes('会丢掉你之后的修改') &&
-    planFile.includes('当前 pom 比计划新，计划已过期') &&
-    !nextAction.includes('不要回滚已验收的 pom'),
+  staleNoSuggestion: h.includes("w.suggestion && w.code !== 'plan-stale'") &&
+    !nextAction.includes('会丢掉你之后的修改') &&
+    planFile.includes('当前 pom 比计划新，计划已过期'),
   staleAiAnalysis: provider.includes('copyStalePlanAnalysis') &&
     provider.includes("rebasePlanId=' + check.planId") && provider.includes('绝不要 apply 旧计划')
 };

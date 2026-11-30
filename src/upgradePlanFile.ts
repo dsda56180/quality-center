@@ -101,6 +101,8 @@ export interface PlanDiffSummary {
   totalChanges: number;
   items: PlanDiffItem[];
   truncated: boolean;
+  /** plan=当前 pom 与计划目标快照的差异；worktree=无快照时退回工作区改动 */
+  basis?: 'plan' | 'worktree';
 }
 
 export interface UpgradePlanFile {
@@ -749,6 +751,9 @@ export function createUpgradePlan(
   const patchPath = path.join(dir, 'pom.diff');
   fs.writeFileSync(planPath, `${JSON.stringify(plan, null, 2)}\n`, 'utf8');
   fs.writeFileSync(patchPath, patch, 'utf8');
+  // 计划前后快照：让“当前 pom 与计划的差异”可以完整展开，而不是只看前几处
+  fs.writeFileSync(path.join(dir, 'pom.before.xml'), original, 'utf8');
+  fs.writeFileSync(path.join(dir, 'pom.after.xml'), text, 'utf8');
   const supersededPlans = supersedeOtherPlans(root, planId);
 
   appendUpgradeEvent(root, {
@@ -1329,7 +1334,7 @@ function diffItemScore(item: PlanDiffItem): number {
   return score;
 }
 
-function parseDiffSummary(patch: string): PlanDiffSummary | undefined {
+function parseDiffSummary(patch: string, basis?: 'plan' | 'worktree'): PlanDiffSummary | undefined {
   if (!patch.trim()) {
     return undefined;
   }
@@ -1405,7 +1410,8 @@ function parseDiffSummary(patch: string): PlanDiffSummary | undefined {
     hunks,
     totalChanges,
     items: ordered.slice(0, 8),
-    truncated: totalChanges > 8
+    truncated: totalChanges > 8,
+    basis
   };
 }
 
@@ -1423,15 +1429,32 @@ function workingTreePomDiff(root: string): string | undefined {
   }
 }
 
-/** 解析 pom 差异：优先工作区真实改动，非 git 环境回退到计划自带的 pom.diff */
-export function readPlanDiffSummary(root: string, plan: UpgradePlanFile): PlanDiffSummary | undefined {
+/** 计划目标快照与当前 pom 的真实差异；没有快照时退回工作区改动 */
+export function planMismatchPatch(
+  root: string,
+  plan: UpgradePlanFile
+): { patch: string; basis: 'plan' | 'worktree' } | undefined {
+  const afterFile = path.join(planRoot(root), plan.planId, 'pom.after.xml');
+  if (fs.existsSync(afterFile)) {
+    const expected = fs.readFileSync(afterFile, 'utf8');
+    const current = fs.readFileSync(path.join(root, 'pom.xml'), 'utf8');
+    if (expected !== current) {
+      return { patch: unifiedDiff(expected, current), basis: 'plan' };
+    }
+  }
   const actual = workingTreePomDiff(root);
-  if (actual) {
-    return parseDiffSummary(actual);
+  return actual ? { patch: actual, basis: 'worktree' } : undefined;
+}
+
+/** 解析 pom 差异：优先当前 pom 与计划目标快照，非 git 环境回退到计划自带的 pom.diff */
+export function readPlanDiffSummary(root: string, plan: UpgradePlanFile): PlanDiffSummary | undefined {
+  const mismatch = planMismatchPatch(root, plan);
+  if (mismatch) {
+    return parseDiffSummary(mismatch.patch, mismatch.basis);
   }
   const patchFile = path.join(planRoot(root), plan.planId, 'pom.diff');
   try {
-    return parseDiffSummary(fs.readFileSync(patchFile, 'utf8'));
+    return parseDiffSummary(fs.readFileSync(patchFile, 'utf8'), 'worktree');
   } catch {
     return undefined;
   }

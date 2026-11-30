@@ -34,6 +34,7 @@ import {
   hashText,
   PLAN_GROUP_LABEL,
   planCandidateToUpgrade,
+  planMismatchPatch,
   readIssues,
   readUpgradePlan,
   rebaseUpgradePlan,
@@ -828,7 +829,7 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
   }): Promise<void> {
     const readOnly = new Set([
       'copy', 'copyIssue', 'openAgent', 'copySuggestion', 'explainBuild', 'openHandoff',
-      'copyDrivePrompt', 'copyScope', 'copyScopes', 'copyRemaining', 'copyReportOnly', 'analyzeStalePlan', 'checkMcp', 'openMcpConfig', 'open', 'openLink', 'openReport', 'saveSettings',
+      'copyDrivePrompt', 'copyScope', 'copyScopes', 'copyRemaining', 'copyReportOnly', 'analyzeStalePlan', 'checkMcp', 'openMcpConfig', 'open', 'openLink', 'openReport', 'openPlanDiff', 'saveSettings',
       'pauseScan', 'stopScan'
     ]);
     if (message.type && !readOnly.has(message.type) && this.runLocked()) {
@@ -970,6 +971,9 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
         break;
       case 'openReport':
         await this.openScanReport();
+        break;
+      case 'openPlanDiff':
+        await this.openPlanDiff();
         break;
       case 'openFinalReport':
         await this.openFinalReport();
@@ -4424,6 +4428,68 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       await vscode.window.showTextDocument(document, { preview: true, preserveFocus: true });
     } catch (err) {
       void vscode.window.showWarningMessage(`无法打开扫描报告：${(err as Error).message}`);
+    }
+  }
+
+  /** 在编辑器展开完整差异：有计划目标快照时直接做左右对比，否则打开全部工作区改动 */
+  async openPlanDiff(): Promise<void> {
+    const root = this.runner.root();
+    if (!root) {
+      void vscode.window.showInformationMessage('还没有打开项目。');
+      return;
+    }
+    let check: ReturnType<typeof checkUpgradePlan>;
+    try {
+      check = checkUpgradePlan(root);
+    } catch {
+      void vscode.window.showInformationMessage('当前还没有升级计划，先生成计划。');
+      return;
+    }
+    if (check.state !== 'stale' && check.state !== 'drift') {
+      void vscode.window.showInformationMessage('当前计划不需要展开差异。');
+      return;
+    }
+    this.log(`打开计划差异：${check.planId}（${check.state}）`);
+    const plan = readUpgradePlan(root, check.planId);
+    const pomFile = path.join(root, 'pom.xml');
+    const afterFile = path.join(root, '.quality-center', 'upgrade', plan.planId, 'pom.after.xml');
+    if (fs.existsSync(afterFile)) {
+      try {
+        await vscode.commands.executeCommand(
+          'vscode.diff',
+          vscode.Uri.file(afterFile),
+          vscode.Uri.file(pomFile),
+          `${plan.planId} · 计划目标 ↔ 当前 pom`
+        );
+        return;
+      } catch {
+        // 没有 diff 编辑器时退回文本差异文件
+      }
+    }
+    const mismatch = planMismatchPatch(root, plan);
+    if (!mismatch) {
+      void vscode.window.showInformationMessage(
+        '这份旧计划没有目标快照，工作区也没有可展开的 pom 改动；更新或重新生成计划后可查看完整差异。'
+      );
+      return;
+    }
+    const outPath = path.join(root, '.quality-center', 'upgrade', plan.planId, 'pom.mismatch.diff');
+    const header = [
+      `# 计划 ${plan.planId}`,
+      `# 计划基线 ${plan.pomHash}`,
+      `# 计划目标 ${plan.pomHashAfter}`,
+      `# 当前 pom ${check.actualHash}`,
+      `# 判定 ${check.state}：0 项落盘，当前 pom 比计划新`,
+      '# 以下为完整差异（无计划目标快照时显示工作区改动）',
+      ''
+    ].join('\n');
+    try {
+      fs.mkdirSync(path.dirname(outPath), { recursive: true });
+      fs.writeFileSync(outPath, header + mismatch.patch, 'utf8');
+      const document = await vscode.workspace.openTextDocument(vscode.Uri.file(outPath));
+      await vscode.window.showTextDocument(document, { preview: true, preserveFocus: false });
+    } catch (err) {
+      void vscode.window.showWarningMessage(`无法打开完整差异：${(err as Error).message}`);
     }
   }
 
