@@ -737,6 +737,14 @@ async function main() {
       customPolicy.runClosed === true,
     JSON.stringify({ default: defaultPolicy.readiness, custom: customPolicy.readiness })
   );
+  check(
+    'completion 账本与 counts/scopeCoverage 一致',
+    customPolicy.completion?.eligibleRemaining === customPolicy.counts?.eligibleRemaining &&
+      customPolicy.completion?.manual === customPolicy.counts?.manual &&
+      Array.isArray(customPolicy.scopeCoverage) &&
+      customPolicy.scopeCoverage.some((item) => item.scope === 'consolidation'),
+    JSON.stringify({ completion: customPolicy.completion, counts: customPolicy.counts, scopes: customPolicy.scopeCoverage })
+  );
 
   const manualPolicyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qc-policy-manual-'));
   fs.mkdirSync(path.join(manualPolicyDir, '.quality-center'), { recursive: true });
@@ -747,6 +755,9 @@ async function main() {
       generatedAt: new Date().toISOString(),
       issues: [
         { source: 'spotbugs', severity: 'warning', rule: 'REC_CATCH_EXCEPTION', message: '异常被直接吞掉', file: 'src/main/java/App.java', line: 10 }
+      ],
+      suggestions: [
+        { category: 'duplicate', title: 'JSON 库重复：fastjson、jackson', detail: '建议统一到 Jackson，先改入口再删依赖', impact: 2, impactLabel: '处引用' }
       ],
       summary: { total: 1, spotbugs: 1, warning: 1 }
     }, null, 2),
@@ -763,7 +774,7 @@ async function main() {
   );
   fs.writeFileSync(
     path.join(manualPolicyDir, '.quality-center', 'release-policy.json'),
-    JSON.stringify({ requireTests: false, maxManualItems: 1 }, null, 2),
+    JSON.stringify({ requireTests: false, maxManualItems: 2 }, null, 2),
     'utf8'
   );
   fs.writeFileSync(
@@ -793,7 +804,10 @@ async function main() {
   const manualAllowed = JSON.parse(manualAllowedCall.result?.content?.[0]?.text ?? '{}');
   check(
     'requireTests=false 不强制测试，maxManualItems 放开人工项',
-    manualAllowed.readiness?.level === 'ready' && manualAllowed.releaseReady === true,
+    manualAllowed.readiness?.level === 'ready' && manualAllowed.releaseReady === true &&
+      manualAllowed.completion?.manual === manualAllowed.counts?.manual &&
+      manualAllowed.completion?.manual === 2 &&
+      (manualAllowed.scopeCoverage ?? []).some((item) => item.scope === 'consolidation' && item.openCount === 1),
     JSON.stringify(manualAllowed.readiness)
   );
   fs.writeFileSync(

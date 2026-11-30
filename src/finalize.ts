@@ -485,6 +485,11 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
   const informational = (currentRaw.issues as { source?: string; rule?: string }[]).filter(
     (issue) => issue.source === 'spotbugs' && String(issue.rule ?? '').toUpperCase() === 'SPRING_ENDPOINT'
   ).length;
+  const consolidationCount = (
+    Array.isArray((currentRaw as { suggestions?: unknown }).suggestions)
+      ? ((currentRaw as { suggestions?: { category?: string }[] }).suggestions ?? [])
+      : []
+  ).filter((item) => item.category === 'duplicate').length;
   current.informational = informational;
   current.effectiveTotal = Math.max(0, current.total - informational);
 
@@ -641,9 +646,10 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
   ];
   const risks = mergeRisks(root, options.risks);
   const pendingP0Reason = riskBlockReason(risks);
-  const planPending = plan
-    ? Math.max(0, Number(plan.total ?? 0) - Number(plan.applied ?? 0))
-    : 0;
+  const planBlocked = plan ? (plan.blocked as unknown[] | undefined)?.length ?? 0 : 0;
+  const planOpen = plan ? Math.max(0, Number(plan.total ?? 0) - Number(plan.applied ?? 0)) : 0;
+  // 计划里被策略拒绝/跨大版本阻断的候选不算“还能继续修”的可执行项；否则 finalize 分母永远大于真实可执行面
+  const planPending = Math.max(0, planOpen - planBlocked);
   const declaredEligible =
     options.eligibleRemaining !== undefined && Number.isFinite(Number(options.eligibleRemaining))
       ? Math.max(0, Math.floor(Number(options.eligibleRemaining)))
@@ -655,10 +661,10 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
   const testState = tests?.state ?? 'unknown';
   const reportOnlyTotal = (remaining?.reportOnly ?? []).reduce((sum, item) => sum + item.count, 0);
   const fixed = delta?.removed ?? Math.max(0, Number(baseline?.total ?? current.total) - current.total);
-  const blockedPolicy = remaining
-    ? remaining.policyDenied.length + remaining.crossLine.length
-    : blocked.length;
-  const manual = reportOnlyTotal + Number(remaining?.secrets ?? 0);
+  const blockedPolicy = Math.max(
+    remaining ? remaining.policyDenied.length + remaining.crossLine.length : blocked.length,
+    planBlocked
+  );
   const acceptedRisk = risks.filter((item) => item.acceptance.status === 'accepted').length;
   const familyDecisions = readRuleFamilyDecisions(root);
   const ruleFamilies = buildRuleFamilies(currentRaw.issues as Issue[], familyDecisions);
@@ -681,11 +687,14 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
         family.decision?.status === 'rejected'
     )
     .reduce((sum, family) => sum + family.count, 0);
-  const eligibleRemaining = Math.max(declaredEligible ?? 0, planPending, familyEligible);
+  const ledgerEligible = planPending + familyEligible;
+  const declaredExcess = Math.max(0, (declaredEligible ?? 0) - ledgerEligible);
+  // 账本口径：计划可执行 + 未决定规则族 + AI 额外声明的可执行项；三者相加与最终分母一致
+  const eligibleRemaining = ledgerEligible + declaredExcess;
   const releasePolicy = readReleasePolicy(root);
   const authorizedScopes = state?.scopes?.length ? state.scopes : ['all'];
   const expandedScopes = authorizedScopes.includes('all')
-    ? ['upgrade', 'code', 'secrets', 'static']
+    ? ['upgrade', 'consolidation', 'code', 'secrets', 'static']
     : authorizedScopes.filter((scope) => scope !== 'all');
   const scopeCoverage = expandedScopes.map((scope) => {
     const openCount =
@@ -695,9 +704,11 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
           : Number(current.bySource.trivy ?? 0)
         : scope === 'code'
           ? Number(current.bySource.checkstyle ?? 0)
-          : scope === 'secrets'
-            ? Number(current.bySource.gitleaks ?? 0)
-            : staticCount;
+          : scope === 'consolidation'
+            ? consolidationCount
+            : scope === 'secrets'
+              ? Number(current.bySource.gitleaks ?? 0)
+              : staticCount;
     const phaseEntered =
       scope === 'upgrade'
         ? Boolean(plan)
@@ -762,6 +773,24 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
       reason: 'Top10 之外的规则未归类，先登记人工，不做推断'
     });
   }
+  if (consolidationCount > 0) {
+    completionItems.push({
+      kind: 'scope',
+      id: 'consolidation',
+      count: consolidationCount,
+      status: 'manual',
+      reason: '依赖收敛需要人工确认能力类别、迁移顺序与删除范围，不能自动删依赖'
+    });
+  }
+  if (declaredExcess > 0) {
+    completionItems.push({
+      kind: 'manual',
+      id: 'declared-eligible',
+      count: declaredExcess,
+      status: 'eligible',
+      reason: 'AI 额外声明的可执行项，已并入账本，不能靠口头数字绕过'
+    });
+  }
   const familyManualTotal = completionItems
     .filter((item) => item.kind === 'rule-family' && item.status === 'manual')
     .reduce((sum, item) => sum + item.count, 0);
@@ -794,7 +823,9 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
     });
   }
   const completion = {
-    eligibleRemaining,
+    eligibleRemaining: completionItems
+      .filter((item) => item.status === 'eligible')
+      .reduce((sum, item) => sum + item.count, 0),
     manual: completionItems
       .filter((item) => item.status === 'manual')
       .reduce((sum, item) => sum + item.count, 0),
@@ -803,8 +834,8 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
       .reduce((sum, item) => sum + item.count, 0),
     items: completionItems
   };
-  if (eligibleRemaining > 0) {
-    readiness.blockers.push(`仍有 ${eligibleRemaining} 个当前策略下可执行项未处理`);
+  if (completion.eligibleRemaining > 0) {
+    readiness.blockers.push(`仍有 ${completion.eligibleRemaining} 个当前策略下可执行项未处理`);
   }
   if (pendingP0Reason) {
     readiness.blockers.push(pendingP0Reason);
@@ -856,8 +887,8 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
   } else if (readiness.conditions.length > 0) {
     readiness.level = 'conditional';
   }
-  if (eligibleRemaining > 0) {
-    readiness.nextActions.push('继续修可执行项；每轮结束前重新扫描并更新 eligibleRemaining，不能带着未完成项 finalize');
+  if (completion.eligibleRemaining > 0) {
+    readiness.nextActions.push('继续修可执行项；每轮结束前重新扫描并更新 completion 账本，不能带着未完成项 finalize');
   }
   if (pendingP0Reason) {
     readiness.nextActions.push('补齐 P0 风险卡的影响面/失败表现/回滚/验证，并由用户明确接受或拒绝');
@@ -902,9 +933,9 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
     carryover: sanitizeCarryover(options.carryover),
     counts: {
       fixed,
-      eligibleRemaining,
+      eligibleRemaining: completion.eligibleRemaining,
       blockedPolicy,
-      manual,
+      manual: completion.manual,
       acceptedRisk
     },
     ruleFamilies,
