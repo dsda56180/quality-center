@@ -487,7 +487,7 @@
 | T21 | 并行会话（A 轨） | 已完成（`68f6ae2`） | `src/finalize.ts`、`scripts/verify-upgrade.mjs` | 账本与范围一致性：`completion` 逐项求和、`counts` 同源、`consolidation` 纳入范围覆盖、计划分母排除阻断项 |
 | T22 | 会话 A（MainAgent） | 已完成（0.31.3 / `4e4d9b5`） | `src/ruleFamilies.ts`（新增只读查询）、`src/ruleFamilyState.ts`、`src/mcp.ts`、`scripts/check-rule-families.cjs` | 规则族写入校验：只接受当前规则表中存在的 familyId，未知 ID 不落盘并返回 isError |
 | T23 | 会话 A（MainAgent） | 已完成（0.31.4 / `3ea994e`） | `src/mcp.ts`、`src/scanFreshness.ts`、`scripts/check-scan-freshness.cjs` | 扫描新鲜度与验收证据：全量扫描也检查 build gate，compile 后 Trivy 结果不可作 CVE 验收 |
-| T04 | 待用户决策（MainAgent 准备材料） | 待决策 | 验证项目（外部仓） | 不动插件仓库；用户未选 A/B/C 前不得标已修复 |
+| T04 | 会话 A（MainAgent，用户选 A） | 已完成（A 暂不切换，2026-11-30） | 验证项目（外部仓）、`docs/risk-cards/R-REDIS-SERIALIZER-01.md` | 用户 2026-11-30 选择 A：保留 FastJson2、不上线、不混部；风险卡与验证项目 `accepted-risks.json` 已写入签字/时间/缓解/到期（2027-02-28） |
 
 > 认领只表示文件所有权；合并顺序仍按 15.3。每个任务完成时更新本表状态，波次结束后再统一归档 `PROJECT-STATUS.md`。
 

@@ -1,6 +1,7 @@
 # R-REDIS-SERIALIZER-01 · Redis 序列化器切换风险卡
 
-> 状态：**P0 / pending**。未完成本卡前，验证项目里的序列化器改动不得提交上线，也不得在最终报告里标记“已修复”。
+> 状态：**P0 / accepted（方案 A：暂不切换）**，2026-11-30 由项目负责人确认，到期 **2027-02-28** 复评。
+> 原序列化器改动未上线、不得提交上线；接受的是“暂不切换”，不是“已修复”。未完成本卡的 B/C 方案或到期复评前，最终报告仍不得标记“已修复”。
 
 ## 1. 实际改了什么
 
@@ -123,21 +124,38 @@
 
 ## 8. 接受记录
 
-- 当前 `acceptance.status = pending`，尚无接受人/时间/缓解措施。
-- 用户明确接受后，写入 `.quality-center/accepted-risks.json`：
+- 当前 `acceptance.status = accepted`（方案 A，暂不切换）。签字人 `daisd`，接受时间 `2026-11-30T05:35:00Z`，到期 `2027-02-28`。
+- 缓解措施：保留 `FastJson2JsonRedisSerializer` 现状，不回滚已存在的本地改动也不上线；禁止新旧实例混部；发布窗口不清 Redis 缓存；告警/大屏日志持续监控 `SerializationException` 与 `Unrecognized token`；CVE 仍在 Trivy 计数，不因接受而降级。
+- 到期前必须复评：优先补 C（双读兼容）代码与探针回归；若无 C 且无停机窗口，重新确认 A 续期（续期同样要签字人/时间/到期）。
+- 验证项目记录：`D:\Idea_workspace\nfdh-sms-backend-qcverify-20261125-v3\.quality-center\accepted-risks.json`。
 
 ```json
 {
-  "riskId": "R-REDIS-SERIALIZER-01",
-  "level": "P0",
-  "acceptance": {
-    "status": "accepted",
-    "acceptedBy": "<user>",
-    "acceptedAt": "<ISO time>",
-    "mitigation": "<A/B/C 与具体窗口>",
-    "verification": "<上线后验证结果>",
-    "expiresAt": "<日期>"
-  }
+  "schemaVersion": "1",
+  "updatedAt": "2026-11-30T05:35:00Z",
+  "risks": [
+    {
+      "riskId": "R-REDIS-SERIALIZER-01",
+      "level": "P0",
+      "title": "Redis 序列化器切换（FastJson2 → GenericJackson2）",
+      "change": "值/哈希值序列化器由 FastJson2 改为 Jackson；改动只在本机工作区，未上线",
+      "evidence": ["SerializerProbe 旧 JSON/旧字符串均读失败"],
+      "impact": ["大屏读旧 hash 抛异常", "待确认队列与推送去重失败"],
+      "failureMode": "旧格式对象与裸字符串都不兼容；混部会同时写两种格式",
+      "options": ["A 暂不切换", "B 停机清缓存", "C 双读兼容"],
+      "recommended": "A 暂不切换，到期前复评 B/C",
+      "rollback": "回滚不能恢复已清缓存；禁止混部",
+      "verification": ["SerializerProbe 三样本回归", "日志无反序列化异常"],
+      "acceptance": {
+        "status": "accepted",
+        "acceptedBy": "daisd",
+        "acceptedAt": "2026-11-30T05:35:00Z",
+        "mitigation": "保留 FastJson2，不上线、不混部、不清缓存；监控反序列化异常",
+        "verification": "未上线，无运行时验证；保持现有行为",
+        "expiresAt": "2027-02-28"
+      }
+    }
+  ]
 }
 ```
 

@@ -266,6 +266,14 @@ SpotBugs 结构：
 - 验证：`verify:freshness` 6 项断言；`verify:upgrade` 164 通过；`npm run verify:all` 全绿。
 - 仍未关闭：批次 4 T14–T18；`finalize` 尚未消费 `cveEvidenceValid`（stale Trivy 仍可能被当作验收证据）；T04 Redis P0 待用户选 A/B/C。
 
+### 6.6 T04 收口（Redis 序列化器，用户选 A，2026-11-30）
+
+- 用户选择 **A 暂不切换**：保留 `FastJson2JsonRedisSerializer`，序列化器改动不上线、不混部、不清缓存；CVE 仍计入扫描，不标“已修复”。
+- `docs/risk-cards/R-REDIS-SERIALIZER-01.md` 状态改为 `P0 / accepted`，写入 `acceptedBy=daisd`、`acceptedAt=2026-11-30T05:35:00Z`、缓解措施、到期 `2027-02-28`。
+- 验证项目 `.quality-center/accepted-risks.json` 写入同一份接受记录（`risks[]` 结构，含 title/change/evidence/impact/failureMode/options/recommended/rollback/verification），供 `quality_finalize` 合并，不再返回 P0 pending 阻塞。
+- 到期动作：2027-02-28 前复评 B（停机清缓存）/C（双读兼容）；续期必须重新签字并更新 acceptedAt/expiresAt。
+- 验证项目仍有 59 个文件未提交，本记录不改代码、不提交业务改动。
+
 ## 7. 归档规则
 
 - 本文件只记录“已经发生的事实、验证数据、当前缺口、未决项”，不写未实现的承诺。
@@ -286,6 +294,7 @@ SpotBugs 结构：
 | 2026-11-30 | 文档修订（0.31.1 之后） | 任务清单新增批次 5（T19–T23）并把批次 4 顺延；并行分配按文件所有权分轨；6.2 标注为历史记录，补执行闭环与策略字段缺口 | 本轮仅文档更新，无代码改动 |
 | 2026-11-30 | `0.31.2` / T19 | run 收尾标记与续跑守门：`closedAt`、`needsContinue`、`unfinished`、面板「继续本轮」；复用不再受 30 分钟窗口限制；修 runId 同秒冲突 | `verify:runstate` 10 项断言通过；其余 8 个检查通过；`verify:upgrade` 163 通过 |
 | 2026-11-30 | `0.31.3` / T22 | `quality_rule_family` 写入校验：未知 familyId 返回 `isError` 且不落盘；校验抽成 `applyRuleFamilyDecision()` | `verify:families` 新增断言 PASS；MCP 实测未知族 zero-write；`verify:all` 164 通过 |
+| 2026-11-30 | 文档/风险卡（T04，A 方案） | Redis 序列化器 P0 由 pending 转 accepted（暂不切换）：风险卡与验证项目 `accepted-risks.json` 写入签字、缓解、到期 2027-02-28 | 未上线，无运行时验证；`quality_finalize` 可读取接受记录，CVE 仍计分 |
 | 2026-11-30 | `0.31.3` / T20 / `cd3c7fd` | `requireTests=false` 不再强制测试条件；`maxManualItems` 超阈值降为 `conditional` | `verify:upgrade` 新增默认/自定义策略矩阵，163 通过 |
 | 2026-11-30 | `0.31.3` / T21 / `68f6ae2` | `completion` 账本逐项求和、`counts` 同源、计划分母排除阻断项、`consolidation` 纳入范围覆盖 | `verify:upgrade` 新增账本/计数/范围对账，164 通过 |
 | 2026-11-30 | `0.31.4` / T23 / `3ea994e` | 全量扫描也检查 compile 新鲜度；Trivy 结果返回 `cveEvidenceValid=false` 与 `freshnessWarning` | 新增 `verify:freshness` 6 项断言；`verify:all` 全绿 |
