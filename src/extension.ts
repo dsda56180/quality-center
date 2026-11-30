@@ -160,7 +160,7 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(
     vscode.workspace.onDidSaveTextDocument((document) => {
       const config = vscode.workspace.getConfiguration('qualityCenter');
-      if (!config.get<boolean>('scanOnSave', true)) {
+      if (!config.get<boolean>('scanOnSave', false)) {
         return;
       }
       if (document.uri.scheme !== 'file' || !SAVE_SCAN_EXT.test(document.uri.fsPath)) {
@@ -191,7 +191,7 @@ export function activate(context: vscode.ExtensionContext): void {
       const savedFile = document.uri.fsPath;
       timer = setTimeout(() => {
         if (provider.shouldScanFile(savedFile) && !provider.agentRunActive()) {
-          void provider.scanAndPush();
+          void provider.scanAndPush(false, '保存后重扫');
         }
       }, 1500);
     })

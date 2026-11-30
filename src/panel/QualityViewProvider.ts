@@ -1006,7 +1006,7 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       this.scanInputNote = '还没有可复用的扫描结果';
       this.scanReused = false;
       this.log('启动扫描：还没有可复用的结果');
-      await this.scanAndPush();
+      await this.scanAndPush(false, this.scanInputNote);
       return;
     }
     const inputs = await currentScanInputs(root);
@@ -1020,7 +1020,7 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
     this.scanInputNote = `重扫中：${describeInputsChange(existing.inputs, inputs)}`;
     this.scanReused = false;
     this.log(`启动扫描：${describeInputsChange(existing.inputs, inputs)}`);
-    await this.scanAndPush();
+    await this.scanAndPush(false, this.scanInputNote);
   }
 
   /**
@@ -1050,7 +1050,7 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
   }
 
   /** force=true 表示用户主动开始，忽略「自动扫描暂停」状态 */
-  async scanAndPush(force = false): Promise<void> {
+  async scanAndPush(force = false, reason?: string): Promise<void> {
     if (this.runner.isRunning || this.deepFixState) {
       return;
     }
@@ -1060,6 +1060,10 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
     if (force) {
       this.runner.resume();
     }
+    // 已有结果不代表这次还是“复用”：真正开始扫描时，扫描卡必须改成“重扫中”
+    this.scanInputNote = reason || (force ? '重扫中：手动触发' : '重扫中：扫描输入变化');
+    this.scanReused = false;
+    this.log(`开始扫描：${this.scanInputNote}`);
     this.scanStartedAt = Date.now();
     this.scanProgress = { done: 0, total: 0, active: [] };
     this.deepScanResult = null;

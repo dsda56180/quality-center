@@ -2,7 +2,7 @@
   "name": "quality-center",
   "displayName": "Quality Center 质量中心",
   "description": "聚合代码质量、密钥泄露、依赖漏洞(CVE)、字节码静态缺陷与配置安全的统一面板，支持一键导出给 AI 修复",
-  "version": "0.32.1",
+  "version": "0.32.2",
   "publisher": "dsda56180",
   "license": "MIT",
   "engines": {
@@ -110,12 +110,12 @@
         "qualityCenter.scanOnStartup": {
           "type": "boolean",
           "default": true,
-          "description": "打开项目后，只有在没有上次扫描结果时才自动扫描一次；已有结果直接复用，需要手动点击扫描"
+          "description": "打开项目后，没有上次结果、或 pom/git HEAD/工作区/源文件与上次扫描不一致时才自动扫描一次；输入未变直接复用"
         },
         "qualityCenter.scanOnSave": {
           "type": "boolean",
-          "default": true,
-          "description": "保存文件后自动扫描（仅 java/xml/properties/yml/toml/json 等文件触发，且各扫描器会按文件指纹跳过未变化的检查）"
+          "default": false,
+          "description": "保存文件后自动扫描（默认关闭，避免切换到面板时自动保存触发重扫；开启后仅 java/xml/properties/yml/toml/json 等文件触发，且各扫描器会按文件指纹跳过未变化的检查）"
         },
         "qualityCenter.exportForAgent": {
           "type": "boolean",

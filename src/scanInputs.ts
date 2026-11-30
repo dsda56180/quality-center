@@ -117,7 +117,14 @@ export function sameScanInputs(left?: ScanInputs, right?: ScanInputs): boolean {
     return false;
   }
   if (left.gitHead || right.gitHead) {
-    return left.gitHead === right.gitHead;
+    if (left.gitHead !== right.gitHead) {
+      return false;
+    }
+    // HEAD 相同不代表工作区相同：未提交改动也必须触发重扫
+    if (left.gitStatusHash !== undefined || right.gitStatusHash !== undefined) {
+      return left.gitStatusHash === right.gitStatusHash;
+    }
+    return true;
   }
   if (left.gitStatusHash || right.gitStatusHash) {
     return left.gitStatusHash === right.gitStatusHash;

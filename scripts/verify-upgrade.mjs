@@ -1498,6 +1498,13 @@ async function main() {
   );
   const inputsAfter = await scanInputs.currentScanInputs(driftDir);
   check('输入未变 → 判定可复用，不再重扫', scanInputs.sameScanInputs(inputsBefore, inputsAfter));
+  check(
+    'git HEAD 相同但工作区改了 → 必须重扫',
+    !scanInputs.sameScanInputs(
+      { pomHash: 'sha256:p', gitHead: 'head-a', gitStatusHash: 'status-a' },
+      { pomHash: 'sha256:p', gitHead: 'head-a', gitStatusHash: 'status-b' }
+    )
+  );
   fs.appendFileSync(driftPom, '<!-- 再改一次 -->\n', 'utf8');
   const inputsChanged = await scanInputs.currentScanInputs(driftDir);
   check('pom 改了 → 判定必须重扫', !scanInputs.sameScanInputs(inputsBefore, inputsChanged));
