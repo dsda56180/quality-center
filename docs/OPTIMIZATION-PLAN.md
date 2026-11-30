@@ -484,9 +484,25 @@
 | --- | --- | --- | --- | --- |
 | T19 | 会话 A（MainAgent） | 已完成（0.31.2） | `src/runState.ts`、`src/nextAction.ts`、`src/status.ts`、`src/panel/QualityViewProvider.ts`、`src/panel/html.ts`、`scripts/check-runstate.cjs` | 运行续跑守门：`closedAt` 收尾标记、`needsContinue`/`continueHint`、`unfinished` 状态、面板「继续本轮」；空闲任意时长都复用 runId 与基线 |
 | T20 | 并行会话（B 轨） | 已完成（`cd3c7fd`） | `src/finalize.ts`、`src/releasePolicy.ts`、`scripts/verify-upgrade.mjs` | 发布策略 `requireTests`/`maxManualItems` 全字段生效 |
+| T21 | 并行会话（A 轨） | 进行中 | `src/finalize.ts`、`scripts/verify-upgrade.mjs` | 账本与范围一致性 |
+| T22 | 会话 A（MainAgent） | 已完成（0.31.3） | `src/ruleFamilies.ts`（新增只读查询）、`src/ruleFamilyState.ts`、`src/mcp.ts`、`scripts/check-rule-families.cjs` | 规则族写入校验：只接受当前规则表中存在的 familyId，未知 ID 不落盘并返回 isError |
+| T23 | 未认领 | 待认领（依赖 T22） | `src/mcp.ts`、独立 scan-freshness 断言 | 扫描新鲜度与验收证据 |
 | T04 | 未认领 | 待认领 | 验证项目（外部仓） | 不动插件仓库 |
 
 > 认领只表示文件所有权；合并顺序仍按 15.3。每个任务完成时更新本表状态，波次结束后再统一归档 `PROJECT-STATUS.md`。
+
+#### 15.2.1 T19 落地记录（0.31.2，`8865f4e`）
+
+- 交付：`closedAt/closedStatus` 收尾标记；`runSnapshot` 的 `closed/open/needsContinue/idleMinutes/continueHint`；`beginRun` 改为“未收尾即复用”；`ensureRun` 遇已收尾强制开新 run；`status`/`next`/handoff/面板同步；顺手修 `newRunId()` 同秒同 pid 冲突。
+- 验证：`verify:runstate` 10 项断言通过；`verify:panel`、`duplicates`、`scope`、`report`、`families`、`projects`、`prompt` 通过；`verify:upgrade` 163 通过。
+- 复核发现（可继续优化，未纳入 T19）：`active` 仍是 30 分钟窗口、与 `needsContinue` 语义并存，面板因此有两套“是否还在跑”的判断；`unfinished` 只覆盖 `done/clean`，`applied`/`verify` 仍按原动作推进（符合预期，但文案未统一）。这两点并入批次 4 的 T18（面板/状态口径统一）一并处理。
+- 协作事实：并行会话的 `finalize.ts` 在研改动会让 `npm run compile` 短暂失败，T19 的编译与全量验证是在其可编译时点完成的；提交只包含 T19 的 10 个文件。
+
+#### 15.2.2 T22 落地记录（0.31.3）
+
+- 交付：`ruleFamilies.ts` 暴露 `ruleFamilyIds()`/`isRuleFamilyId()`（规则表仍是唯一合法集合）；`ruleFamilyState.ts` 新增 `applyRuleFamilyDecision()`，先校验 status 与 familyId，未知族/非法状态直接返回 `ok:false` 且不写文件；`mcp.ts` 的 `quality_rule_family` 改走该校验路径，失败返回 `isError` 与 `validFamilyIds`；`check-rule-families.cjs` 增加“已知族可写、backlog 规则名被拒、未知 ID 不改文件、非法状态不覆盖”断言。
+- 验证：`verify:families` PASS；真实 MCP 调用（临时 pom 项目）确认 `NEW_UNKNOWN_RULE` → `isError:true` 且 `rule-family-decisions.json` 未生成，`endpoint-marker` → `isError:false` 且正常落盘；`verify:all` 164 通过。
+- 复核发现（转 T23）：`quality_rule_family` 现在会返回 `validFamilyIds`，但 `agentPrompt`/README 尚未把这个错误口径写进给模型的指令；T23 做扫描新鲜度时会同时补“失败后如何纠正”的提示，避免模型重试同一个未知 ID。
 
 1. **并行单位是文件所有权，不是任务数量。** 同一波次内，两个任务不得写同一个文件；需要同文件时自动串行，后一个任务基于前一个合并后的 HEAD 开始。
 2. **一个任务一个 worktree/分支。** 每个任务先跑自己的最小验证；合并前再跑 `npm run verify:all`。面板类任务必须带 `verify:panel` 断言。

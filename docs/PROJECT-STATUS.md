@@ -249,6 +249,14 @@ SpotBugs 结构：
 - 验证：`verify:runstate` 新增 5 项断言（未收尾、空闲提示、空闲复用、收尾关闭、收尾后新 run）；`verify:all` 在无并行在研改动时全绿。
 - 仍未关闭：T04 Redis P0 仍 pending；T21–T23 与批次 4 未开始；T20 已由并行会话提交 `cd3c7fd`。
 
+### 6.5 0.31.3 状态（T22 规则族写入校验，2026-11-30）
+
+- `quality_rule_family` 只接受当前 `RULE_FAMILY_TABLE` 中存在的 `familyId`；未知 ID（含 backlog 规则名）返回 `isError` 并附 `validFamilyIds`，不写 `rule-family-decisions.json`。
+- 校验逻辑抽到 `applyRuleFamilyDecision()`（`ruleFamilyState.ts`），MCP 与后续 CLI/面板可复用，不再各写一份 if。
+- 非法 `status`（非 accepted/rejected/manual）同样拒绝且不覆盖已有决定。
+- 验证：`verify:families` 新增 4 类断言；真实 MCP 调用确认未知族不落盘；`verify:all` 164 通过。
+- 仍未关闭：T21（并行会话在研）、T23 未开始；T04 Redis P0 pending。
+
 ## 7. 归档规则
 
 - 本文件只记录“已经发生的事实、验证数据、当前缺口、未决项”，不写未实现的承诺。
@@ -268,3 +276,4 @@ SpotBugs 结构：
 | 2026-11-30 | `0.31.1` / `a4ea3c0` | 规则族决定持久化、可执行项账本、授权范围覆盖、项目级发布策略、风险 append-only 审计、`runClosed/releaseReady` 语义拆分、失败 package 不计数 | `npm run verify:all` 161 通过；VSIX 打包并安装到 Trae CN |
 | 2026-11-30 | 文档修订（0.31.1 之后） | 任务清单新增批次 5（T19–T23）并把批次 4 顺延；并行分配按文件所有权分轨；6.2 标注为历史记录，补执行闭环与策略字段缺口 | 本轮仅文档更新，无代码改动 |
 | 2026-11-30 | `0.31.2` / T19 | run 收尾标记与续跑守门：`closedAt`、`needsContinue`、`unfinished`、面板「继续本轮」；复用不再受 30 分钟窗口限制；修 runId 同秒冲突 | `verify:runstate` 10 项断言通过；其余 8 个检查通过；`verify:upgrade` 163 通过 |
+| 2026-11-30 | `0.31.3` / T22 | `quality_rule_family` 写入校验：未知 familyId 返回 `isError` 且不落盘；校验抽成 `applyRuleFamilyDecision()` | `verify:families` 新增断言 PASS；MCP 实测未知族 zero-write；`verify:all` 164 通过 |

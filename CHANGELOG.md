@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.31.3
+
+- `quality_rule_family` 写入校验：只接受当前 `RULE_FAMILY_TABLE` 中存在的 `familyId`；未知 ID（含 backlog 规则名）返回 `isError` 与 `validFamilyIds`，且不写 `rule-family-decisions.json`
+- 校验抽成 `applyRuleFamilyDecision()`（`ruleFamilyState.ts`），同时拒绝非法 `status`，避免覆盖已有决定
+- `ruleFamilies.ts` 新增只读查询 `ruleFamilyIds()`/`isRuleFamilyId()`，规则表保持唯一合法集合
+- 验证：`verify:families` 增加已知族可写、未知 ID 拒绝且零写入、非法状态不覆盖断言；MCP 实测通过
+
 ## 0.31.2
 
 - 运行收尾标记：`RunState` 新增 `closedAt/closedStatus`，只有 `finishRun` 写入；`runSnapshot` 暴露 `closed/open/needsContinue/idleMinutes/continueHint`，未收尾的空闲轮次不再被读成“已完成”
