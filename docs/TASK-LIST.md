@@ -124,7 +124,7 @@ T47 用 Maven Resolver 替换 `curl`，支持认证仓库/镜像/离线缓存；
 
 完成标志：关闭态辅助 finalize 不产生 `release`，报告/面板/status/CLI 均无生产准入内容；开启态 PASS/WAIVER/DENY 可解释，DENY 退出 1，硬检查不可豁免；真实项目 DENY，真实 PASS 夹具 PASS。
 
-状态：**done**（本轮提交）；`verify:release-gate` 全过，`verify:upgrade` 207 通过。
+状态：**done**（本轮提交）；`verify:release-gate` 全过，`verify:upgrade` 208 通过，`verify:release-pass` 12 通过。
 
 
 ## 5. 本轮已验证的结论
