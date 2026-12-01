@@ -643,31 +643,224 @@
 
 ## 16. 批次 6：一次到底授权模型（0.33.0，设计定稿）
 
-**立项依据**（`docs/E2E-VERIFICATION-20261201.md`，0.32.13 干净 sms 实测）：
+> 本节是授权模型的**唯一设计基准**；与 §1/§2/§3/§7 冲突时，以本节的四态账本与终态策略为准，其余完成契约、风险门禁、扫描/计划规则继续有效。
+> 实施状态见 `docs/PROJECT-STATUS.md` §8 变更记录。
 
-- 默认策略在基线构建就卡在 `WxControllerTest` 的 `ApplicationContext`（外部 Kafka/Redis/DB），必须事前决定 `runTests=false`；
-- 落盘 framework 3 项 + independent 5 项后 `next=needs-confirm`：`8/9 可执行（20 阻塞 / 1 需跨版本确认）`；
-- `finalize` 仍报 `eligibleRemaining=190 / manual=431 / blocked=28`：8 处密钥、19 项 DM 未授权、1 项跨线、7+ 静态规则族；
-- 结构性问题：cross-line 被算进 `eligible`，但 prompt 禁止 AI 写 cross-line，导致有跨线候选的项目永远不能合法收尾。
+### 16.1 结论与定义
 
-**设计**：`docs/AUTHORIZATION-MODEL.md`（QCAuthorization v1）。核心是“人授权一次、AI 跑到终态”：新增 `.quality-center/authorization.json`，授权时写穿现有 `upgrade-policy`/`release-policy`/`rule-family-decisions`/`accepted-risks`，运行期门禁仍读原文件；cross-line 按 `packageName + to` 精确放行；账本增加 `awaiting-authorization` 四态；`terminalPolicy=report-and-finish` 时未授权项转终态报告而不是对话回合。无授权文件时行为与 0.32.13 完全一致。
+当前流程能自动跑通“计划 → 分组落盘 → 每组建构建 → 复扫 → 收尾账本”，但设计上不允许 AI 无人值守跑完：跨大版本、密钥轮换、间接依赖授权、静态规则族、人工判断项都要在运行中逐点问人；账本还把“未授权的 cross-line”算进 `eligible`，导致有跨线候选的项目永远不能合法收尾。
 
-**批次 6 任务（T24–T33）**
+本设计不改掉这些闸门，而是把它们**前置成一次授权**：人在开始前给出 `.quality-center/authorization.json`（可执行范围 + 例外白名单 + 终态策略），AI 在同一 run 内连续执行到终态；未授权项变成报告里的“待授权/人工”，不再变成对话回合。
 
-| ID | 任务 | 独占文件 | 依赖 | 优先级 |
+**“一次到底”的定义**：一次人类授权 + 一次连续 run，AI 把授权内的项全部处理完，并给出终态结论（`ready/conditional/blocked` + 待授权/人工/阻断清单）；不是“没有任何人工前置”。
+
+### 16.2 现状与停点（0.32.13 干净 sms 实测）
+
+| 停点 | 现状表现 | 根因 |
+| --- | --- | --- |
+| 基线测试依赖外部环境 | `WxControllerTest` 报 `Failed to load ApplicationContext`，门禁不放行 | 默认 `runTests=true` + `buildGate=package`，环境失败与代码失败没区分 |
+| 跨大版本 | 落盘 8/9 后 `next=needs-confirm`：`8/9 可执行（20 阻塞 / 1 需跨版本确认）` | cross-line 只能靠临时 `--allow-cross-line`，无持久授权 |
+| 间接依赖 | 20 项在建计划阶段被跳过 | `allowDependencyManagement=false`，逐点确认，无批量入口 |
+| 静态规则族 | `finalize` 报 `eligibleRemaining=190`，其中 7+ 族 | 每族要求一次确认，无批量预授权 |
+| 密钥 / P0 / 人工项 | `finalize` 仍 8 处密钥、431 项人工、28 项 blocked | 设计上必须人处理，但没有“转终态”的出口 |
+
+结构性问题：`finalize.ts` 的 `planPending = planOpen - planBlocked` 把 cross-line 算进 `eligible`，而 `agentPrompt` 禁止 AI 写 cross-line，形成“修完也不允许收尾”的死锁。
+
+### 16.3 方案比较与选择
+
+| 方案 | 做法 | 优点 | 问题 | 结论 |
 | --- | --- | --- | --- | --- |
-| T24 | 授权 schema、读写与校验 | `src/authorization.ts`、`scripts/check-authorization.cjs` | — | P0 |
-| T25 | 人类授权入口、写穿与 proposal；收口 MCP 扩权入口（DM/族） | `src/authorize.ts`、`src/cli.ts`、`src/mcp.ts`（只读+门禁）、`src/panel/*` | T24 | P0 |
-| T26 | 升级门禁接线（cross-line/DM/失效） | `src/upgradePlanFile.ts`、`src/cli.ts`、`src/mcp.ts` | T24/T25 | P0 |
-| T27 | 四态账本与 next/finalize | `src/finalize.ts`、`src/nextAction.ts`、`src/status.ts`、`src/agentPrompt.ts` | T24 | P0 |
-| T28 | 终态策略、密钥与人工阈值 | `src/finalize.ts`、`src/releasePolicy.ts`、`src/panel/html.ts` | T27 | P0 |
-| T29 | 静态规则族批量授权 | `src/ruleFamilyState.ts`、`src/agentPrompt.ts`、`src/panel/*` | T25 | P1 |
-| T30 | 构建失败分类（环境/代码） | `src/agentOps.ts`、`src/nextAction.ts` | —（可与 T24 并行） | P1 |
-| T31 | 审计、面板与提示词 | `src/upgradeEvents.ts`、`src/panel/*`、`src/agentPrompt.ts`、`README.md` | T26/T27 | P1 |
-| T32 | 端到端验收（干净 sms + 小 fixture） | `scripts/verify-authorization.mjs`、干净 sms 工作空间 | 全部 | P0 |
-| T33 | 兼容优先候选策略（可后置） | `src/upgradePlanFile.ts` | T26 | P2 |
+| A. 授权清单 + 写穿 | 新增 `authorization.json`，授权时写穿现有 policy/族/风险文件；门禁读清单例外 | 一次交互、可审计、与现有状态机兼容 | 需要新模块与四态账本改造 | **采用** |
+| B. 只做档位预设 | `conservative/standard/aggressive` 三档直接生效 | 交互最少 | 粒度粗，cross-line/DM 易过度授权，无法逐包例外 | 作为 A 的面板预设，不单独做 |
+| C. 逐项令牌 | 每个候选/每族单独发 token | 最细 | 190 项、20 依赖，授权成本高于修复 | 作为 A 的例外粒度（per-package/per-family） |
+| D. 维持现状 | 逐点 `needs-confirm` | 最安全、零改动 | 无法一次到底；跨线还卡死收尾 | 保留为默认 `stop-at-gates` |
+| E. AI 自授权 | AI 自己写授权文件 | 真正无人 | 安全边界失守，等于取消门禁 | **禁止** |
 
-**分轨建议**
+**结论：A 最合适，但必须同时吸收 B 的预设和 C 的例外粒度**——预设只是生成清单的快捷方式，任何一项仍可单独勾选/取消；清单是唯一事实。
+
+A 相对 B/C/D 的决定性优势：它把“授权”从对话状态变成**可校验、可失效、可审计的文件状态**，同时不改变任何现有门禁的判定逻辑。仅做 B 会在跨线/DM 上过度授权；仅做 C 授权成本过高；维持 D 则 E2E 的 5 个停点一个都消不掉。
+
+A 落地时必须带两个修正，否则授权会被绕过或过度放大：
+
+1. `dependencyManagement` 只能**逐包**追加 `dependencyManagementAllowlist`，保持 `allowDependencyManagement=false`，不打开全局开关。
+2. 现有 MCP 的三个扩权入口（`allowCrossLine`、`quality_dependency_management`、`quality_rule_family`）必须按清单校验，见 §16.7。
+
+### 16.4 QCAuthorization v1
+
+#### 16.4.1 文件与写入者
+
+- 路径：`.quality-center/authorization.json`；另有只读提案 `.quality-center/authorization-proposal.json`（AI/工具生成，供人勾选）。
+- **写入者只有人**：
+  - 面板「授权并开始」按钮（主路径，勾选 + 摘要 + 风险卡确认）；
+  - `quality-center authorize` 交互式 CLI（必须 TTY 输入 `grantedBy` 与确认词，非交互调用直接失败）；
+  - MCP 只提供只读（`quality_authorization` 或并入 `quality_agent_brief`），**不提供写授权工具**；
+  - `agentPrompt` 明确：AI 可生成/更新 proposal，不得创建、修改、删除 `authorization.json`，也不得用 shell 伪造。
+
+#### 16.4.2 Schema（v1）
+
+```json
+{
+  "schemaVersion": "1",
+  "authorizationId": "auth-20261201-0915",
+  "status": "active",
+  "grantedAt": "2026-12-01T09:15:00+08:00",
+  "grantedBy": "daisd",
+  "expiresAt": "2026-12-08T09:15:00+08:00",
+  "runId": null,
+  "terminalPolicy": "report-and-finish",
+  "scopes": ["upgrade", "code", "static", "secrets"],
+  "upgrade": {
+    "runTests": false,
+    "buildGate": "package",
+    "crossLine": {
+      "mode": "allow-list",
+      "packages": [
+        {
+          "packageName": "org.apache.poi:poi-ooxml",
+          "to": "5.4.0",
+          "riskId": "R-POI-5X-01",
+          "compatEvidence": "mvn -DskipTests package 通过；POI 3.x/5.x API 差异已核对"
+        }
+      ]
+    },
+    "dependencyManagement": {
+      "mode": "allow-list",
+      "packages": [
+        { "packageName": "com.baomidou:mybatis-plus", "reason": "间接依赖 CVE，需在 dependencyManagement 锁定" }
+      ]
+    }
+  },
+  "static": {
+    "families": {
+      "accepted": ["expose-internal", "serial-version", "bean-property-injection"],
+      "rejected": ["checkstyle-semantic"],
+      "manual": ["qcsec-config", "astgrep-semantic"]
+    },
+    "maxBatch": 50,
+    "sampleDiffRequired": true
+  },
+  "release": { "maxManualItems": 500, "requireTests": false },
+  "secrets": { "mode": "report-only", "rotationConfirmedBy": null, "rotationConfirmedAt": null },
+  "risks": { "accepted": [] },
+  "binding": { "baseCommit": "9d4abfe", "policyFingerprint": "sha256:…" }
+}
+```
+
+#### 16.4.3 字段语义
+
+| 字段 | 语义 |
+| --- | --- |
+| `terminalPolicy` | `stop-at-gates`（默认，等同现状）或 `report-and-finish`（一次到底）；只影响“未授权项是否转终态”，不影响门禁 |
+| `scopes` | 本次授权自动处理的类别；`all` 等价全选 |
+| `upgrade.runTests/buildGate` | 授权时写穿 `upgrade-policy.json`；不允许命令行临时绕过 |
+| `upgrade.crossLine.packages` | 精确匹配 `packageName + to` 才允许 apply；缺 `riskId`/`compatEvidence` 的条目在授权写入时即拒绝 |
+| `upgrade.dependencyManagement` | 授权时按包追加 `dependencyManagementAllowlist`，保持 `allowDependencyManagement=false`；已有计划若已跳过这些项，需重新 plan |
+| `static.families` | 授权时批量写穿 `rule-family-decisions.json`（`decidedBy=grantedBy`）；未知族拒绝；`maxBatch` 限制单次批量写入条数 |
+| `secrets` | 永远是 report-only；`rotationConfirmed*` 只能由人填，填充后才可能 `ready` |
+| `risks.accepted` | 仅允许人随授权一起预接受；每条必须有 `riskId/acceptedBy/acceptedAt/mitigation/expiresAt`，且对应风险卡存在（字段口径见 §3.2、§3.4） |
+| `binding` | 授权时快照 `baseCommit` 与策略文件指纹；运行中策略被外部改动 → 授权失效 |
+
+#### 16.4.4 生命周期与失效
+
+`proposal` → `granted`（人确认并写文件） → `active`（首次使用时绑定 `runId`） → `consumed`（finalize 后） / `expired` / `revoked`。
+
+- **一授权一 run**：首次被 `quality_next`/`apply` 读取时写入 `runId`；run 收尾（含 blocked/conditional）即 `consumed`。续跑沿用同一 `runId`（T19 的 `needsContinue`）时授权仍有效；新 run 必须重新授权。
+- 过期（默认 7 天，可配 1–30 天）、`authorize --revoke`、`policyFingerprint` 变化、`baseCommit` 不符（可选开启）都会立即失效，`next` 回到 `needs-confirm`。
+- 授权事件：`authorization.granted / revoked / expired / consumed`，供面板与审计读取。
+
+#### 16.4.5 优先级与写穿
+
+`authorization.json` 的显式例外 > 参数默认 > policy 默认。授权写入时**写穿**到现有文件，运行期门禁仍读原文件；`authorization.json` 只负责“例外（cross-line）、终态策略、审计、失效”。写穿后必须重算 `policyFingerprint`，指纹不一致即授权无效，杜绝“文件说不行、清单说行”的双层真相。
+
+### 16.5 账本与状态机
+
+`finalize` 的 `completion` / `counts` 增加第四类：
+
+| 状态 | 含义 | 影响 |
+| --- | --- | --- |
+| `eligible` | 已授权且可自动写 | `finalize` 必须为 0；否则拒绝收尾 |
+| `awaiting-authorization` | 缺授权（未列 cross-line、DM 未授权、族未决定） | stop 模式：`next=needs-confirm`；report 模式：计入 carryover，允许收尾，最高 conditional |
+| `manual` | 人工判断/收敛/静态残余 | 超过 `maxManualItems` → conditional |
+| `blocked` | 密钥未轮换、P0 未接受、构建/环境硬失败 | 最高 blocked |
+
+`next` 行为矩阵：
+
+| authorized 剩余 | awaiting 剩余 | terminalPolicy | next |
+| --- | --- | --- | --- |
+| >0 | 任意 | 任意 | `apply/fix/phase`（继续修，不再问） |
+| 0 | >0 | `stop-at-gates` | `needs-confirm`（现状） |
+| 0 | >0 | `report-and-finish` | `finalize`（carryover 写明 awaiting 项） |
+| 0 | 0 | 任意 | `finalize` |
+
+关键修复：`eligibleRemaining` 只统计 authorized 剩余；cross-line 未列入清单时进入 `awaiting-authorization`，不再堵死收尾。AI 传入的 `eligibleRemaining` 仍只能更严格（取账本与声明的较大值），不能覆盖账本。
+
+`finalize` 返回语义：
+
+- `report-and-finish`：authorized=0 即 `ok=true`（允许收尾），即使还有 awaiting/manual；`readiness` 按密钥/P0/manual 阈值落到 `conditional/blocked`。
+- `stop-at-gates`：保持现状，authorized=0 但 awaiting>0 时返回“仍有 N 项待授权”，不收尾。
+
+### 16.6 阶段接线
+
+- **plan**：读取授权写穿后的 `upgrade-policy`（DM 逐包白名单）；若政策已变但计划仍旧 → `next` 返回 `action=plan`，提示重新生成，避免“授权了但计划里没有”。
+- **apply**：`allowCrossLine` 不再单独生效，必须命中清单 `packageName + to`；授权失效/包不匹配 → 拒绝并说明缺哪条。
+- **static**：`quality_agent_brief` 输出已授权/待决定族；首次批量写前给样本 diff（`sampleDiffRequired`），单次不超过 `maxBatch`；`quality_rule_family` 仍可改单族，但有授权文件时必须与清单一致。
+- **secrets**：只报告、不自动改；`rotationConfirmed*` 只能人填；有授权文件时也不会因密钥停下，除非 `terminalPolicy=stop-at-gates`。
+- **build**：新增失败分类 `environment | code | dependency`；环境类（ApplicationContext/Kafka/连接拒绝）登记为环境阻断，允许按终态策略收尾；代码类仍按同组 2 次失败回滚。
+- **finalize**：四态账本；`awaitingAuthorization` 进入 `completion.items` 与 Markdown 报告；`awaiting` 计为条件项，不当作 blocker。
+- **status / panel**：显示授权摘要（谁、何时、到期、已消费/失效原因）、`awaiting` 数量、密钥/P0 状态；提供「授权并开始」「撤销授权」「查看提案」。
+- **prompt**：`autopilot` 改为“先读授权清单；缺失才问一次；清单内不再确认；只有硬停止才问”。`drive` 保留 4 项确认，但回答写入授权（仍由人点确认）。
+
+### 16.7 安全：现有扩权入口收口
+
+当前 MCP 有三个“AI 可自行扩权”的入口，若不收口，授权清单形同虚设：
+
+| 入口 | 现在能做什么 | 有授权文件时的规则 |
+| --- | --- | --- |
+| `quality_upgrade_apply.allowCrossLine` | AI 自己传 `true` 就能写跨线 | 参数不再单独生效；必须命中清单 `packageName + to`，否则 `isError` 并指出缺哪条 |
+| `quality_dependency_management` | AI 可把任意包追加进 `dependencyManagementAllowlist` 并重排计划 | 只允许追加清单 `upgrade.dependencyManagement.packages` 内的包；清单外返回“需人在面板授权”；永不把 `allowDependencyManagement` 翻成 `true` |
+| `quality_rule_family` | AI 可把族写成 `accepted`，等于自批静态批量 | 族必须在清单 `static.families` 的 accepted/rejected/manual 之一，写入必须一致；清单未列 → `isError` |
+
+无 `authorization.json` 时，这三个入口保持 0.32.13 的现有行为（逐点确认），旧项目不回归。
+
+其他安全约束：
+
+- 硬停止（不受 `report-and-finish` 影响）：授权失效/过期、P0 风险未在清单内、构建代码类失败同组 2 次、跨线包不在清单、用户撤销。
+- 禁止 AI 写授权；禁止 AI 填 `rotationConfirmed*`；禁止 AI 把 `awaiting` 写成“已修复”。
+- 授权摘要进入 `final-report.json`，报告必须能回答“哪些是授权后自动做的、哪些原本就未授权”。
+- 写授权是本地文件操作，无法密码学防伪；通过 UI 交互、`grantedBy` 必填、事件审计与 prompt 约束降低误用，不假装强安全。
+
+### 16.8 兼容与迁移
+
+- 无 `authorization.json` = `stop-at-gates`，行为与 0.32.13 完全一致；旧项目零迁移。
+- 旧 `final-report.json` 没有 `awaitingAuthorization` 时，面板显示“未评估”，不默认 ready。
+- 授权 schema 版本不符 → 不读、不猜，提示重新授权。
+
+### 16.9 验收标准
+
+1. **一次授权跑通**（干净 sms）：授权 `runTests=false`、DM 白名单 19 项、cross-line `poi-ooxml→5.4.0`、`terminalPolicy=report-and-finish`；run 内不再出现 `needs-confirm`；final 报告为 `conditional`，列 8 处密钥、431 项人工、未授权族；授权状态 `consumed`。
+2. **真 ready**（合成小项目）：无 cross-line、3 个族 accepted、测试通过、无密钥/P0 → `ready`，全程零提问。
+3. **反向**：无授权时 cross-line 仍 `needs-confirm`；未授权 apply 被拒；AI 侧无写授权工具；过期/撤销后立即失效；三个扩权入口在清单外被拒。
+4. **账本**：cross-line 未授权时 `eligibleRemaining=0`、`awaitingAuthorization=1`；finalize 允许收尾且不误报 ready。
+5. `npm run verify:all` 全绿，新增 `verify:authorization` 覆盖上述场景。
+
+### 16.10 任务清单（T24–T33）
+
+| ID | 任务 | 交付物 | 依赖 | 验收 | 优先级 |
+| --- | --- | --- | --- | --- | --- |
+| T24 | 授权 schema、读写与校验 | `src/authorization.ts`、`scripts/check-authorization.cjs` | — | 缺字段/过期/指纹不符/未知包/未知族一律拒绝；单测覆盖 | P0 |
+| T25 | 人类授权入口、写穿与 proposal；收口 MCP 扩权入口（DM/族） | `src/authorize.ts`、`src/cli.ts`、`src/mcp.ts`（只读+门禁）、`src/panel/*` | T24 | 非 TTY 调用失败；MCP 无写授权工具；清单外包/族被拒；授权后 policy/族/风险文件一致；有摘要 | P0 |
+| T26 | 升级门禁接线（cross-line/DM/失效） | `src/upgradePlanFile.ts`、`src/cli.ts`、`src/mcp.ts` | T24/T25 | 授权 cross-line 可落盘且精确匹配；未授权/过期/单传 `allowCrossLine` 均拒绝；DM 项进入新计划 | P0 |
+| T27 | 四态账本与 next/finalize | `src/finalize.ts`、`src/nextAction.ts`、`src/status.ts`、`src/agentPrompt.ts` | T24 | cross-line 未授权不再计入 eligible；report 模式可收尾；awaiting 字段进报告 | P0 |
+| T28 | 终态策略、密钥与人工阈值 | `src/finalize.ts`、`src/releasePolicy.ts`、`src/panel/html.ts` | T27 | report 模式零中途提问；密钥/P0 最高 blocked；manual 超阈值 conditional | P0 |
+| T29 | 静态规则族批量授权 | `src/ruleFamilyState.ts`、`src/agentPrompt.ts`、`src/panel/*` | T25 | 7 族一次授予；未知族拒绝；首次批量前样本 diff；单批 ≤ maxBatch | P1 |
+| T30 | 构建失败分类（环境/代码） | `src/agentOps.ts`、`src/nextAction.ts` | —（可与 T24 并行） | 环境失败（ApplicationContext/Kafka）识别为 environment；代码失败仍走修复/回滚 | P1 |
+| T31 | 审计、面板与提示词 | `src/upgradeEvents.ts`、`src/panel/*`、`src/agentPrompt.ts`、`README.md` | T26/T27 | 授权事件可追溯；面板与 brief 同源；autopilot 文案与门禁一致 | P1 |
+| T32 | 端到端验收（干净 sms + 小 fixture） | `scripts/verify-authorization.mjs`、干净 sms 工作空间 | 全部 | §16.9 五条全部通过；`verify:all` 绿 | P0 |
+| T33 | 兼容优先候选策略 | `src/upgradePlanFile.ts` | T26 | 同线有修复版本时不提 cross-line；无修复才升级跨线 | P2 |
+
+执行顺序：T24 → T25 →（T26 ∥ T29）→ T27 → T28 →（T30 ∥ T31）→ T32；T33 可后置。
+
+### 16.11 分轨与归属登记
 
 - A 轨（核心）：T24 → T25 → T26 → T27 → T28；独占 `authorization.ts`、`authorize.ts`、`finalize.ts`、`nextAction.ts`。
 - B 轨（静态）：T29；等 T25 后启动，独占 `ruleFamilyState.ts`。
@@ -675,12 +868,16 @@
 - D 轨（审计/面板/文案）：T31；等 T26/T27 合并后启动。
 - T32 最后统一验收；T33 视 cross-line 授权量决定是否做。
 
-**归属登记（一次标全，生效优先于后续口头分配）**
-
 | 范围 | 归属 | 状态 | 依据 |
 | --- | --- | --- | --- |
-| 设计与文档（本节 + `AUTHORIZATION-MODEL.md`） | 本会话（S1） | 已完成（2026-12-01，待提交） | 用户指示“分析设计方案、更新文档并生成任务清单” |
-| 实现 T24–T33 | 本会话（S1） | 已整批登记，**代码未开工** | 按“一阶段一整批登记”规则，防止其它执行体抢占；开工前需先在本节把状态改为“进行中” |
+| 设计与文档（本节） | 本会话（S1） | 已完成（2026-12-01） | 用户指示“分析设计方案、更新文档并生成任务清单” |
+| 实现 T24–T33 | 本会话（S1） | 已整批登记，**代码未开工** | 按“一阶段一整批登记”规则；开工前需先把状态改为“进行中” |
 | 验收/复核 | 其它执行体 | 只读 | 未开工前不得写上述独占文件 |
 
-> 与 0.32.x 的兼容：没有 `authorization.json` 时 `terminalPolicy` 按 `stop-at-gates`，`next`/`finalize` 行为不变；旧报告缺 `awaitingAuthorization` 时面板显示“未评估”。
+### 16.12 未决问题（实现前需拍板）
+
+1. P0 风险预接受是否允许随授权批量签？建议允许但必须逐条列 `riskId` 与缓解、到期，且风险卡已存在；默认空。
+2. `report-and-finish` 下 `manual` 阈值默认值：保持 0（只能 conditional）还是给项目级默认 500？建议保持 0，授权里显式填。
+3. 环境类失败的判定边界：仅靠日志关键字（ApplicationContext/Kafka/Connection refused）是否足够，还是要项目声明 `testEnvRequired`？
+4. 跨线兼容证据的最低要求：`mvn -DskipTests package` 是否够，还是必须附 API 差异清单与单测？
+5. 授权有效期默认 7 天是否合适；是否支持“仅本 run 有效”（`expiresAt` 为空时以 consumed 为界）。
