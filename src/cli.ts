@@ -10,6 +10,7 @@
  */
 import * as fs from 'fs';
 import * as path from 'path';
+import * as readline from 'readline/promises';
 import { toSarif, toWorkflowCommands } from './sarif';
 import {
   buildProject,
@@ -42,6 +43,8 @@ import { explainBuildFailure } from './explain';
 import { integrate } from './integrate';
 import { buildAgentFacts, buildAgentPrompt, type AgentScope } from './agentPrompt';
 import { beginRun, beginTool, endTool, finishRun, readRunState, setRunActor } from './runState';
+import { authorizationSummary, applyAuthorization, previewAuthorization, revokeAuthorization } from './authorize';
+import { loadAuthorization } from './authorization';
 
 const HELP = `质量中心（quality-center）命令行 —— 给 AI agent 与 CI 用的无界面接口
 
@@ -61,6 +64,7 @@ const HELP = `质量中心（quality-center）命令行 —— 给 AI agent 与 
   quality-center upgrade check [目录]    校验当前 pom 是否与计划一致（CI 门禁）
   quality-center upgrade revert [目录]   回滚到计划生成前的 pom 快照
   quality-center upgrade log [目录]      查看升级事件流与计划汇总（--plan / --limit / --json）
+  quality-center authorize [目录]       人类授权：读取清单、确认后写穿策略（仅 TTY；--show/--revoke）
   quality-center integrate [目录]        写入策略/启动器/Skill 与各编辑器适配器
   quality-center mcp                     以 MCP(stdio) 服务端运行，供 agent 直接调用
   quality-center help | version
@@ -125,7 +129,7 @@ interface Args {
 function parseArgs(argv: string[]): Args {
   const flags: Record<string, string | true> = {};
   const positional: string[] = [];
-  const takesValue = new Set(['--only', '--fail-on', '--out', '--path', '--plan', '--hash', '--group', '--detail', '--top', '--log', '--mute', '--sarif', '--failure', '--scope', '--rebase']);
+  const takesValue = new Set(['--only', '--fail-on', '--out', '--path', '--plan', '--hash', '--group', '--detail', '--top', '--log', '--mute', '--sarif', '--failure', '--scope', '--rebase', '--file', '--by']);
   for (let i = 0; i < argv.length; i += 1) {
     const item = argv[i];
     if (item.startsWith('--')) {
@@ -837,6 +841,97 @@ async function statusCommand(args: Args): Promise<number> {
   return 0;
 }
 
+async function authorizeCommand(args: Args): Promise<number> {
+  const root = targetRoot(args);
+  const json = args.flags['--json'] === true;
+  if (args.flags['--show'] === true) {
+    const loaded = loadAuthorization(root);
+    if (json) {
+      process.stdout.write(`${JSON.stringify({ status: loaded.status, exists: loaded.exists, ...loaded.value, errors: loaded.errors }, null, 2)}\n`);
+    } else if (!loaded.exists) {
+      process.stdout.write('没有授权文件。\n');
+    } else if (loaded.value) {
+      process.stdout.write(`${authorizationSummary(loaded.value)}\n状态：${loaded.status}${loaded.fingerprintMismatch ? '（策略指纹已变化，授权失效）' : ''}\n`);
+    } else {
+      process.stdout.write(`授权文件无效：\n${loaded.errors.map((item) => `  - ${item}`).join('\n')}\n`);
+    }
+    return loaded.status === 'invalid' && loaded.exists ? 1 : 0;
+  }
+  if (process.stdin.isTTY !== true) {
+    process.stderr.write('非交互调用禁止写授权：authorize 必须由人在终端确认；AI/MCP/CI 都不得代签。\n');
+    return 3;
+  }
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    if (args.flags['--revoke'] === true) {
+      const byRaw = typeof args.flags['--by'] === 'string' ? String(args.flags['--by']) : '';
+      const by = byRaw || (await rl.question('撤销操作人（写入审计）：'));
+      if (!by.trim()) {
+        process.stderr.write('撤销必须记录操作人。\n');
+        return 3;
+      }
+      const outcome = revokeAuthorization(root, by);
+      if (!outcome.ok) {
+        process.stderr.write(`${outcome.error}\n`);
+        return 2;
+      }
+      process.stdout.write(`已撤销授权 ${outcome.value?.authorizationId}。已接受的风险不会自动撤回。\n`);
+      return 0;
+    }
+    const fileRaw = typeof args.flags['--file'] === 'string' ? String(args.flags['--file']) : '';
+    if (!fileRaw) {
+      process.stderr.write('缺少 --file <授权清单.json>。先用面板/提案生成清单，再由人在终端确认。\n');
+      return 3;
+    }
+    let raw: unknown;
+    try {
+      raw = JSON.parse(fs.readFileSync(path.resolve(root, fileRaw), 'utf8'));
+    } catch (error) {
+      process.stderr.write(`读授权清单失败：${error instanceof Error ? error.message : String(error)}\n`);
+      return 2;
+    }
+    if (!raw || typeof raw !== 'object') {
+      process.stderr.write('授权清单必须是 JSON 对象。\n');
+      return 3;
+    }
+    const document = raw as Record<string, unknown>;
+    const byRaw = typeof args.flags['--by'] === 'string' ? String(args.flags['--by']) : '';
+    if (typeof document.grantedBy !== 'string' || !document.grantedBy.trim()) {
+      const answer = (await rl.question('授权人（写入审计，不能为空）：')).trim();
+      if (!answer) {
+        process.stderr.write('授权人不能为空。\n');
+        return 3;
+      }
+      document.grantedBy = answer;
+    } else if (byRaw) {
+      document.grantedBy = byRaw;
+    }
+    if (typeof document.status !== 'string') {
+      document.status = 'active';
+    }
+    const preview = previewAuthorization(root, document);
+    if (!preview.ok) {
+      process.stderr.write(`授权被拒绝（未写入任何文件）：\n${preview.errors.map((item) => `  - ${item}`).join('\n')}\n`);
+      return 1;
+    }
+    process.stdout.write(`${authorizationSummary(preview.value!)}\n`);
+    const confirm = (await rl.question('确认执行请输入 GRANT：')).trim();
+    if (confirm !== 'GRANT') {
+      process.stderr.write('未确认，已取消（未写入）。\n');
+      return 3;
+    }
+    const outcome = applyAuthorization(root, document);
+    if (!outcome.ok) {
+      process.stderr.write(`写入失败：\n${outcome.errors.map((item) => `  - ${item}`).join('\n')}\n`);
+      return 2;
+    }
+    process.stdout.write(`授权 ${outcome.value?.authorizationId} 已生效，指纹 ${outcome.value?.binding.policyFingerprint}\n`);
+    return 0;
+  } finally {
+    rl.close();
+  }
+}
+
 async function dispatch(args: ReturnType<typeof parseArgs>): Promise<number> {
   switch (args.command) {
     case 'scan':
@@ -859,6 +954,8 @@ async function dispatch(args: ReturnType<typeof parseArgs>): Promise<number> {
       return reportCommand(args);
     case 'upgrade':
       return upgradeCommand(args);
+    case 'authorize':
+      return authorizeCommand(args);
     case 'integrate':
       return integrateCommand(args);
     case 'mcp':

@@ -209,5 +209,121 @@ assert.strictEqual(consumed.status, 'consumed');
 assert.strictEqual(auth.loadAuthorization(root, { now }).status, 'consumed');
 assert.strictEqual(auth.loadAuthorization(path.join(root, 'missing'), { now }).exists, false);
 
+// T25：写穿与风险卡
+const { previewAuthorization, applyAuthorization, revokeAuthorization, authorizationSummary, readRiskCards } = require(path.join(
+  __dirname,
+  '..',
+  'out',
+  'authorize.js'
+));
+const sprintRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'qc-auth-apply-'));
+fs.mkdirSync(path.join(sprintRoot, '.quality-center', 'risk-cards'), { recursive: true });
+fs.writeFileSync(
+  path.join(sprintRoot, '.quality-center', 'upgrade-policy.json'),
+  JSON.stringify(
+    {
+      schemaVersion: '1',
+      runTests: true,
+      buildGate: 'package',
+      allowDependencyManagement: false,
+      dependencyManagementAllowlist: ['existing:artifact']
+    },
+    null,
+    2
+  )
+);
+fs.writeFileSync(
+  path.join(sprintRoot, '.quality-center', 'release-policy.json'),
+  JSON.stringify({ minExecutedTests: 10, requireTests: true, maxManualItems: 0 }, null, 2)
+);
+fs.writeFileSync(
+  path.join(sprintRoot, '.quality-center', 'risk-cards', 'R-POI-5X-01.json'),
+  JSON.stringify(
+    {
+      riskId: 'R-POI-5X-01',
+      level: 'P0',
+      title: 'POI 跨大版本',
+      change: 'poi-ooxml 3.17 → 5.4.0',
+      failureMode: '导出 Excel 报 NoSuchMethodError',
+      verification: ['导出冒烟通过']
+    },
+    null,
+    2
+  )
+);
+const applyDocument = base({
+  upgrade: {
+    runTests: false,
+    buildGate: 'package',
+    crossLine: {
+      mode: 'allow-list',
+      packages: [
+        {
+          packageName: 'org.apache.poi:poi-ooxml',
+          to: '5.4.0',
+          riskId: 'R-POI-5X-01',
+          compatEvidence: 'dependency:tree 无新增冲突；受影响 API 引用点已逐条核对'
+        }
+      ]
+    },
+    dependencyManagement: {
+      mode: 'allow-list',
+      packages: [{ packageName: 'com.baomidou:mybatis-plus', reason: '间接依赖 CVE，需要锁定版本' }]
+    }
+  },
+  secrets: { mode: 'report-only', rotationConfirmedBy: 'daisd', rotationConfirmedAt: new Date().toISOString() },
+  risks: {
+    accepted: [
+      {
+        riskId: 'R-POI-5X-01',
+        mitigation: '导出与导入各跑一次冒烟，失败即回滚',
+        expiresAt: new Date(Date.now() + 3 * 24 * 3600 * 1000).toISOString()
+      }
+    ]
+  }
+});
+const preview = previewAuthorization(sprintRoot, applyDocument);
+assert.strictEqual(preview.ok, true, preview.errors.join('; '));
+assert.strictEqual(fs.existsSync(path.join(sprintRoot, '.quality-center', 'authorization.json')), false, '预览不得写文件');
+const applied = applyAuthorization(sprintRoot, applyDocument);
+assert.strictEqual(applied.ok, true, applied.errors.join('; '));
+
+const policy = JSON.parse(fs.readFileSync(path.join(sprintRoot, '.quality-center', 'upgrade-policy.json'), 'utf8'));
+assert.strictEqual(policy.runTests, false, '授权写穿 runTests');
+assert.strictEqual(policy.allowDependencyManagement, false, '全局 DM 开关必须保持 false');
+assert(policy.dependencyManagementAllowlist.includes('com.baomidou:mybatis-plus'));
+assert(policy.dependencyManagementAllowlist.includes('existing:artifact'), '已有白名单必须保留');
+const release = JSON.parse(fs.readFileSync(path.join(sprintRoot, '.quality-center', 'release-policy.json'), 'utf8'));
+assert.strictEqual(release.maxManualItems, 0);
+const decisions = JSON.parse(fs.readFileSync(path.join(sprintRoot, '.quality-center', 'rule-family-decisions.json'), 'utf8'));
+assert.strictEqual(decisions.families[ruleFamilyIds()[0]].status, 'accepted');
+assert.strictEqual(decisions.families[ruleFamilyIds()[0]].decidedBy, 'daisd');
+const accepted = JSON.parse(fs.readFileSync(path.join(sprintRoot, '.quality-center', 'accepted-risks.json'), 'utf8'));
+assert.strictEqual(accepted.risks[0].riskId, 'R-POI-5X-01');
+assert.strictEqual(accepted.risks[0].acceptance.status, 'accepted');
+assert.strictEqual(accepted.risks[0].acceptance.mitigation, '导出与导入各跑一次冒烟，失败即回滚');
+
+const reloaded = auth.loadAuthorization(sprintRoot, { now });
+assert.strictEqual(reloaded.status, 'active');
+assert.strictEqual(reloaded.value.binding.policyFingerprint, auth.policyFingerprint(sprintRoot), '写穿后指纹必须重算');
+const summary = authorizationSummary(reloaded.value);
+assert(summary.includes('跨大版本'));
+assert(summary.includes('poi-ooxml@5.4.0'));
+assert(readRiskCards(sprintRoot).some((item) => item.riskId === 'R-POI-5X-01'));
+
+const revokedOutcome = revokeAuthorization(sprintRoot, 'daisd');
+assert.strictEqual(revokedOutcome.ok, true);
+assert.strictEqual(auth.loadAuthorization(sprintRoot, { now }).status, 'revoked');
+
+// 非 TTY 调用必须拒绝写授权
+const { spawnSync } = require('child_process');
+const cli = path.join(__dirname, '..', 'out', 'cli.js');
+const missingFile = path.join(sprintRoot, 'authorization-template.json');
+fs.writeFileSync(missingFile, JSON.stringify(applyDocument));
+const nonTty = spawnSync(process.execPath, [cli, 'authorize', sprintRoot, '--file', missingFile], { encoding: 'utf8' });
+assert.notStrictEqual(nonTty.status, 0, '非 TTY 不得写授权');
+assert(/非交互调用禁止写授权/.test(nonTty.stderr), nonTty.stderr);
+
 fs.rmSync(root, { recursive: true, force: true });
+fs.rmSync(sprintRoot, { recursive: true, force: true });
 console.log('check-authorization: ok');
