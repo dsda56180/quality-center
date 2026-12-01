@@ -343,6 +343,12 @@ assert.strictEqual(
 );
 const noEvidence = queueApi.recordBatchResult(sprintRoot, queue.batches[0].batchId, { status: 'verified' });
 assert.strictEqual(noEvidence.ok, false, 'verified 不带证据必须拒绝');
+const partial = queueApi.recordBatchResult(sprintRoot, queue.batches[0].batchId, {
+  status: 'verified',
+  evidence: ['部分完成'],
+  items: [{ id: queue.batches[0].itemIds[0], status: 'failed' }]
+});
+assert.strictEqual(partial.queue.batches[0].status, 'failed', '有未 verified 项时整批必须降级 failed');
 const done = queueApi.recordBatchResult(sprintRoot, queue.batches[0].batchId, {
   status: 'verified',
   evidence: ['mvn package 通过', '定向复扫 0 条']
@@ -350,8 +356,8 @@ const done = queueApi.recordBatchResult(sprintRoot, queue.batches[0].batchId, {
 assert.strictEqual(done.ok, true, done.error);
 assert.strictEqual(queueApi.queueSummary(done.queue).remainingBatches, 0, 'verified 后队列必须清空');
 const batchHistory = queueApi.readBatchResults(sprintRoot);
-assert.strictEqual(batchHistory.length, 1, '每次批次结果必须追加 batch-results.jsonl');
-assert.strictEqual(batchHistory[0].status, 'verified');
+assert(batchHistory.length >= 2, '每次批次结果必须追加 batch-results.jsonl');
+assert.strictEqual(batchHistory[batchHistory.length - 1].status, 'verified');
 assert.strictEqual(queueApi.verifiedBatchItemCount(sprintRoot), 2, '终态 fixed 必须能从未被队列重建丢掉的历史里取回 2 项');
 const authEvents = fs
   .readFileSync(path.join(sprintRoot, '.quality-center', 'authorization-events.jsonl'), 'utf8')

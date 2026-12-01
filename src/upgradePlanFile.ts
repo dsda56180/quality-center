@@ -805,10 +805,14 @@ export function rebaseUpgradePlan(
   if (!result.planPath) {
     return result;
   }
-  const seen = new Set(sourcePlan.skipped.map((item) => item.packageName));
-  const mergedSkipped = [...sourcePlan.skipped];
+  // 已升级成候选的包不再保留旧 skipped（否则 rebase 后 skipped 越滚越大），
+  // 但保留仍未成为候选的人工/策略阻断项。
+  const candidateNames = new Set(result.plan.candidates.map((item) => item.packageName));
+  const seen = new Set<string>();
+  const mergedSkipped = sourcePlan.skipped.filter((item) => !candidateNames.has(item.packageName));
+  mergedSkipped.forEach((item) => seen.add(item.packageName));
   result.plan.skipped.forEach((item) => {
-    if (!seen.has(item.packageName)) {
+    if (!seen.has(item.packageName) && !candidateNames.has(item.packageName)) {
       mergedSkipped.push(item);
       seen.add(item.packageName);
     }

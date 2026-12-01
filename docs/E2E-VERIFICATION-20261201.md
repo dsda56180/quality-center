@@ -115,3 +115,25 @@ POI 处置：按推荐永久排除该跨线，`pom.xml` 的 `poi.version` 从 5.
 - `--sample-ack`：`sampleDiffRequired=true` 时，不显式确认样本直接拒绝写穿；面板确认样本页后自动带 `sampleAck`。
 - `evidenceId`：cross-line 授权必须引用 `upgrade compat` 生成的 `cmp-*` 证据文件，缺失/包版本不一致直接拒绝。
 
+### 干净 sms 复测 r2（2026-12-01）
+
+全新 worktree `D:\Idea_workspace\nfdh-sms-backend-e2e-20261201-r2`，分支 `feat/qc-e2e-r2-20261201`，基线 `9d4abfe`，不复用旧现场的任何文件。
+
+| 阶段 | 结果 |
+| --- | --- |
+| 首次扫描（未构建） | 243 项，spotbugs 跳过 |
+| `mvn -DskipTests package` + 复扫 | 805 项，critical 29 / high 192 / medium 369 / low 215 |
+| 计划 | `up-20261201-121507`，9 candidates / 20 skipped |
+| 授权 | `auth-e2e-r2-1796098519285`，仅 `serial-version`，`sampleAck=true`，无跨线、无 DM |
+| 建队 | 1 批 46 项，授权绑定 `run-20261201-041519-32272-1icx` |
+| 执行 | 46 个 Serializable 类补 `serialVersionUID=1L`，`mvn -DskipTests package` BUILD OK，复扫 46→0 |
+| 逐项协议演练 | 同批先写 1 项 failed → 整批自动降级 `failed`；再写全量 verified → 整批 `verified`，队列清零 |
+| 终态 | `allowPartial=true`：`status=blocked`、`runClosed=true`、授权 `consumed`、`counts.fixed=46`、`batchLedger` 全 0、事件 5 条（granted/bound/batch-start/batch-result/consumed） |
+
+复测确认了两个新修正：
+
+- `recordBatchResult` 在 `status=verified` 但存在未 verified 项时，整批降级 `failed`，避免“整批绿、个别红”。
+- rebase 后旧 `skipped` 中已成为候选的包被清理，`skipped` 不再随每次 rebase 累积。
+
+已知基线噪声：`WxControllerTest` 在干净基线就失败（`Tests run: 1, Errors: 1`），所以本轮用 `-DskipTests` 验证编译与打包；终态 `status=blocked` 同时包含该构建失败原因与 151 个未授权可执行项，不是修复失败。
+

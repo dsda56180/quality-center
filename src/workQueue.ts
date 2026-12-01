@@ -422,6 +422,15 @@ export function recordBatchResult(
     item.attempts += 1;
     item.evidence.push(...evidence, ...(override?.evidence ?? []));
   }
+  if (input.status === 'verified') {
+    const unresolved = queue.items.filter(
+      (item) => batch.itemIds.includes(item.id) && item.status !== 'verified' && item.status !== 'skipped'
+    );
+    if (unresolved.length > 0) {
+      batch.status = 'failed';
+      batch.evidence.push(`整批结论被降级为 failed：仍有 ${unresolved.length} 项未 verified`);
+    }
+  }
   queue.generatedAt = new Date().toISOString();
   writeWorkQueue(root, queue);
   appendBatchResultRecord(root, {
