@@ -17,6 +17,7 @@ import {
 } from './ruleFamilies';
 import { readRuleFamilyDecisions } from './ruleFamilyState';
 import {
+  consumeAuthorization,
   crossLineGranted,
   familyGrantFor,
   isAuthorizationActive,
@@ -841,12 +842,15 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
     });
   }
   if (Number(remaining?.secrets ?? 0) > 0) {
+    const confirmed = Boolean(authValue?.secrets?.rotationConfirmedBy);
     completionItems.push({
       kind: 'secrets',
       id: 'secrets',
       count: Number(remaining?.secrets ?? 0),
-      status: 'blocked',
-      reason: '密钥泄露必须先轮换并清理历史'
+      status: confirmed ? 'manual' : 'blocked',
+      reason: confirmed
+        ? `密钥轮换已由 ${authValue?.secrets?.rotationConfirmedBy} 确认；历史清理仍需人工跟踪`
+        : '密钥泄露必须先轮换并清理历史'
     });
   }
   if (blockedPolicy > 0) {
@@ -896,7 +900,14 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
     );
   }
   if (Number(remaining?.secrets ?? 0) > 0) {
-    readiness.blockers.push(`仍有 ${remaining?.secrets ?? 0} 处密钥未轮换/清理`);
+    const confirmed = Boolean(authValue?.secrets?.rotationConfirmedBy);
+    if (confirmed) {
+      readiness.conditions.push(
+        `密钥 ${remaining?.secrets} 处已由 ${authValue?.secrets?.rotationConfirmedBy} 确认轮换；历史提交清理仍需完成`
+      );
+    } else {
+      readiness.blockers.push(`仍有 ${remaining?.secrets} 处密钥未轮换/清理`);
+    }
   }
   if (acceptedRisk > 0) {
     readiness.conditions.push(`已接受 ${acceptedRisk} 个风险，必须按风险卡的缓解与验证执行`);
@@ -952,7 +963,11 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
     readiness.nextActions.push('先运行 quality_build，构建通过后重新 finalize；构建失败不得用报告代替');
   }
   if (Number(remaining?.secrets ?? 0) > 0) {
-    readiness.nextActions.push('先轮换密钥并清理历史泄露，再改配置引用；不要打印原值');
+    readiness.nextActions.push(
+      authValue?.secrets?.rotationConfirmedBy
+        ? '密钥轮换已确认：继续清理历史提交与日志中的旧值，并在报告中登记证据'
+        : '先轮换密钥并清理历史泄露，再改配置引用；不要打印原值'
+    );
   }
   if (acceptedRisk > 0) {
     readiness.nextActions.push('按 accepted-risks.json 的缓解措施上线，并完成风险卡里的上线后验证');
@@ -1046,6 +1061,13 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
       state: plan?.state
     }
   );
+  if (authorization.exists && isAuthorizationActive(authorization) && authorization.value) {
+    try {
+      consumeAuthorization(root, authorization.value);
+    } catch {
+      // 授权消费失败不阻断报告；下次 next 仍会按 active 处理，人工可 revoke
+    }
+  }
 
   return result;
 }
