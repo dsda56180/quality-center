@@ -809,10 +809,14 @@ export function getHtml(nonce: string): string {
     margin: 0; padding: 0; border: 0; background: transparent;
   }
   .wz-plan-focus .wz-primary-row { margin-top: 7px; }
-  .wz-stale-actions { display: flex; flex-wrap: nowrap; gap: 4px; align-items: center; }
+  .wz-stale-actions {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px;
+    max-width: 338px;
+  }
   .wz-stale-actions .wz-stale-action {
-    flex: 0 0 auto; width: auto; max-width: 100%; min-height: 18px; padding: 1px 6px;
+    flex: none; width: 100%; max-width: 100%; min-width: 0; min-height: 18px; padding: 1px 6px;
     font-size: 10px; line-height: 1.4; white-space: nowrap; text-align: center;
+    overflow: hidden; text-overflow: ellipsis;
   }
   .wz-primary {
     display: block; width: 100%; padding: 7px 10px; font-size: 12px; font-weight: 600;
