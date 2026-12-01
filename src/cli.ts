@@ -1089,7 +1089,13 @@ async function main(): Promise<number> {
         durationMs: Date.now() - startedAt,
         errorCode: code === 2 ? 'blocked' : undefined
       });
-      finishRun(root, code === 2 ? 'blocked' : 'done');
+      // 一次性授权绑定 run 后，后续命令必须留在同一个 run 内，直到 finalize 消费授权。
+      // 否则 scan/build 等每条 CLI 都会关掉 run，下一组 upgrade 就因“授权已绑定别的 run”被拒。
+      const auth = loadAuthorization(root);
+      const keepOpen = auth.value?.status === 'active' && Boolean(auth.value.runId);
+      if (!keepOpen) {
+        finishRun(root, code === 2 ? 'blocked' : 'done');
+      }
     }
   }
 }
