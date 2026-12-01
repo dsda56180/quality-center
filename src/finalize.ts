@@ -137,6 +137,8 @@ export interface FinalizeResult {
     unavailableFix?: number;
     manual: number;
     acceptedRisk: number;
+    /** gitleaks 密钥数，独立于是否生成升级计划 */
+    secrets?: number;
   };
   /** 授权审计：终态报告引用事件序号，避免只看最后一个状态 */
   authorizationAudit?: {
@@ -567,6 +569,8 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
   ).filter((item) => item.category === 'duplicate').length;
   current.informational = informational;
   current.effectiveTotal = Math.max(0, current.total - informational);
+  // 密钥数必须独立于“有没有升级计划”：没有 plan 时 remaining 为空，不能把 gitleaks 8 误读成 0。
+  const secretCount = Number(current.bySource.gitleaks ?? 0);
 
   const state = readRunState(root);
   // 收尾必须基于“改动之后的复扫”：AI 经常做完修复直接 finalize，面板于是永远看不到新结果。
@@ -753,7 +757,7 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
       crossLine,
       unavailableFix,
       reportOnly,
-      secrets: Number(bySource.gitleaks ?? 0),
+      secrets: secretCount,
       informational
     };
   } catch {
@@ -1038,12 +1042,12 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
         .join('、')}）；不自动升级，需人工选定可用版本或等待镜像同步`
     });
   }
-  if (Number(remaining?.secrets ?? 0) > 0) {
+  if (secretCount > 0) {
     const confirmed = Boolean(authValue?.secrets?.rotationConfirmedBy);
     completionItems.push({
       kind: 'secrets',
       id: 'secrets',
-      count: Number(remaining?.secrets ?? 0),
+      count: secretCount,
       status: confirmed ? 'manual' : 'blocked',
       reason: confirmed
         ? `密钥轮换已由 ${authValue?.secrets?.rotationConfirmedBy} 确认；历史清理仍需人工跟踪`
@@ -1105,14 +1109,14 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
         : '缺少 build-result.json：先完成 quality_build，再收尾'
     );
   }
-  if (Number(remaining?.secrets ?? 0) > 0) {
+  if (secretCount > 0) {
     const confirmed = Boolean(authValue?.secrets?.rotationConfirmedBy);
     if (confirmed) {
       readiness.conditions.push(
-        `密钥 ${remaining?.secrets} 处已由 ${authValue?.secrets?.rotationConfirmedBy} 确认轮换；历史提交清理仍需完成`
+        `密钥 ${secretCount} 处已由 ${authValue?.secrets?.rotationConfirmedBy} 确认轮换；历史提交清理仍需完成`
       );
     } else {
-      readiness.blockers.push(`仍有 ${remaining?.secrets} 处密钥未轮换/清理`);
+      readiness.blockers.push(`仍有 ${secretCount} 处密钥未轮换/清理`);
     }
   }
   if (acceptedRisk > 0) {
@@ -1178,7 +1182,7 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
   if (!build || build.ok !== true) {
     readiness.nextActions.push('先运行 quality_build，构建通过后重新 finalize；构建失败不得用报告代替');
   }
-  if (Number(remaining?.secrets ?? 0) > 0) {
+  if (secretCount > 0) {
     readiness.nextActions.push(
       authValue?.secrets?.rotationConfirmedBy
         ? '密钥轮换已确认：继续清理历史提交与日志中的旧值，并在报告中登记证据'
@@ -1218,7 +1222,7 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
       testTotal: testsTotal,
       minTests: releasePolicy.minExecutedTests,
       eligible: completion.eligibleRemaining,
-      secrets: Number(remaining?.secrets ?? 0),
+      secrets: secretCount,
       critical: Number(current.bySource.critical ?? 0),
       high: Number(current.bySource.high ?? 0),
       awaiting: completion.awaitingAuthorization ?? 0,
@@ -1272,7 +1276,8 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
       blockedPolicy,
       unavailableFix: unavailableFix.length,
       manual: completion.manual,
-      acceptedRisk
+      acceptedRisk,
+      secrets: secretCount
     },
     batchLedger,
     authorizationAudit,
@@ -1669,9 +1674,10 @@ function renderMarkdown(result: FinalizeResult): string {
         ''
       );
     }
-    if (remaining.secrets > 0) {
-      lines.push('### 密钥（' + remaining.secrets + ' 处）', '', '- 不读取、不打印原值；先轮换并清理历史，再改配置引用。', '');
-    }
+  }
+  const secretTotal = Number(result.counts?.secrets ?? result.remaining?.secrets ?? 0);
+  if (secretTotal > 0) {
+    lines.push('### 密钥（' + secretTotal + ' 处）', '', '- 不读取、不打印原值；先轮换并清理历史，再改配置引用。', '');
   }
   if (result.build) {
     const tests = result.build.tests as

@@ -17,7 +17,8 @@
 - **T49/T50 范围覆盖修正（2026-12-01）**：`scopeCoverage` 改以 `authorization.scopes` 为准，新增 `authorizationLevel/executableOpen/awaitingCount/manualCount`；未授权静态族从 `not-run` 改为 `awaiting-authorization`，code 87 项改记 `manual`，不再把 `run-state.scopes` 为空回退成 `all` 并硬编码 `authorized=true`。r5 只读重算：static 规则族 `1/12`、可执行 0、待授权 143、人工 151；终态仍 `completed` + `conditional`，明确 `completed` 只代表本轮收尾。授权摘要同步展示静态族/DM/跨线覆盖。
 - **v0.32.16 GitHub Release（2026-12-01）**：`v0.32.16` 标签指向 `84313a0`，GitHub Release 已发布；`Publish Extension` 工作流成功并把最终 VSIX 附加为 `quality-center-0.32.16.vsix`（16,925,113 bytes、sha256 `161c98ef…`）。此前本地/GitHub 只到 `v0.28.21`，本轮把 0.29–0.32 的分发缺口补齐。
 - **T52–T55 可开关生产门禁（2026-12-01）**：新增项目级 `.quality-center/release-gate.json`，默认关闭；关闭时 `finalize` 不计算、不追加 blockers/conditions，`release` 字段完全不存在，报告/面板/status/MCP 均不出现“生产准入”。开启后独立计算 `PASS/WAIVER/DENY`：构建、构建新鲜度、测试、可执行未完成、密钥、critical 为硬检查；high/awaiting/manual/unavailable-fix/accepted-risk 可逐项豁免，豁免必须有 reason/control/owner/不同 approver/到期时间。`release-gate` CLI 只读，DENY 退出 1，`--require-pass` 时 WAIVER 退出 1；开关只能由人工面板命令或配置文件切换，AI/MCP 无写入口。
-- **一次到底未达成**：干净 sms 实测落盘 8/9 后停在 cross-line，`finalize` 仍 190 可执行 / 431 人工 / 8 密钥；设计已定稿为“一次性授权清单”，见 `docs/OPTIMIZATION-PLAN.md` 第 16 节（批次 6，T24–T33，代码未开工）。
+- **T56 真实验证与密钥口径修复（2026-12-01）**：干净 SMS r6（`9d4abfe` detached worktree）构建 32.03 秒成功，六路扫描 805 项（critical 29 / high 192 / secrets 8）；开启生产门禁后 `DENY`，关闭后 `release` 键不存在、CLI 不计算，证明真实问题项目不会被误判 PASS。新增 `fixtures/release-pass` 真实 Maven 夹具：`mvn package` 实际执行 10 个 JUnit、零失败，六路扫描 0 项，输出 `PASS`。同时修复“无 plan 时 `remaining.secrets` 为空、8 处 gitleaks 被误判为 0”的门禁缺陷，`secrets` 改从当前 `bySource.gitleaks` 计算；新增 `verify:release-pass` 与无 plan 密钥断言。
+- **一次到底未达成（历史现场）**：干净 sms 实测落盘 8/9 后停在 cross-line，`finalize` 仍 190 可执行 / 431 人工 / 8 密钥；设计已定稿为“一次性授权清单”，见 `docs/OPTIMIZATION-PLAN.md` 第 16 节。
 - 插件已经具备“计划 → 执行 → 构建 → 收尾 → 报告”的主流程，并在 0.28.14–0.28.21 补上了策略选择、上一轮复盘、carryover、静态阶段硬门禁。
 - 0.29.0 之前存在三个结构性缺口：**没有完成契约**（AI 不知道何时可以真正停）、**没有风险披露门禁**（高风险改动只给一句备注）、**没有发布就绪度**（用户只看到“还剩多少条”，不知道能不能上线）。
 - 真实项目验证结果：三轮扫描 543 → 506 → 495，净减少仅 48；单 run 约 2 小时 52 分，生成 6 个计划、3 次回滚、62 次工具调用（10 次失败）、18 次构建。
@@ -33,9 +34,9 @@
 | --- | --- | --- |
 | 版本 | `0.32.17` | `package.json` |
 | 主分支 | `main` | `git branch --show-current` |
-| 代码最新提交 | 本轮 T52–T55 提交（见 `git log`） | `git log` |
+| 代码最新提交 | 本轮 T52–T56 提交（见 `git log`） | `git log` |
 | 远端 | `https://github.com/dsda56180/quality-center.git` | `git remote -v` |
-| 验证 | `npm run verify:all` 全绿；`verify:upgrade` 207 通过 0 失败 | 2026-12-01 收尾记录 |
+| 验证 | `npm run verify:all` 全绿；`verify:upgrade` 208 通过 0 失败；`verify:release-pass` 12 通过 0 失败 | 2026-12-01 收尾记录 |
 | 本机安装 | 待复核（上一轮记录为 `0.31.1`） | 安装日志 |
 | 发版产物 | `v0.32.16` GitHub Release + VSIX；0.32.17 尚未发版 | GitHub Releases |
 

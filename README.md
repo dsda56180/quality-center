@@ -191,6 +191,8 @@ code --install-extension dsda56180.quality-center
 - 豁免必须写明 `reasonCode`、`control`、`owner`、不同的 `approvedBy`、`expiresAt`、`maxCount`；过期或计数增加后自动失效。
 - 人工切换：命令面板执行「质量中心：切换生产准入门禁（默认关闭）」；AI/MCP 不提供写入口。
 - CI 查看：`quality-center release-gate <目录> --json`；`DENY` 退出 1，`--require-pass` 时 `WAIVER` 也退出 1。
+- 密钥数直接来自当前 gitleaks 扫描，不依赖是否生成升级计划；没有计划也不会把真实泄露误判为 0。
+- 真实回归：`fixtures/release-pass` 用真实 Maven 构建 + 10 个 JUnit + 六路扫描 0 项验证 `PASS`，`npm run verify:release-pass` 固化全链。
 
 ## 命令
 

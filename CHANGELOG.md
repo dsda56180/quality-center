@@ -6,6 +6,8 @@
 - 开启后输出 `PASS/WAIVER/DENY`：构建、构建新鲜度、测试、可执行未完成、密钥、critical 为硬检查；high/待授权/人工/不可用修复/已接受风险可逐项豁免
 - 豁免必须带 reasonCode、control、owner、不同 approver 与到期时间；过期或计数增加自动失效
 - 新增命令面板开关「质量中心：切换生产准入门禁（默认关闭）」与只读 CLI `quality-center release-gate`
+- 修复无升级计划时密钥计数取 `remaining.secrets` 导致 gitleaks 8 被误判为 0；`secrets` 改从当前扫描 `bySource.gitleaks` 计算，并写入 `counts.secrets`
+- 新增真实 PASS 夹具 `fixtures/release-pass` 与 `verify:release-pass`：真实 Maven 构建 + 10 个 JUnit + 六路扫描 0 项 → `PASS`
 
 ## 0.32.16
 

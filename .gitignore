@@ -4,5 +4,9 @@ out/
 .vscode-test/
 *.log
 .quality-center/
+!fixtures/release-pass/.quality-center/
+!fixtures/release-pass/.quality-center/upgrade-policy.json
+!fixtures/release-pass/.quality-center/release-policy.json
+!fixtures/release-pass/.quality-center/release-gate.json
 .qc-spotbugs-pom.xml
 fixtures/**/target/

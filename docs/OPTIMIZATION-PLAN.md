@@ -1245,7 +1245,7 @@ A 落地时必须带两个修正，否则授权会被绕过或过度放大：
 
 已实现 T52–T55：开关、硬/可豁免检查、结构化豁免、报告/面板/status/CLI 结果面、关闭态完全消失、单元与 finalize 端到端断言。
 
-未实现、留到 T56 的增强：
+未实现、留到 T57 的增强：
 
 - 证据指纹（构建、测试、扫描、修复批次的 `sha256` 绑定）尚未进入豁免；当前只绑定计数、审批角色和到期时间。
 - 豁免台账的历史版本与撤销事件尚未单独落盘；当前只保留 `release-gate.json` 当前快照。
@@ -1254,4 +1254,16 @@ A 落地时必须带两个修正，否则授权会被绕过或过度放大：
 - 面板只显示摘要，不提供逐项展开与豁免编辑；豁免仍通过人工编辑 JSON 或后续 UI 完成。
 
 **为什么先做这一版而不是一次性做完整 v2**：开关与结果层解耦是用户明确要求，必须先保证关闭时“完全不显示、不限制”；豁免台账和证据指纹可以在不改变外部结构的前提下增量加入。若本轮直接做完整 v2，会把一个可立即验证的开关变成大范围重构，反而无法证明关闭态没有副作用。
+
+#### 16.21.7 真实项目与 PASS 夹具验证（T56，2026-12-01）
+
+用干净 SMS 与一个小型真实 Maven 项目分别验证“不会误判 PASS”和“真实 PASS 可达”：
+
+| 现场 | 基线/证据 | 结果 |
+| --- | --- | --- |
+| 干净 SMS r6 | `git worktree add --detach ... 9d4abfe`；受控策略 `runTests=false`、`buildGate=package`；构建 32.03s 成功；六路扫描 805 项（critical 29 / high 192 / secrets 8） | 开启态 `DENY`：tests `skipped/0`、eligible 189、secrets 8、critical 29、high 192、manual 242；`release-gate --json` 退出 1 |
+| 干净 SMS r6 关闭态 | 同一 805 项现场改 `enabled=false` 再 finalize | `release` 键不存在；CLI 输出“未启用：不计算、不显示、不限制”退出 0；`status` 与报告无“生产准入” |
+| 真实 PASS 夹具 | `fixtures/release-pass`：真实 `mvn package`，JUnit 实际执行 10 个、零失败；六路扫描 0 项 | `readiness=ready`、`release.decision=PASS`、11 项检查全 pass；`--require-pass` 退出 0；报告渲染“生产准入（通过）” |
+
+这次真实验证还暴露并修复了一个门禁缺陷：没有升级计划时 `remaining` 为空，旧实现从 `remaining.secrets` 取密钥数，导致 SMS 的 8 处 gitleaks 被误判成 0。现在 `secrets` 统一从当前扫描的 `bySource.gitleaks` 计算，不再依赖计划；`counts.secrets` 同步暴露该值。`verify-upgrade` 新增“无 plan 时 gitleaks 仍进入 release 硬门禁”断言，`verify:release-pass` 固化真实 PASS 夹具全链。
 

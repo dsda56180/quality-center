@@ -1170,6 +1170,49 @@ async function main() {
   );
   fs.rmSync(gateDir, { recursive: true, force: true });
 
+  const secretDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qc-release-gate-secret-'));
+  fs.mkdirSync(path.join(secretDir, '.quality-center'), { recursive: true });
+  fs.writeFileSync(
+    path.join(secretDir, '.quality-center', 'issues.json'),
+    JSON.stringify(
+      {
+        generatedAt: new Date().toISOString(),
+        issues: [{ source: 'gitleaks', severity: 'high', rule: 'generic-api-key', file: 'application.yml', line: 3 }],
+        summary: { total: 1, gitleaks: 1, high: 1 }
+      },
+      null,
+      2
+    ),
+    'utf8'
+  );
+  fs.writeFileSync(
+    path.join(secretDir, '.quality-center', 'build-result.json'),
+    JSON.stringify(
+      { ok: true, at: new Date().toISOString(), tests: { state: 'executed', total: 10, failures: 0, errors: 0, skipped: 0 } },
+      null,
+      2
+    ),
+    'utf8'
+  );
+  fs.writeFileSync(
+    path.join(secretDir, '.quality-center', 'release-gate.json'),
+    JSON.stringify({ schemaVersion: '1', enabled: true, waivers: [] }, null, 2),
+    'utf8'
+  );
+  const secretCall = await client.request('tools/call', {
+    name: 'quality_finalize',
+    arguments: { path: secretDir, eligibleRemaining: 0 }
+  });
+  const secretResult = JSON.parse(secretCall.result?.content?.[0]?.text ?? '{}');
+  check(
+    '无 plan 时 gitleaks 仍进入 release 硬门禁',
+    secretResult.release?.decision === 'DENY' &&
+      secretResult.release.checks.find((item) => item.id === 'secrets')?.actual === 1 &&
+      secretResult.readiness?.blockers?.some((item) => item.includes('密钥')),
+    JSON.stringify({ release: secretResult.release, readiness: secretResult.readiness })
+  );
+  fs.rmSync(secretDir, { recursive: true, force: true });
+
   client.close();
 
   console.log('8) 分组推进：跨线拒绝 → 逐组落盘 → 回滚');

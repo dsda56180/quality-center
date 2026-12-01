@@ -2,8 +2,8 @@
 
 > 快照：2026-12-01
 > 当前插件版本：0.32.17
-> 当前 main：本轮 T52–T55 提交见 `git log`；上一代码基线 `84313a0`
-> 验证基线：`npm run verify:all` 通过；`verify:upgrade` 207 通过 0 失败；`verify:e2e` ready/incompatible/no-auth 三场景通过
+> 当前 main：本轮 T52–T56 提交见 `git log`；上一代码基线 `84313a0`
+> 验证基线：`npm run verify:all` 通过；`verify:upgrade` 208 通过 0 失败；`verify:release-pass` 12 通过 0 失败；`verify:e2e` ready/incompatible/no-auth 三场景通过
 > 设计源：`docs/OPTIMIZATION-PLAN.md` 第 16 节（生产门禁见 §16.21）；现状源：`docs/PROJECT-STATUS.md`；证据源：`docs/E2E-VERIFICATION-20261201.md`
 
 本文件把 T24–T39 的历史任务与 T40–T48 的新优化合并成一张可执行清单。只记录任务、依赖、验收和状态；设计理由不在此重复。
@@ -59,6 +59,7 @@
 | T53 | 生产准入判定：硬检查（build/build-fresh/tests/eligible/secrets/critical）+ 可豁免（high/awaiting/manual/unavailable-fix/accepted-risk）+ `PASS/WAIVER/DENY` | P0 | T52 | 硬检查不可豁免；`WAIVER` 必须 owner/approver 不同、control/reason 合法、未过期、maxCount 够；`DENY` 有 whyNotPass | done（本轮提交） |
 | T54 | 结果面接线：`final-report.json/md`、面板、`status --json`、MCP `quality_finalize`、`release-gate` CLI | P0 | T53 | 关闭时四处均无 release/标题/占位；开启时 panel 有卡、md 有表、status 有 release、CLI DENY 退出 1 | done（本轮提交） |
 | T55 | 验证与文档：单元断言、finalize 开关端到端、`verify:all`、版本 0.32.17 | P0 | T52/T53/T54 | `verify:release-gate` 全过；`verify:upgrade` 207；文档 §16.21；提交并推送 main | done（本轮提交） |
+| T56 | 真实项目回归：干净 SMS 开启/关闭对比，真实小型 Maven PASS 夹具，修复无 plan 密钥误判 | P0 | T55 | 干净 SMS `DENY`（805 项、critical 29、high 192、secrets 8、tests skipped）；关闭态无 release；`fixtures/release-pass` 真实 10 测试 + 0 问题 → `PASS`；`verify:release-pass` 12 通过 | done（本轮提交） |
 
 ## 4. 执行顺序
 
@@ -119,8 +120,9 @@ T47 用 Maven Resolver 替换 `curl`，支持认证仓库/镜像/离线缓存；
 2. T53：开启后计算硬检查与可豁免检查，输出 `PASS/WAIVER/DENY`；硬检查不允许豁免，豁免必须逐项有 reason/control/owner/approver/expiry。
 3. T54：接入 `final-report.json/md`、面板、`status --json`、MCP `quality_finalize` 与 `release-gate` CLI；关闭时所有结果面不出现“生产准入”。
 4. T55：补 `verify:release-gate` 与 finalize 开关端到端断言；版本升到 0.32.17；文档同步。
+5. T56：干净 SMS r6 开启/关闭对比；真实 `fixtures/release-pass`（真实 `mvn package` + 10 个 JUnit）达到 `PASS`；修复无 plan 时 `remaining.secrets` 缺失导致密钥误判为 0；`verify:release-pass` 固化全链。
 
-完成标志：关闭态辅助 finalize 不产生 `release`，报告/面板/status/CLI 均无生产准入内容；开启态 PASS/WAIVER/DENY 可解释，DENY 退出 1，硬检查不可豁免。
+完成标志：关闭态辅助 finalize 不产生 `release`，报告/面板/status/CLI 均无生产准入内容；开启态 PASS/WAIVER/DENY 可解释，DENY 退出 1，硬检查不可豁免；真实项目 DENY，真实 PASS 夹具 PASS。
 
 状态：**done**（本轮提交）；`verify:release-gate` 全过，`verify:upgrade` 207 通过。
 
@@ -143,5 +145,6 @@ T47 用 Maven Resolver 替换 `curl`，支持认证仓库/镜像/离线缓存；
 | 2026-12-01 | T49/T50 完成：范围覆盖以授权为准，拆分 `authorizationLevel/executableOpen/awaitingCount/manualCount`；未授权族不再误判 `not-run`；授权摘要显示静态族/DM/跨线覆盖 |
 | 2026-12-01 | T51 完成：`verify:upgrade` 201 通过；r5 只读重算确认 static 1/12、可执行 0；文档记录 `completed` 不等于 `releaseReady` |
 | 2026-12-01 | T52–T55 完成：项目级 opt-in `release-gate.json` 默认关闭，关闭时结果层完全省略；开启后 `PASS/WAIVER/DENY`、硬检查与结构化豁免；`verify:upgrade` 207 通过，版本 0.32.17 |
+| 2026-12-01 | T56 完成：干净 SMS r6 开启态 `DENY`（805 项、secrets 8、critical 29、tests skipped），关闭态无 `release`；真实 `fixtures/release-pass` 10 测试 + 0 问题 → `PASS`；修复无 plan 密钥误判；`verify:release-pass` 12 通过 |
 
 

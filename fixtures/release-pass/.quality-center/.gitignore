@@ -1,0 +1,5 @@
+*
+!.gitignore
+!upgrade-policy.json
+!release-policy.json
+!release-gate.json

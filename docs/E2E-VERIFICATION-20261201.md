@@ -250,4 +250,18 @@ POI 处置：按推荐永久排除该跨线，`pom.xml` 的 `poi.version` 从 5.
 | 关闭回退 | 同一 fixture 改回 `enabled=false` 再 finalize；`release` 消失，报告标题消失，status 也不输出 |
 | 硬检查 | build / build-fresh / tests / eligible / secrets / critical 不可豁免；critical 即使写 waiver 仍 DENY |
 | 豁免 | high=2 且有合法 waiver（reason/control/owner/approver/expiry/maxCount 齐备）时 `decision=WAIVER`；过期、同人审批、maxCount 不足均 DENY |
-| 断言 | `verify:release-gate` 12 组断言全过；`verify:upgrade` 207 通过 0 失败 |
+| 断言 | `verify:release-gate` 12 组断言全过；`verify:upgrade` 208 通过 0 失败 |
+
+### T56 干净 SMS 与真实 PASS 夹具（2026-12-01）
+
+| 项 | 结果 |
+| --- | --- |
+| 干净基线 | `D:\Idea_workspace\nfdh-sms-backend-e2e-20261201-r6`，`git worktree add --detach ... 9d4abfe`；仅写入 `.quality-center/upgrade-policy.json`（`runTests=false`、`buildGate=package`） |
+| 真实构建 | `quality-center build` 32.03 秒，`gate=package`，产物 `target/nfdh-sms-service-1.0.0.jar` |
+| 真实扫描 | 48.8 秒、805 项：critical 29、high 192、medium 369、low 215；checkstyle 88 / gitleaks 8 / trivy 292 / spotbugs 377 / qcsec 20 / astgrep 20；`errors=[]` |
+| 开启态 | `release.decision=DENY`；tests `skipped/0`、eligible 189、secrets 8、critical 29、high 192、manual 242；CLI `--json` 退出 1 |
+| 关闭态 | 同一现场 `enabled=false` 后 finalize：`release` 键不存在；CLI 输出“未启用：不计算、不显示、不限制”退出 0；`status` 与报告无“生产准入” |
+| 反例价值 | 证明全量真实项目不会被误判 PASS；`completed`/`eligible=0` 不能代替生产安全结论 |
+| PASS 夹具 | `fixtures/release-pass`：真实 `mvn package`，JUnit `Tests run: 10, Failures: 0, Errors: 0`；六路扫描 0 项；`release.decision=PASS`，11 项检查全 pass，`--require-pass` 退出 0 |
+| 修复缺陷 | 无 plan 时 `remaining` 为空，旧实现把 gitleaks 8 当 0；现改为 `bySource.gitleaks`，`counts.secrets=8` 与 readiness blocker 同步出现 |
+| 回归 | `verify:upgrade` 208（新增“无 plan 时 gitleaks 仍进入 release 硬门禁”）；`verify:release-pass` 12；`npm run verify:all` 全绿 |

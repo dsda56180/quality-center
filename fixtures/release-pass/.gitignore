@@ -1,0 +1,7 @@
+target/
+.quality-center/issues.json
+.quality-center/report.md
+.quality-center/report.sarif
+.quality-center/build-result.json
+.quality-center/final-report.json
+.quality-center/final-report.md
