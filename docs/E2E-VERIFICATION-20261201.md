@@ -262,6 +262,20 @@ POI 处置：按推荐永久排除该跨线，`pom.xml` 的 `poi.version` 从 5.
 | 开启态 | `release.decision=DENY`；tests `skipped/0`、eligible 189、secrets 8、critical 29、high 192、manual 242；CLI `--json` 退出 1 |
 | 关闭态 | 同一现场 `enabled=false` 后 finalize：`release` 键不存在；CLI 输出“未启用：不计算、不显示、不限制”退出 0；`status` 与报告无“生产准入” |
 | 反例价值 | 证明全量真实项目不会被误判 PASS；`completed`/`eligible=0` 不能代替生产安全结论 |
-| PASS 夹具 | `fixtures/release-pass`：真实 `mvn package`，JUnit `Tests run: 10, Failures: 0, Errors: 0`；六路扫描 0 项；`release.decision=PASS`，11 项检查全 pass，`--require-pass` 退出 0 |
+| PASS 夹具 | `fixtures/release-pass`：真实 `mvn package`，JUnit `Tests run: 10, Failures: 0, Errors: 0`；六路扫描 0 项；`release.decision=PASS`，13 项检查全 pass、四类证据指纹齐全，`--require-pass` 退出 0 |
 | 修复缺陷 | 无 plan 时 `remaining` 为空，旧实现把 gitleaks 8 当 0；现改为 `bySource.gitleaks`，`counts.secrets=8` 与 readiness blocker 同步出现 |
 | 回归 | `verify:upgrade` 208（新增“无 plan 时 gitleaks 仍进入 release 硬门禁”）；`verify:release-pass` 12；`npm run verify:all` 全绿 |
+
+### T57 证据与审计闭环（2026-12-01）
+
+| 项 | 结果 |
+| --- | --- |
+| schema v2 | 默认写 `schemaVersion=2`；v1 旧配置可读；`schemaVersion=3` 等未知版本按关闭 |
+| 证据指纹 | PASS 夹具 `release.evidence` 四类 sha256 齐全；报告同时渲染 8 位短哈希与完整 sha256 |
+| CVE 新鲜度 | 只扫 `checkstyle`（不含 Trivy）且构建到 package 时 finalize 为 `DENY`，原因“Trivy 未覆盖当前构建” |
+| 豁免绑定证据 | v2 无 evidence 拒绝；scan 摘要不匹配拒绝；同一批 evidence 生效 `WAIVER` |
+| 豁免台账 | 首次生效 1 行 `granted`；重复 finalize 仍 1 行；移除配置后追加 `revoked` 并回到 `DENY`；首次无效写 `invalid`，生效后失效写 `invalidated` |
+| 扫描来源 | `issues.json` 落盘 `scanSources`；旧结果无该字段按全量兼容 |
+| 面板 | 逐项展开 13 项检查、证据短哈希、豁免状态、“编辑豁免”入口；`qualityCenter.openReleaseGate` 可打开/创建配置 |
+| 关闭态 | 干净 SMS r6 `release-gate --json` 返回 `enabled=false / decision=null`；`final-report.json` 无 `release` 键 |
+| 回归 | `verify:upgrade` 215；`verify:release-pass` 16；`verify:release-gate` 全过；`verify:panel` 新增 4 项生产准入断言 |

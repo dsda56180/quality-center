@@ -234,7 +234,14 @@ const checks = {
     !nextAction.includes('会丢掉你之后的修改') &&
     planFile.includes('当前 pom 比计划新，计划已过期'),
   staleAiAnalysis: provider.includes('copyStalePlanAnalysis') &&
-    provider.includes("rebasePlanId=' + check.planId") && provider.includes('绝不要 apply 旧计划')
+    provider.includes("rebasePlanId=' + check.planId") && provider.includes('绝不要 apply 旧计划'),
+  releaseDetail: h.includes('逐项检查（') && h.includes('shortHash') &&
+    h.includes('evidenceText') && h.includes('waiverStateRows'),
+  releaseEditEntry: h.includes('data-wz="openReleaseGate"') && h.includes('编辑豁免') &&
+    provider.includes("case 'openReleaseGate'") && extension.includes("'qualityCenter.openReleaseGate'"),
+  releaseLegacyHint: h.includes("schemaVersion === '1'") && h.includes('旧配置 v1'),
+  releaseProviderEvidence: provider.includes('waiverStates') && provider.includes('raw.release.evidence') &&
+    provider.includes("schemaVersion: raw.release.schemaVersion === '1'")
 };
 console.log(checks);
 if (Object.values(checks).some((value) => !value)) {

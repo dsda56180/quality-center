@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.32.18
+
+- 生产门禁升到 `schemaVersion=2`：`release.evidence` 绑定构建/测试/扫描/修复四类 sha256，证据变化后旧豁免自动失效；v1 配置仍兼容
+- 新增 `cve-fresh` 硬检查：只有本轮扫描包含 Trivy 且构建至少到 package，CVE 才能作为清零证据
+- 新增独立可豁免项 `jdk-blocked`：统计计划中因需要更高 JDK 无法落盘的候选，和生产准入共 13 项检查
+- 新增豁免台账 `.quality-center/release-waiver-ledger.jsonl`：只追加 `granted/invalid/invalidated/revoked`，重复 finalize 不重复写
+- 面板生产准入卡支持逐项展开、证据短哈希、豁免状态和“编辑豁免”入口；新增命令「质量中心：打开生产准入配置」
+- `issues.json` 落盘 `scanSources`；部分扫描不再把“没扫 Trivy”误判成 CVE 已清零
+- 验证：`verify:upgrade` 215、`verify:release-pass` 16、`verify:release-gate` 全过；关闭态在干净 SMS r6 复核无 `release` 字段
+
 ## 0.32.17
 
 - 新增项目级、默认关闭的生产准入门禁 `.quality-center/release-gate.json`；关闭时 finalize 不计算、不输出 `release`，报告/面板/status 均不显示

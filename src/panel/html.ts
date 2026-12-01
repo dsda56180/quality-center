@@ -180,7 +180,26 @@ export interface Snapshot {
         owner: string;
         approvedBy: string;
         expiresAt: string;
+        evidence?: {
+          build: string;
+          tests: string;
+          scan: string;
+          fixes: string;
+        };
       }[];
+      evidence?: {
+        build: string;
+        tests: string;
+        scan: string;
+        fixes: string;
+      };
+      waiverStates?: {
+        id: string;
+        check: string;
+        status: 'applied' | 'invalid' | 'unused';
+        reason?: string;
+      }[];
+      schemaVersion?: '1' | '2';
     };
     ruleFamilies?: {
       id: string;
@@ -2172,12 +2191,39 @@ export function getHtml(nonce: string): string {
                 return item.check + '（' + item.reasonCode + '，' + item.approvedBy + ' 批准，' + item.expiresAt + ' 到期）';
               }).join('；')
             : '所有生产准入检查通过。';
+        var shortHash = function (hash) {
+          return hash ? String(hash).slice(0, 8) : '—';
+        };
+        var checkRows = f.release.checks.map(function (check) {
+          var statusText = check.status === 'pass' ? '通过' : check.status === 'waived' ? '已豁免' : '失败';
+          return '<div class="wz-result-why">· ' + esc(check.label) + ' · ' + esc(statusText) +
+            ' · 实际 ' + esc(String(check.actual)) + (check.limit !== undefined ? ' / 阈值 ' + esc(String(check.limit)) : '') +
+            (check.detail ? '：' + esc(check.detail) : '') + '</div>';
+        }).join('');
+        var waiverStateRows = (f.release.waiverStates || []).map(function (state) {
+          var stateText = state.status === 'applied' ? '已生效' : state.status === 'invalid' ? '无效' : '未使用';
+          return '<div class="wz-result-why">· ' + esc(state.check) + ' · ' + esc(stateText) +
+            (state.reason ? '：' + esc(state.reason) : '') + '</div>';
+        }).join('');
+        var evidenceText = f.release.evidence
+          ? '证据：构建 ' + shortHash(f.release.evidence.build) + ' / 测试 ' + shortHash(f.release.evidence.tests) +
+            ' / 扫描 ' + shortHash(f.release.evidence.scan) + ' / 修复批次 ' + shortHash(f.release.evidence.fixes)
+          : '';
+        var legacyHint = f.release.schemaVersion === '1'
+          ? '旧配置 v1：豁免不强制绑定证据；建议升级到 v2 后再签字。'
+          : '';
         releaseHtml = '<div class="wz-result-row"><div class="wz-result-row-head">' +
           '<strong>生产准入 · ' + releaseLabel + '</strong><span class="wz-result-tag">release-gate</span></div>' +
           '<div class="wz-result-why">' + esc(releaseWhy) + '</div>' +
           '<div class="wz-result-why">' + f.release.checks.map(function (check) {
             return check.label + ' ' + (check.status === 'pass' ? '✓' : check.status === 'waived' ? '豁免' : '✗');
           }).join(' · ') + '</div>' +
+          (evidenceText ? '<div class="wz-result-why">' + esc(evidenceText) + '</div>' : '') +
+          (legacyHint ? '<div class="wz-result-more">' + esc(legacyHint) + '</div>' : '') +
+          '<details class="wz-result-more"><summary>逐项检查（' + f.release.checks.length + ' 项）</summary>' +
+          checkRows + (waiverStateRows ? '<div class="wz-result-why">豁免状态：</div>' + waiverStateRows : '') +
+          '</details>' +
+          '<button class="wz-result-btn wz-result-inline" data-wz="openReleaseGate">编辑豁免</button>' +
           '</div>';
       }
       var riskHtml = '';

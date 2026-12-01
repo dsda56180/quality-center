@@ -1,8 +1,10 @@
+import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 
 /** 生产准入是项目级 opt-in 门禁：默认关闭；关闭时 finalize 不生成 release 字段。 */
 export const RELEASE_GATE_FILE = path.join('.quality-center', 'release-gate.json');
+export const RELEASE_WAIVER_LEDGER = path.join('.quality-center', 'release-waiver-ledger.jsonl');
 
 export const RELEASE_WAIVER_REASONS = [
   'PLATFORM_BLOCKED',
@@ -26,6 +28,17 @@ export const RELEASE_WAIVER_CONTROLS = [
 
 export type ReleaseDecision = 'PASS' | 'WAIVER' | 'DENY';
 
+export interface ReleaseEvidence {
+  /** build-result.json 的稳定摘要 */
+  build: string;
+  /** 测试摘要 */
+  tests: string;
+  /** 扫描摘要与扫描来源 */
+  scan: string;
+  /** 修复批次历史摘要 */
+  fixes: string;
+}
+
 export interface ReleaseWaiver {
   check: string;
   maxCount: number;
@@ -34,10 +47,12 @@ export interface ReleaseWaiver {
   owner: string;
   approvedBy: string;
   expiresAt: string;
+  /** v2 起绑定本次构建/测试/扫描/修复证据；证据变化后原豁免自动失效。 */
+  evidence?: ReleaseEvidence;
 }
 
 export interface ReleaseGateConfig {
-  schemaVersion: '1';
+  schemaVersion: '1' | '2';
   enabled: boolean;
   waivers: ReleaseWaiver[];
   updatedAt?: string;
@@ -62,6 +77,14 @@ export interface AppliedReleaseWaiver {
   approvedBy: string;
   expiresAt: string;
   maxCount: number;
+  evidence?: ReleaseEvidence;
+}
+
+export interface ReleaseWaiverState {
+  id: string;
+  check: string;
+  status: 'applied' | 'invalid' | 'unused';
+  reason?: string;
 }
 
 export interface ReleaseResult {
@@ -69,6 +92,12 @@ export interface ReleaseResult {
   checks: ReleaseCheck[];
   whyNotPass: string[];
   waived: AppliedReleaseWaiver[];
+  /** 本次生产准入使用的四类证据指纹，供豁免绑定与审计复现。 */
+  evidence?: ReleaseEvidence;
+  /** 当前配置里每一条豁免的判定状态，用于豁免台账。 */
+  waiverStates?: ReleaseWaiverState[];
+  /** 该次结论使用的配置版本；v1 是兼容旧配置的明确提示。 */
+  schemaVersion?: '1' | '2';
 }
 
 export interface ReleaseGateInput {
@@ -86,11 +115,19 @@ export interface ReleaseGateInput {
   manual: number;
   unavailableFix: number;
   acceptedRisk: number;
+  /** Trivy 证据是否覆盖当前构建；扫描未包含 trivy 或构建仅 compile 时为 false。 */
+  cveEvidenceValid: boolean;
+  /** 因目标版本要求更高 JDK 而无法落盘的独立分类。 */
+  jdkBlocked: number;
   waivers: ReleaseWaiver[];
+  /** 当前证据指纹；v2 豁免必须与之逐项一致。 */
+  evidence?: ReleaseEvidence;
+  /** schemaVersion=2 时要求每条豁免都带 evidence。 */
+  requireWaiverEvidence?: boolean;
 }
 
 function defaultConfig(): ReleaseGateConfig {
-  return { schemaVersion: '1', enabled: false, waivers: [] };
+  return { schemaVersion: '2', enabled: false, waivers: [] };
 }
 
 function text(value: unknown, max = 256): string {
@@ -100,6 +137,21 @@ function text(value: unknown, max = 256): string {
 function count(value: unknown): number {
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : 0;
+}
+
+function sanitizeEvidence(raw: unknown): ReleaseEvidence | undefined {
+  if (!raw || typeof raw !== 'object') {
+    return undefined;
+  }
+  const item = raw as Record<string, unknown>;
+  const build = text(item.build, 128);
+  const tests = text(item.tests, 128);
+  const scan = text(item.scan, 128);
+  const fixes = text(item.fixes, 128);
+  if (!build || !tests || !scan || !fixes) {
+    return undefined;
+  }
+  return { build, tests, scan, fixes };
 }
 
 function sanitizeWaiver(raw: unknown): ReleaseWaiver | undefined {
@@ -118,7 +170,8 @@ function sanitizeWaiver(raw: unknown): ReleaseWaiver | undefined {
     control: text(item.control, 64),
     owner: text(item.owner, 128),
     approvedBy: text(item.approvedBy, 128),
-    expiresAt: text(item.expiresAt, 64)
+    expiresAt: text(item.expiresAt, 64),
+    ...(sanitizeEvidence(item.evidence) ? { evidence: sanitizeEvidence(item.evidence) } : {})
   };
 }
 
@@ -134,8 +187,8 @@ export function readReleaseGateConfig(root: string): {
   try {
     const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
     const errors: string[] = [];
-    if (raw.schemaVersion !== undefined && raw.schemaVersion !== '1') {
-      errors.push('schemaVersion 不是 1，按关闭处理');
+    if (raw.schemaVersion !== undefined && raw.schemaVersion !== '1' && raw.schemaVersion !== '2') {
+      errors.push('schemaVersion 不是 1 或 2，按关闭处理');
     }
     const enabled = raw.enabled === true;
     const waivers = Array.isArray(raw.waivers)
@@ -144,7 +197,7 @@ export function readReleaseGateConfig(root: string): {
     return {
       exists: true,
       value: {
-        schemaVersion: '1',
+        schemaVersion: raw.schemaVersion === '1' ? '1' : '2',
         enabled: errors.length > 0 ? false : enabled,
         waivers,
         updatedAt: text(raw.updatedAt, 64) || undefined,
@@ -168,7 +221,7 @@ export function writeReleaseGateConfig(root: string, value: ReleaseGateConfig): 
     file,
     `${JSON.stringify(
       {
-        schemaVersion: '1',
+        schemaVersion: value.schemaVersion,
         enabled: value.enabled,
         waivers: value.waivers,
         updatedAt: new Date().toISOString(),
@@ -192,7 +245,43 @@ export function setReleaseGateEnabled(root: string, enabled: boolean, updatedBy 
   return next;
 }
 
-function waiverInvalidReason(waiver: ReleaseWaiver, actual: number, nowMs: number): string | undefined {
+function waiverId(waiver: ReleaseWaiver): string {
+  return crypto
+    .createHash('sha256')
+    .update(
+      JSON.stringify({
+        check: waiver.check,
+        maxCount: waiver.maxCount,
+        reasonCode: waiver.reasonCode,
+        control: waiver.control,
+        owner: waiver.owner,
+        approvedBy: waiver.approvedBy,
+        expiresAt: waiver.expiresAt,
+        evidence: waiver.evidence ?? null
+      })
+    )
+    .digest('hex');
+}
+
+function evidenceMismatch(actual: ReleaseEvidence | undefined, expected: ReleaseEvidence): string | undefined {
+  if (!actual) {
+    return '当前 finalize 没有证据指纹';
+  }
+  for (const key of ['build', 'tests', 'scan', 'fixes'] as const) {
+    if (actual[key] !== expected[key]) {
+      return `${key} 证据不匹配`;
+    }
+  }
+  return undefined;
+}
+
+function waiverInvalidReason(
+  waiver: ReleaseWaiver,
+  actual: number,
+  nowMs: number,
+  currentEvidence: ReleaseEvidence | undefined,
+  requireEvidence: boolean
+): string | undefined {
   if (!waiver.check) {
     return '缺少 check';
   }
@@ -215,6 +304,14 @@ function waiverInvalidReason(waiver: ReleaseWaiver, actual: number, nowMs: numbe
   if (!Number.isFinite(expires) || expires <= nowMs) {
     return `expiresAt ${waiver.expiresAt || '(空)'} 已过期或不可解析`;
   }
+  if (waiver.evidence) {
+    const mismatch = evidenceMismatch(currentEvidence, waiver.evidence);
+    if (mismatch) {
+      return `豁免绑定的证据已变化：${mismatch}`;
+    }
+  } else if (requireEvidence) {
+    return 'schemaVersion=2 的豁免必须带 evidence 指纹';
+  }
   return undefined;
 }
 
@@ -227,6 +324,11 @@ export function computeRelease(input: ReleaseGateInput, now: Date = new Date()):
   const checks: ReleaseCheck[] = [];
   const whyNotPass: string[] = [];
   const waived: AppliedReleaseWaiver[] = [];
+  const waiverStates: ReleaseWaiverState[] = input.waivers.map((waiver) => ({
+    id: waiverId(waiver),
+    check: waiver.check,
+    status: 'unused'
+  }));
 
   const add = (check: Omit<ReleaseCheck, 'status'> & { pass: boolean }): void => {
     const { pass, ...rest } = check;
@@ -293,6 +395,17 @@ export function computeRelease(input: ReleaseGateInput, now: Date = new Date()):
     waivable: false,
     pass: input.critical === 0
   });
+  add({
+    id: 'cve-fresh',
+    label: 'CVE 证据新鲜度',
+    actual: input.cveEvidenceValid,
+    limit: '扫描必须包含 Trivy 且构建至少到 package',
+    detail: input.cveEvidenceValid
+      ? 'Trivy 基于当前 package 产物，可作为 CVE 验收证据'
+      : 'Trivy 未覆盖当前构建（缺少 trivy 扫描或构建仅到 compile），不能证明 CVE 已清零',
+    waivable: false,
+    pass: input.cveEvidenceValid
+  });
 
   const addWaivable = (
     id: string,
@@ -310,17 +423,36 @@ export function computeRelease(input: ReleaseGateInput, now: Date = new Date()):
       whyNotPass.push(`${label}：${detail}；没有找到对应豁免`);
       return;
     }
-    const invalid = matching
-      .map((waiver) => ({ waiver, reason: waiverInvalidReason(waiver, actual, nowMs) }))
-      .find((item) => item.reason !== undefined);
+    const checked = matching.map((waiver) => ({
+      waiver,
+      reason: waiverInvalidReason(
+        waiver,
+        actual,
+        nowMs,
+        input.evidence,
+        input.requireWaiverEvidence === true
+      )
+    }));
+    const invalid = checked.find((item) => item.reason !== undefined);
     if (invalid) {
+      for (const item of checked) {
+        const state = waiverStates.find((stateItem) => stateItem.id === waiverId(item.waiver));
+        if (state) {
+          state.status = 'invalid';
+          state.reason = item.reason;
+        }
+      }
       checks.push({ id, label, status: 'fail', actual, limit: 0, detail, waivable: true });
       whyNotPass.push(`${label}：${detail}；豁免无效：${invalid.reason}`);
       return;
     }
-    const chosen = matching
+    const chosen = checked
       .slice()
-      .sort((a, b) => b.maxCount - a.maxCount)[0];
+      .sort((a, b) => b.waiver.maxCount - a.waiver.maxCount)[0].waiver;
+    const chosenState = waiverStates.find((stateItem) => stateItem.id === waiverId(chosen));
+    if (chosenState) {
+      chosenState.status = 'applied';
+    }
     checks.push({ id, label, status: 'waived', actual, limit: 0, detail, waivable: true });
     waived.push({
       check: id,
@@ -329,7 +461,8 @@ export function computeRelease(input: ReleaseGateInput, now: Date = new Date()):
       owner: chosen.owner,
       approvedBy: chosen.approvedBy,
       expiresAt: chosen.expiresAt,
-      maxCount: chosen.maxCount
+      maxCount: chosen.maxCount,
+      ...(chosen.evidence ? { evidence: chosen.evidence } : {})
     });
   };
 
@@ -353,9 +486,144 @@ export function computeRelease(input: ReleaseGateInput, now: Date = new Date()):
     input.acceptedRisk,
     `仍有 ${input.acceptedRisk} 个已接受风险`
   );
+  addWaivable(
+    'jdk-blocked',
+    'JDK 阻断',
+    input.jdkBlocked,
+    `仍有 ${input.jdkBlocked} 个候选需要更高 JDK 才能落盘`
+  );
 
   const failed = checks.filter((check) => check.status === 'fail');
   const decision: ReleaseDecision =
     failed.length === 0 ? (waived.length > 0 ? 'WAIVER' : 'PASS') : 'DENY';
-  return { decision, checks, whyNotPass, waived };
+  return {
+    decision,
+    checks,
+    whyNotPass,
+    waived,
+    ...(input.evidence ? { evidence: input.evidence } : {}),
+    waiverStates
+  };
+}
+
+export interface ReleaseWaiverLedgerEvent {
+  at: string;
+  event: 'granted' | 'invalid' | 'invalidated' | 'revoked';
+  waiverId: string;
+  check: string;
+  reasonCode: string;
+  control: string;
+  owner: string;
+  approvedBy: string;
+  expiresAt: string;
+  reason?: string;
+  evidence?: ReleaseEvidence;
+}
+
+function readLastWaiverStatuses(root: string): Map<string, { last: string; granted: boolean }> {
+  const file = path.join(root, RELEASE_WAIVER_LEDGER);
+  const statuses = new Map<string, { last: string; granted: boolean }>();
+  if (!fs.existsSync(file)) {
+    return statuses;
+  }
+  for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
+    if (!line.trim()) {
+      continue;
+    }
+    try {
+      const event = JSON.parse(line) as Partial<ReleaseWaiverLedgerEvent>;
+      if (event.waiverId && event.event) {
+        const id = String(event.waiverId);
+        const current = statuses.get(id);
+        statuses.set(id, {
+          last: String(event.event),
+          granted: current?.granted === true || event.event === 'granted'
+        });
+      }
+    } catch {
+      // 坏行不影响后续审计
+    }
+  }
+  return statuses;
+}
+
+/**
+ * 只追加状态变化，不重复写同一状态。
+ * - 首次有效并生效：granted
+ * - 已生效后证据/到期/计数失效：invalidated
+ * - 已生效后从配置移除：revoked
+ */
+export function syncReleaseWaiverLedger(
+  root: string,
+  waivers: ReleaseWaiver[],
+  states: ReleaseWaiverState[],
+  now: Date = new Date()
+): ReleaseWaiverLedgerEvent[] {
+  const last = readLastWaiverStatuses(root);
+  const activeIds = new Set(states.map((state) => state.id));
+  const events: ReleaseWaiverLedgerEvent[] = [];
+  const byId = new Map(waivers.map((waiver) => [waiverId(waiver), waiver]));
+
+  for (const state of states) {
+    const previous = last.get(state.id)?.last;
+    const waiver = byId.get(state.id);
+    if (!waiver) {
+      continue;
+    }
+    if (state.status === 'invalid' && previous !== 'invalid' && previous !== 'invalidated') {
+      events.push({
+        at: now.toISOString(),
+        event: previous === 'granted' ? 'invalidated' : 'invalid',
+        waiverId: state.id,
+        check: waiver.check,
+        reasonCode: waiver.reasonCode,
+        control: waiver.control,
+        owner: waiver.owner,
+        approvedBy: waiver.approvedBy,
+        expiresAt: waiver.expiresAt,
+        reason: state.reason,
+        ...(waiver.evidence ? { evidence: waiver.evidence } : {})
+      });
+    }
+    if (state.status === 'applied' && previous !== 'granted') {
+      events.push({
+        at: now.toISOString(),
+        event: 'granted',
+        waiverId: state.id,
+        check: waiver.check,
+        reasonCode: waiver.reasonCode,
+        control: waiver.control,
+        owner: waiver.owner,
+        approvedBy: waiver.approvedBy,
+        expiresAt: waiver.expiresAt,
+        ...(waiver.evidence ? { evidence: waiver.evidence } : {})
+      });
+    }
+  }
+
+  for (const [id, status] of last) {
+    if (activeIds.has(id) || !status.granted || status.last === 'revoked') {
+      continue;
+    }
+    const waiver = byId.get(id);
+    events.push({
+      at: now.toISOString(),
+      event: 'revoked',
+      waiverId: id,
+      check: waiver?.check ?? 'unknown',
+      reasonCode: waiver?.reasonCode ?? '',
+      control: waiver?.control ?? '',
+      owner: waiver?.owner ?? '',
+      approvedBy: waiver?.approvedBy ?? '',
+      expiresAt: waiver?.expiresAt ?? '',
+      reason: '配置里已移除该豁免'
+    });
+  }
+
+  if (events.length > 0) {
+    const file = path.join(root, RELEASE_WAIVER_LEDGER);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.appendFileSync(file, `${events.map((event) => JSON.stringify(event)).join('\n')}\n`, 'utf8');
+  }
+  return events;
 }

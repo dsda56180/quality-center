@@ -7,7 +7,12 @@ import { ScanRunner } from './scanner';
 import { integrate } from './integrate';
 import { detectSetup } from './setupCheck';
 import { buildAgentPrompt } from './agentPrompt';
-import { readReleaseGateConfig, setReleaseGateEnabled } from './releaseGate';
+import {
+  readReleaseGateConfig,
+  RELEASE_GATE_FILE,
+  setReleaseGateEnabled,
+  writeReleaseGateConfig
+} from './releaseGate';
 
 /** 只有可能影响扫描结果的文件才触发保存后扫描 */
 const SAVE_SCAN_EXT = /\.(java|xml|properties|ya?ml|toml|json|gradle|kts)$/i;
@@ -130,6 +135,20 @@ export function activate(context: vscode.ExtensionContext): void {
           ? '生产准入门禁已开启：下次 finalize 会写入 release 字段。'
           : '生产准入门禁已关闭：下次 finalize 不再输出 release 字段。'
       );
+    }),
+    vscode.commands.registerCommand('qualityCenter.openReleaseGate', async () => {
+      const root = projectRoot();
+      if (!root) {
+        void vscode.window.showInformationMessage('请先打开一个项目文件夹。');
+        return;
+      }
+      const current = readReleaseGateConfig(root);
+      if (!current.exists) {
+        writeReleaseGateConfig(root, current.value);
+      }
+      const file = path.join(root, RELEASE_GATE_FILE);
+      const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
+      await vscode.window.showTextDocument(doc);
     }),
     vscode.commands.registerCommand('qualityCenter.upgradeDeps', () => provider.upgradeDependencies()),
     vscode.commands.registerCommand('qualityCenter.switchProject', () => provider.pickProject()),

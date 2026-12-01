@@ -2,7 +2,7 @@
   "name": "quality-center",
   "displayName": "Quality Center 质量中心",
   "description": "聚合代码质量、密钥泄露、依赖漏洞(CVE)、字节码静态缺陷与配置安全的统一面板，支持一键导出给 AI 修复",
-  "version": "0.32.17",
+  "version": "0.32.18",
   "publisher": "dsda56180",
   "license": "MIT",
   "engines": {
@@ -82,6 +82,10 @@
       {
         "command": "qualityCenter.toggleReleaseGate",
         "title": "质量中心：切换生产准入门禁（默认关闭）"
+      },
+      {
+        "command": "qualityCenter.openReleaseGate",
+        "title": "质量中心：打开生产准入配置"
       },
       {
         "command": "qualityCenter.upgradeDeps",

@@ -85,9 +85,24 @@ check(
 );
 const checks = final.release?.checks || [];
 check(
-  '11 项硬/可豁免检查全部通过',
-  checks.length === 11 && checks.every((item) => item.status === 'pass'),
+  '13 项硬/可豁免检查全部通过',
+  checks.length === 13 && checks.every((item) => item.status === 'pass'),
   JSON.stringify(checks.filter((item) => item.status !== 'pass'))
+);
+check(
+  '生产准入使用 schemaVersion=2',
+  final.release?.schemaVersion === '2'
+);
+check(
+  '四类证据指纹齐全',
+  ['build', 'tests', 'scan', 'fixes'].every(
+    (key) => typeof final.release?.evidence?.[key] === 'string' && final.release.evidence[key].length >= 32
+  ),
+  JSON.stringify(final.release?.evidence)
+);
+check(
+  'CVE 证据新鲜度检查通过',
+  checks.find((item) => item.id === 'cve-fresh')?.status === 'pass'
 );
 check(
   '测试检查使用真实执行结果 executed/10',
@@ -107,6 +122,7 @@ check(
 );
 const report = fs.readFileSync(path.join(data, 'final-report.md'), 'utf8');
 check('终态报告渲染“生产准入（通过）”', report.includes('生产准入（通过）'));
+check('终态报告渲染证据指纹', report.includes('证据指纹：'));
 
 fs.rmSync(path.join(root, 'target'), { recursive: true, force: true });
 console.log(`\n结果：${passed} 通过，${failed} 失败`);

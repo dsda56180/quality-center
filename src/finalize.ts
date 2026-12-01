@@ -4,6 +4,7 @@
  * 动机：之前 AI 自己数 500/660，和 issues.json 的 582 对不上；收尾必须由插件从事实文件计算，
  * AI 只负责转述，不再参与算数。
  */
+import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import { checkUpgradePlan, PLAN_GROUP_LABEL, readUpgradePlan } from './upgradePlanFile';
@@ -29,8 +30,20 @@ import { readReleasePolicy, type ReleasePolicy } from './releasePolicy';
 import {
   computeRelease,
   readReleaseGateConfig,
+  RELEASE_WAIVER_LEDGER,
+  syncReleaseWaiverLedger,
+  type ReleaseEvidence,
   type ReleaseResult
 } from './releaseGate';
+import { scanFreshness } from './scanFreshness';
+
+function digestEvidence(value: unknown): string {
+  return crypto.createHash('sha256').update(JSON.stringify(value ?? null)).digest('hex');
+}
+
+function evidenceSummary(value: unknown): string {
+  return digestEvidence(value).slice(0, 12);
+}
 import { countPlanDmAwaiting, selectUnavailableFixes } from './planAccounting';
 import { appendAuthorizationEvent, ensureWorkQueue, queueSummary, readBatchResults, readWorkQueue, verifiedBatchItemCount } from './workQueue';
 
@@ -83,6 +96,8 @@ export interface FinalizeResult {
     at: string;
     total: number;
     bySource: Record<string, number>;
+    /** 本次扫描实际启用的来源；旧结果没有该字段时按全量扫描处理 */
+    scanSources?: string[];
     /** 信息项（如 SPRING_ENDPOINT 端点标记）不计入有效分母 */
     informational?: number;
     effectiveTotal?: number;
@@ -549,6 +564,7 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
     generatedAt?: string;
     issues?: unknown[];
     summary?: Record<string, unknown>;
+    scanSources?: string[];
   }>(issuesFile);
   if (!currentRaw || !Array.isArray(currentRaw.issues)) {
     return { ok: false, reason: '还没有当前扫描结果：先执行 quality_scan 复扫' };
@@ -556,7 +572,8 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
   const current: NonNullable<FinalizeResult['current']> = {
     at: currentRaw.generatedAt ?? '',
     total: currentRaw.issues.length,
-    bySource: summaryOf(currentRaw.summary, currentRaw.issues.length)
+    bySource: summaryOf(currentRaw.summary, currentRaw.issues.length),
+    ...(Array.isArray(currentRaw.scanSources) ? { scanSources: currentRaw.scanSources } : {})
   };
   // SPRING_ENDPOINT 是 Spring 端点识别标记，不是缺陷；展示原始 338，但分母用有效 261
   const informational = (currentRaw.issues as { source?: string; rule?: string }[]).filter(
@@ -670,6 +687,7 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
   let crossLinePending = 0;
   let crossLineAuthorized = 0;
   let planAwaitingDm = 0;
+  let jdkBlocked = 0;
   let unavailableFix: NonNullable<FinalizeResult['remaining']>['unavailableFix'] = [];
   const authorization = loadAuthorization(root);
   const activeAuth = isAuthorizationActive(authorization) ? authorization.value : undefined;
@@ -722,6 +740,7 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
       cveCount: item.cveCount,
       reason: item.reason
     }));
+    jdkBlocked = file.skipped.filter((item) => /需要\s*Java|JDK/i.test(String(item.reason ?? ''))).length;
 
     const skipped = file.skipped
       .filter((item) => item.decision === 'policy-denied' || /dependencyManagement|策略未授权/.test(item.reason))
@@ -1215,6 +1234,27 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
   let release: ReleaseResult | undefined;
   if (releaseGateConfig.value.enabled) {
     const testsTotal = Number(tests?.total ?? 0);
+    const buildGate = typeof build?.gate === 'string' ? build.gate : 'compile';
+    const scan = scanFreshness(buildGate, current.scanSources);
+    // 只有 trivy 实际参与本轮扫描，且构建至少到 package，CVE 才能作为清零证据。
+    const cveEvidenceValid = scan.includesTrivy && scan.cveEvidenceValid;
+    const evidence: ReleaseEvidence = {
+      build: digestEvidence({
+        ok: build?.ok === true,
+        gate: build?.gate,
+        at: build?.at,
+        artifact: build?.artifact ?? null,
+        tests: build?.tests ?? null
+      }),
+      tests: digestEvidence(tests ?? null),
+      scan: digestEvidence({
+        at: current.at,
+        total: current.total,
+        bySource: current.bySource,
+        sources: current.scanSources ?? 'all'
+      }),
+      fixes: digestEvidence(readBatchResults(root))
+    };
     release = computeRelease({
       buildOk: Boolean(build?.ok === true),
       buildFresh,
@@ -1229,8 +1269,19 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
       manual: completion.manual,
       unavailableFix: unavailableFix.length,
       acceptedRisk,
-      waivers: releaseGateConfig.value.waivers
+      cveEvidenceValid,
+      jdkBlocked,
+      waivers: releaseGateConfig.value.waivers,
+      evidence,
+      requireWaiverEvidence: releaseGateConfig.value.schemaVersion === '2'
     });
+    release = { ...release, schemaVersion: releaseGateConfig.value.schemaVersion };
+    // 台账只记录状态变化；写失败不能改变门禁结论，但要留下可审查痕迹。
+    try {
+      syncReleaseWaiverLedger(root, releaseGateConfig.value.waivers, release.waiverStates ?? []);
+    } catch {
+      // 审计写入失败不应把 PASS 变 DENY；报告仍会展示本次 waiverStates。
+    }
   }
 
   const authEventsFile = path.join(root, '.quality-center', 'authorization-events.jsonl');
@@ -1310,7 +1361,7 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
       '.quality-center/fix-result.json',
       '.quality-center/rule-family-decisions.json',
       '.quality-center/release-policy.json',
-      ...(releaseGateConfig.value.enabled ? ['.quality-center/release-gate.json'] : []),
+      ...(releaseGateConfig.value.enabled ? ['.quality-center/release-gate.json', RELEASE_WAIVER_LEDGER] : []),
       ...(authorization.exists ? ['.quality-center/authorization.json', '.quality-center/authorization-events.jsonl'] : []),
       ...(risks.some((item) => item.acceptance.status === 'accepted') ? ['.quality-center/accepted-risks.json', '.quality-center/risk-audit.jsonl'] : []),
       ...(plan ? [`.quality-center/upgrade/${String(plan.planId)}/plan.json`, `.quality-center/upgrade/${String(plan.planId)}/steps.json`] : [])
@@ -1402,11 +1453,25 @@ function renderMarkdown(result: FinalizeResult): string {
         lines.push(`- ${item}`);
       }
     }
+    if (result.release.evidence) {
+      lines.push(
+        '',
+        '**证据指纹：**',
+        `- 构建 ${evidenceSummary(result.release.evidence.build)} / 测试 ${evidenceSummary(
+          result.release.evidence.tests
+        )} / 扫描 ${evidenceSummary(result.release.evidence.scan)} / 修复批次 ${evidenceSummary(
+          result.release.evidence.fixes
+        )}`,
+        `- 完整 sha256：\`${result.release.evidence.build}\`、\`${result.release.evidence.tests}\`、\`${result.release.evidence.scan}\`、\`${result.release.evidence.fixes}\``
+      );
+    }
     if (result.release.waived.length > 0) {
       lines.push('', '**已生效豁免：**');
       for (const waiver of result.release.waived) {
         lines.push(
-          `- ${waiver.check}：${waiver.reasonCode}；控制 ${waiver.control}；${waiver.owner} 申请，${waiver.approvedBy} 批准；到期 ${waiver.expiresAt}`
+          `- ${waiver.check}：${waiver.reasonCode}；控制 ${waiver.control}；${waiver.owner} 申请，${waiver.approvedBy} 批准；到期 ${waiver.expiresAt}${
+            waiver.evidence ? `；证据 ${evidenceSummary(waiver.evidence)}` : ''
+          }`
         );
       }
     }

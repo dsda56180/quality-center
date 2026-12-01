@@ -180,18 +180,21 @@ code --install-extension dsda56180.quality-center
 
 ```json
 {
-  "schemaVersion": "1",
+  "schemaVersion": "2",
   "enabled": false,
   "waivers": []
 }
 ```
 
 - 文件缺失或 `enabled=false`：`finalize` 不计算、不输出 `release`，报告、面板、`status --json` 都不显示“生产准入”，也不影响 `ok/status`。
-- `enabled=true`：开启后输出 `PASS/WAIVER/DENY`。构建、构建新鲜度、测试、可执行未完成、密钥、critical 是硬检查；high、待授权、人工、不可用修复、已接受风险可逐项豁免。
-- 豁免必须写明 `reasonCode`、`control`、`owner`、不同的 `approvedBy`、`expiresAt`、`maxCount`；过期或计数增加后自动失效。
-- 人工切换：命令面板执行「质量中心：切换生产准入门禁（默认关闭）」；AI/MCP 不提供写入口。
+- `enabled=true`：开启后输出 `PASS/WAIVER/DENY`。构建、构建新鲜度、测试、可执行未完成、密钥、critical、CVE 证据新鲜度是硬检查；high、待授权、人工、不可用修复、已接受风险、JDK 阻断可逐项豁免。
+- 豁免必须写明 `reasonCode`、`control`、`owner`、不同的 `approvedBy`、`expiresAt`、`maxCount`；v2 还必须带构建/测试/扫描/修复四类 `evidence` 摘要，证据变化后自动失效。
+- 豁免状态变化写入 `.quality-center/release-waiver-ledger.jsonl`：`granted/invalid/invalidated/revoked`，重复 finalize 不重复写。
+- 人工切换：命令面板执行「质量中心：切换生产准入门禁（默认关闭）」；`质量中心：打开生产准入配置` 编辑豁免。AI/MCP 不提供写入口。
+- 面板卡逐项展开检查、显示证据短哈希与豁免状态，并提供“编辑豁免”入口；关闭态不渲染。
 - CI 查看：`quality-center release-gate <目录> --json`；`DENY` 退出 1，`--require-pass` 时 `WAIVER` 也退出 1。
 - 密钥数直接来自当前 gitleaks 扫描，不依赖是否生成升级计划；没有计划也不会把真实泄露误判为 0。
+- CVE 只在本轮包含 Trivy 且构建至少到 package 时作为清零证据；只扫静态来源会判 `cve-fresh` 失败。
 - 真实回归：`fixtures/release-pass` 用真实 Maven 构建 + 10 个 JUnit + 六路扫描 0 项验证 `PASS`，`npm run verify:release-pass` 固化全链。
 
 ## 命令

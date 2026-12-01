@@ -433,9 +433,35 @@ function readFinalSummary(
                   control: String(item.control ?? ''),
                   owner: String(item.owner ?? ''),
                   approvedBy: String(item.approvedBy ?? ''),
-                  expiresAt: String(item.expiresAt ?? '')
+                  expiresAt: String(item.expiresAt ?? ''),
+                  evidence: item.evidence && typeof item.evidence === 'object'
+                    ? {
+                        build: String(item.evidence.build ?? ''),
+                        tests: String(item.evidence.tests ?? ''),
+                        scan: String(item.evidence.scan ?? ''),
+                        fixes: String(item.evidence.fixes ?? '')
+                      }
+                    : undefined
                 }))
-              : []
+              : [],
+            evidence: raw.release.evidence && typeof raw.release.evidence === 'object'
+              ? {
+                  build: String(raw.release.evidence.build ?? ''),
+                  tests: String(raw.release.evidence.tests ?? ''),
+                  scan: String(raw.release.evidence.scan ?? ''),
+                  fixes: String(raw.release.evidence.fixes ?? '')
+                }
+              : undefined,
+            waiverStates: Array.isArray(raw.release.waiverStates)
+              ? raw.release.waiverStates.map((item: Record<string, any>) => ({
+                  id: String(item.id ?? ''),
+                  check: String(item.check ?? ''),
+                  status:
+                    item.status === 'applied' || item.status === 'invalid' ? item.status : 'unused',
+                  reason: item.reason ? String(item.reason) : undefined
+                }))
+              : undefined,
+            schemaVersion: raw.release.schemaVersion === '1' ? '1' : '2'
           }
         : undefined,
       ruleFamilies: Array.isArray(raw.ruleFamilies)
@@ -877,7 +903,7 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
     const readOnly = new Set([
       'copy', 'copyIssue', 'openAgent', 'copySuggestion', 'explainBuild', 'openHandoff',
       'copyDrivePrompt', 'copyScope', 'copyScopes', 'copyRemaining', 'copyReportOnly', 'analyzeStalePlan', 'checkMcp', 'openMcpConfig', 'open', 'openLink', 'openReport', 'openPlanDiff', 'saveSettings',
-      'pauseScan', 'stopScan'
+      'pauseScan', 'stopScan', 'openReleaseGate'
     ]);
     if (message.type && !readOnly.has(message.type) && this.runLocked()) {
       void vscode.window.showWarningMessage(
@@ -1000,6 +1026,9 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
         break;
       case 'openMcpConfig':
         await this.openMcpConfig();
+        break;
+      case 'openReleaseGate':
+        await vscode.commands.executeCommand('qualityCenter.openReleaseGate');
         break;
       case 'saveSettings':
         await this.saveScanSettings(message.options);

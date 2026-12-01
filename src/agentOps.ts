@@ -91,6 +91,8 @@ export interface ScanOutcome {
 
 export async function scanProject(request: ScanRequest): Promise<ScanOutcome> {
   const enabled: Partial<Record<IssueSource, boolean>> = {};
+  const activeSources =
+    request.only && request.only.length > 0 ? request.only : SOURCES;
   if (request.only && request.only.length > 0) {
     for (const source of SOURCES) {
       enabled[source] = request.only.includes(source);
@@ -115,7 +117,7 @@ export async function scanProject(request: ScanRequest): Promise<ScanOutcome> {
           markdownPath: path.join(request.root, '.quality-center', 'report.md'),
           sarifPath: path.join(request.root, '.quality-center', 'report.sarif')
         };
-  const payload = buildPayload(result, request.root, exported);
+  const payload = buildPayload(result, request.root, exported, activeSources);
   const exitCode = payload.missingTools.length > 0 ? 2 : exitCodeFor(result, request.failOn ?? 'high');
   const runState = readRunState(request.root);
   if (request.recordRun !== false && runState && runState.status !== 'done') {

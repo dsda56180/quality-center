@@ -34,7 +34,7 @@ function summarize(issues: Issue[]): Record<string, number> {
  *   .quality-center/issues.json  —— 机器可读，含完整字段
  *   .quality-center/report.md    —— 人可读
  */
-export function exportForAgent(root: string, result: ScanResult): AgentExport {
+export function exportForAgent(root: string, result: ScanResult, sources?: readonly string[]): AgentExport {
   const dir = path.join(root, '.quality-center');
   fs.mkdirSync(dir, { recursive: true });
 
@@ -72,6 +72,7 @@ export function exportForAgent(root: string, result: ScanResult): AgentExport {
     inputs: result.inputs,
     summary: summarize(result.issues),
     suggestions: result.suggestions,
+    ...(sources ? { scanSources: sources } : {}),
     buildHint: result.buildHint ?? '',
     errors: result.errors,
     skipped: result.skipped,

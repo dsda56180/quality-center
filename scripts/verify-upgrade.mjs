@@ -1116,7 +1116,7 @@ async function main() {
   fs.writeFileSync(
     path.join(gateDir, '.quality-center', 'build-result.json'),
     JSON.stringify(
-      { ok: true, at: new Date().toISOString(), tests: { state: 'executed', total: 10, failures: 0, errors: 0, skipped: 0 } },
+      { ok: true, gate: 'package', at: new Date().toISOString(), tests: { state: 'executed', total: 10, failures: 0, errors: 0, skipped: 0 } },
       null,
       2
     ),
@@ -1124,7 +1124,7 @@ async function main() {
   );
   fs.writeFileSync(
     path.join(gateDir, '.quality-center', 'release-gate.json'),
-    JSON.stringify({ schemaVersion: '1', enabled: true, waivers: [] }, null, 2),
+    JSON.stringify({ schemaVersion: '2', enabled: true, waivers: [] }, null, 2),
     'utf8'
   );
   const gateOnCall = await client.request('tools/call', {
@@ -1140,9 +1140,158 @@ async function main() {
   );
   const gateCli = JSON.parse(run(['release-gate', gateDir, '--json']).out);
   check('release-gate CLI 读回 PASS', gateCli.enabled === true && gateCli.decision === 'PASS');
+
+  // 只扫静态来源时，Trivy 不在本轮证据里；即使构建到 package，也不能把 CVE 判成清零。
+  const noTrivyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qc-release-gate-no-trivy-'));
+  fs.mkdirSync(path.join(noTrivyDir, '.quality-center'), { recursive: true });
+  fs.writeFileSync(
+    path.join(noTrivyDir, '.quality-center', 'issues.json'),
+    JSON.stringify(
+      { generatedAt: new Date().toISOString(), scanSources: ['checkstyle'], issues: [], summary: { total: 0 } },
+      null,
+      2
+    ),
+    'utf8'
+  );
+  fs.writeFileSync(
+    path.join(noTrivyDir, '.quality-center', 'build-result.json'),
+    JSON.stringify(
+      { ok: true, gate: 'package', at: new Date().toISOString(), tests: { state: 'executed', total: 10, failures: 0, errors: 0, skipped: 0 } },
+      null,
+      2
+    ),
+    'utf8'
+  );
+  fs.writeFileSync(
+    path.join(noTrivyDir, '.quality-center', 'release-gate.json'),
+    JSON.stringify({ schemaVersion: '2', enabled: true, waivers: [] }, null, 2),
+    'utf8'
+  );
+  const noTrivyFinalCall = await client.request('tools/call', {
+    name: 'quality_finalize',
+    arguments: { path: noTrivyDir, eligibleRemaining: 0 }
+  });
+  const noTrivyFinal = JSON.parse(noTrivyFinalCall.result?.content?.[0]?.text ?? '{}');
+  check(
+    '只扫非 Trivy 来源时 release-gate 不判 PASS',
+    noTrivyFinal.release?.decision === 'DENY' &&
+      (noTrivyFinal.release?.whyNotPass || []).some((item) => item.includes('Trivy')),
+    JSON.stringify({ decision: noTrivyFinal.release?.decision, why: noTrivyFinal.release?.whyNotPass })
+  );
+  fs.rmSync(noTrivyDir, { recursive: true, force: true });
+
+  // 证据绑定豁免的完整闭环：DENY → 带证据 WAIVER → 移除后 revoked。
+  const waiveDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qc-release-waive-'));
+  fs.mkdirSync(path.join(waiveDir, '.quality-center'), { recursive: true });
+  fs.writeFileSync(
+    path.join(waiveDir, '.quality-center', 'issues.json'),
+    JSON.stringify(
+      {
+        generatedAt: new Date().toISOString(),
+        scanSources: ['checkstyle', 'gitleaks', 'trivy', 'spotbugs', 'qcsec', 'astgrep'],
+        issues: [{ source: 'trivy', severity: 'high', rule: 'CVE-2024-0001', file: '', line: 0, package: 'commons-io:commons-io', installedVersion: '2.11.0' }],
+        summary: { total: 1, high: 1, trivy: 1 }
+      },
+      null,
+      2
+    ),
+    'utf8'
+  );
+  fs.writeFileSync(
+    path.join(waiveDir, '.quality-center', 'build-result.json'),
+    JSON.stringify(
+      { ok: true, gate: 'package', at: new Date().toISOString(), tests: { state: 'executed', total: 10, failures: 0, errors: 0, skipped: 0 } },
+      null,
+      2
+    ),
+    'utf8'
+  );
+  const waiveGatePath = path.join(waiveDir, '.quality-center', 'release-gate.json');
+  fs.writeFileSync(waiveGatePath, JSON.stringify({ schemaVersion: '2', enabled: true, waivers: [] }, null, 2), 'utf8');
+  const waiveCall = async () =>
+    JSON.parse(
+      (
+        await client.request('tools/call', {
+          name: 'quality_finalize',
+          arguments: { path: waiveDir, eligibleRemaining: 0 }
+        })
+      ).result?.content?.[0]?.text ?? '{}'
+    );
+  const beforeWaive = await waiveCall();
+  check(
+    '证据绑定豁免前为 DENY',
+    beforeWaive.release?.decision === 'DENY' && beforeWaive.release?.evidence?.build,
+    JSON.stringify({ decision: beforeWaive.release?.decision })
+  );
+  fs.writeFileSync(
+    waiveGatePath,
+    JSON.stringify(
+      {
+        schemaVersion: '2',
+        enabled: true,
+        waivers: [
+          {
+            check: 'high',
+            maxCount: 1,
+            reasonCode: 'FALSE_POSITIVE',
+            control: 'RUNTIME_MONITOR',
+            owner: 'owner-a',
+            approvedBy: 'approver-b',
+            expiresAt: '2030-01-01T00:00:00.000Z',
+            evidence: beforeWaive.release.evidence
+          }
+        ]
+      },
+      null,
+      2
+    ),
+    'utf8'
+  );
+  const afterWaive = await waiveCall();
+  check(
+    '带同批证据的豁免生效为 WAIVER',
+    afterWaive.release?.decision === 'WAIVER' &&
+      afterWaive.release?.waiverStates?.[0]?.status === 'applied',
+    JSON.stringify({ decision: afterWaive.release?.decision, states: afterWaive.release?.waiverStates })
+  );
+  const ledgerAfterWaive = fs
+    .readFileSync(path.join(waiveDir, '.quality-center', 'release-waiver-ledger.jsonl'), 'utf8')
+    .trim()
+    .split(/\r?\n/);
+  check('豁免首次生效写一条 granted', ledgerAfterWaive.length === 1 && ledgerAfterWaive[0].includes('"granted"'));
+  await waiveCall();
+  check(
+    '重复 finalize 不重复写台账',
+    fs
+      .readFileSync(path.join(waiveDir, '.quality-center', 'release-waiver-ledger.jsonl'), 'utf8')
+      .trim()
+      .split(/\r?\n/).length === 1
+  );
+  fs.writeFileSync(waiveGatePath, JSON.stringify({ schemaVersion: '2', enabled: true, waivers: [] }, null, 2), 'utf8');
+  const afterRevoke = await waiveCall();
+  const ledgerAfterRevoke = fs
+    .readFileSync(path.join(waiveDir, '.quality-center', 'release-waiver-ledger.jsonl'), 'utf8')
+    .trim()
+    .split(/\r?\n/);
+  check(
+    '移除豁免后记 revoked 且回到 DENY',
+    afterRevoke.release?.decision === 'DENY' &&
+      ledgerAfterRevoke.length === 2 &&
+      ledgerAfterRevoke[1].includes('"revoked"'),
+    JSON.stringify({ decision: afterRevoke.release?.decision, lines: ledgerAfterRevoke.length })
+  );
+  await waiveCall();
+  check(
+    '移除后重复 finalize 不再写 revoked',
+    fs
+      .readFileSync(path.join(waiveDir, '.quality-center', 'release-waiver-ledger.jsonl'), 'utf8')
+      .trim()
+      .split(/\r?\n/).length === 2
+  );
+  fs.rmSync(waiveDir, { recursive: true, force: true });
   fs.writeFileSync(
     path.join(gateDir, '.quality-center', 'release-gate.json'),
-    JSON.stringify({ schemaVersion: '1', enabled: false, waivers: [] }, null, 2),
+    JSON.stringify({ schemaVersion: '2', enabled: false, waivers: [] }, null, 2),
     'utf8'
   );
   const gateOffCall = await client.request('tools/call', {
@@ -1188,7 +1337,7 @@ async function main() {
   fs.writeFileSync(
     path.join(secretDir, '.quality-center', 'build-result.json'),
     JSON.stringify(
-      { ok: true, at: new Date().toISOString(), tests: { state: 'executed', total: 10, failures: 0, errors: 0, skipped: 0 } },
+      { ok: true, gate: 'package', at: new Date().toISOString(), tests: { state: 'executed', total: 10, failures: 0, errors: 0, skipped: 0 } },
       null,
       2
     ),
@@ -1196,7 +1345,7 @@ async function main() {
   );
   fs.writeFileSync(
     path.join(secretDir, '.quality-center', 'release-gate.json'),
-    JSON.stringify({ schemaVersion: '1', enabled: true, waivers: [] }, null, 2),
+    JSON.stringify({ schemaVersion: '2', enabled: true, waivers: [] }, null, 2),
     'utf8'
   );
   const secretCall = await client.request('tools/call', {

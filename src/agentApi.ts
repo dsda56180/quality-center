@@ -33,6 +33,8 @@ const DEFAULT_ENABLED: Record<IssueSource, boolean> = {
   astgrep: true
 };
 
+const ALL_SOURCES: IssueSource[] = ['checkstyle', 'gitleaks', 'trivy', 'spotbugs', 'qcsec', 'astgrep'];
+
 export interface AgentScanOptions {
   root: string;
   /**
@@ -314,7 +316,11 @@ export async function runAgentScan(options: AgentScanOptions): Promise<ScanResul
 
   if (options.exportFiles !== false) {
     try {
-      exportForAgent(root, result);
+      // 部分扫描必须把真实来源写进事实文件，否则 finalize 会把“没扫 trivy”当成 CVE 已清零。
+      const enabledSources = options.enabled
+        ? ALL_SOURCES.filter((source) => options.enabled?.[source] !== false)
+        : ALL_SOURCES;
+      exportForAgent(root, result, enabledSources);
     } catch {
       // 写文件失败不影响命令行输出
     }
@@ -384,13 +390,20 @@ export interface AgentPayload {
   skipped: ScanResult['skipped'];
   missingTools: ToolId[];
   buildHint: string;
+  /** 本轮实际启用的扫描来源；缺失时视为全量，避免把没扫 trivy 误当成 CVE 已清零 */
+  scanSources?: IssueSource[];
   /** 输出文件位置，便于 agent 二次读取 */
   files: { issuesJson?: string; reportMarkdown?: string; sarif?: string };
   /** 给 agent 的下一步建议，避免它自己猜流程 */
   nextActions: string[];
 }
 
-export function buildPayload(result: ScanResult, root: string, files?: AgentExport): AgentPayload {
+export function buildPayload(
+  result: ScanResult,
+  root: string,
+  files?: AgentExport,
+  sources?: IssueSource[]
+): AgentPayload {
   const toIssue = (issue: Issue, index: number): AgentIssue => ({
     id: index + 1,
     source: issue.source,
@@ -455,6 +468,7 @@ export function buildPayload(result: ScanResult, root: string, files?: AgentExpo
     skipped: result.skipped,
     missingTools: missing,
     buildHint: result.buildHint ?? '',
+    ...(sources ? { scanSources: sources } : {}),
     files: files
       ? { issuesJson: files.jsonPath, reportMarkdown: files.markdownPath, sarif: files.sarifPath }
       : {},

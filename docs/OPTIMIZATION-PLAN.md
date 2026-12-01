@@ -1170,11 +1170,12 @@ A 落地时必须带两个修正，否则授权会被绕过或过度放大：
 #### 16.21.2 开关与写入口
 
 - 路径：`.quality-center/release-gate.json`；文件缺失等价于 `enabled=false`。
-- 默认：`{"schemaVersion":"1","enabled":false,"waivers":[]}`。
+- 默认：`{"schemaVersion":"2","enabled":false,"waivers":[]}`；读取仍接受 v1 旧配置。
 - 人工入口：VS Code 命令 `质量中心：切换生产准入门禁（默认关闭）`（`qualityCenter.toggleReleaseGate`），弹窗明确说明“关闭后完全不显示、不限制”。
+- 打开配置：`质量中心：打开生产准入配置`（`qualityCenter.openReleaseGate`），文件缺失时先写默认 v2 配置再打开。
 - AI/MCP：不提供写开关的工具；`quality_finalize` 只读配置。
 - CLI：`quality-center release-gate [目录] [--json] [--require-pass]` 只读；不提供 `--enable/--disable`，避免自动化自行打开生产门禁。
-- 损坏或 `schemaVersion` 非 1：按关闭处理，不因配置文件错误阻断 run。
+- 损坏或 `schemaVersion` 不是 1/2：按关闭处理，不因配置文件错误阻断 run。
 
 #### 16.21.3 开启后的判定模型
 
@@ -1196,6 +1197,7 @@ A 落地时必须带两个修正，否则授权会被绕过或过度放大：
 | `eligible` | `eligibleRemaining=0` | 授权内还有可执行项，不能宣称完成 |
 | `secrets` | `secrets=0` | 密钥必须清零，不接受“用户认为不影响” |
 | `critical` | `critical=0` | critical 不接受风险接受或人工判断掩盖 |
+| `cve-fresh` | 本轮扫描包含 Trivy，且构建至少到 package | 没扫 Trivy 或只到 compile 时，不能拿旧产物证明 CVE 已清零 |
 
 可豁免检查（必须逐项豁免，不能用总分或“整体可接受”替代）：
 
@@ -1206,6 +1208,7 @@ A 落地时必须带两个修正，否则授权会被绕过或过度放大：
 | `manual` | manual=0 | 人工判断项；必须逐项有 owner/approver |
 | `unavailable-fix` | unavailableFix=0 | advisory 修复版本未发布或私服未同步 |
 | `accepted-risk` | acceptedRisk=0 | 已有风险接受记录仍要在生产门禁单独豁免，避免“接受一次就永久放行” |
+| `jdk-blocked` | jdkBlocked=0 | 计划里因需要更高 JDK 无法落盘的独立分类；可与 `high` 重叠，因此需要单独豁免 |
 
 #### 16.21.4 结构化豁免
 
@@ -1219,10 +1222,19 @@ A 落地时必须带两个修正，否则授权会被绕过或过度放大：
   "control": "FEATURE_DISABLED",
   "owner": "team-a",
   "approvedBy": "security-b",
-  "expiresAt": "2027-03-31T00:00:00.000Z"
+  "expiresAt": "2027-03-31T00:00:00.000Z",
+  "evidence": {
+    "build": "<build-result 摘要 sha256>",
+    "tests": "<测试摘要 sha256>",
+    "scan": "<扫描摘要 sha256>",
+    "fixes": "<修复批次摘要 sha256>"
+  }
 }
 ```
 
+- `schemaVersion=2` 时每条豁免必须带 `evidence`，且四个摘要必须与本次 finalize 逐项一致；源码、测试、扫描来源或修复批次变化后，旧豁免自动失效。
+- 兼容 v1：旧配置仍可读，但豁免不强制绑定证据；面板会显示“旧配置 v1”提示。
+- 豁免台账：`.quality-center/release-waiver-ledger.jsonl` 只追加状态变化；`granted`、`invalid`、`invalidated`、`revoked` 均带 waiver id 与证据摘要，重复 finalize 不重复写。
 - `check` 必须是上表可豁免项；`maxCount` 必须不小于实际数量。
 - `reasonCode` 限定为 `PLATFORM_BLOCKED / NO_FIX_AVAILABLE / REPO_UNAVAILABLE / OPERATIONAL_WINDOW / FALSE_POSITIVE / TEST_ONLY / REVOKED`。
 - `control` 限定为 `FEATURE_DISABLED / NETWORK_ISOLATION / WAF_RULE / LEAST_PRIVILEGE / RUNTIME_MONITOR / BACKPORT_PATCH / DEPENDENCY_EXCLUSION`；只写“已知悉”不算控制。
@@ -1236,24 +1248,25 @@ A 落地时必须带两个修正，否则授权会被绕过或过度放大：
 
 - `final-report.json`：开启时增加 `release`；关闭时键不存在。
 - `final-report.md`：开启时出现 `## 生产准入（通过/例外放行/不通过）`；关闭时不出现。
-- 面板：只在 `final.release` 存在时渲染“生产准入 · 🟢/🟡/🔴”卡；关闭时连同标题、占位、按钮一起不渲染。
+- 面板：只在 `final.release` 存在时渲染“生产准入 · 🟢/🟡/🔴”卡；卡内可逐项展开 13 项检查、显示四类证据短哈希、逐条豁免状态，并提供“编辑豁免”入口打开 `release-gate.json`。关闭时连同标题、占位、按钮一起不渲染。
 - `status --json`：只在 `final-report.json` 有 `release` 时输出 `release`；关闭时不输出。
 - `quality_finalize`：返回体透传 `release`；关闭时不返回。
 - `quality-center release-gate`：关闭输出“未启用：不计算、不显示、不限制”退出 0；开启后 `DENY` 退出 1，`WAIVER` 默认退出 0，`--require-pass` 时退出 1。
 
-#### 16.21.6 本轮实现边界
+#### 16.21.6 本轮实现边界（T52–T57）
 
-已实现 T52–T55：开关、硬/可豁免检查、结构化豁免、报告/面板/status/CLI 结果面、关闭态完全消失、单元与 finalize 端到端断言。
+已实现 T52–T57：
 
-未实现、留到 T57 的增强：
+- 开关、硬/可豁免检查（13 项）、结构化豁免、报告/面板/status/MCP/CLI 结果面。
+- 关闭态完全消失：`release` 键不存在，报告/面板/CLI 不出现“生产准入”，且不改变 `ok/status/exit code`。
+- 证据指纹 `release.evidence`：构建、测试、扫描、修复批次四类 sha256；v2 豁免必须带 `evidence`，证据变化后旧豁免自动失效。
+- `cve-fresh` 硬检查：只有本轮包含 Trivy 且构建至少到 package，CVE 才能作为清零证据。
+- 独立 `jdk-blocked`：从计划 `skipped` 中 reason 匹配 `需要 Java|JDK` 的项计数；可与 `high` 重叠，需分别豁免。
+- 豁免台账：`.quality-center/release-waiver-ledger.jsonl` 只追加 `granted/invalid/invalidated/revoked`，重复 finalize 不重复写。
+- 面板逐项展开、证据短哈希、豁免状态与“编辑豁免”入口；新增 `qualityCenter.openReleaseGate`。
+- 扫描来源落盘 `issues.json.scanSources`，避免部分扫描把“没扫 Trivy”误判成 CVE 已清零。
 
-- 证据指纹（构建、测试、扫描、修复批次的 `sha256` 绑定）尚未进入豁免；当前只绑定计数、审批角色和到期时间。
-- 豁免台账的历史版本与撤销事件尚未单独落盘；当前只保留 `release-gate.json` 当前快照。
-- JDK 阻断目前通过 `high`/`manual` 计数进入豁免，尚未单独建 `jdk-blocked` 分类；后续在 `remaining` 增加独立维度后再拆检查项。
-- `scanFreshness.cveEvidenceValid` 仍未进入 release 检查；Trivy 证据新鲜度目前由 `readiness` 的扫描新鲜度覆盖，生产门禁后续应单独消费。
-- 面板只显示摘要，不提供逐项展开与豁免编辑；豁免仍通过人工编辑 JSON 或后续 UI 完成。
-
-**为什么先做这一版而不是一次性做完整 v2**：开关与结果层解耦是用户明确要求，必须先保证关闭时“完全不显示、不限制”；豁免台账和证据指纹可以在不改变外部结构的前提下增量加入。若本轮直接做完整 v2，会把一个可立即验证的开关变成大范围重构，反而无法证明关闭态没有副作用。
+兼容：`schemaVersion=1` 旧配置仍可读，但豁免不强制绑定证据；未知版本按关闭处理。外部结构未改：仍是项目级 opt-in、默认关闭、硬检查不可豁免、可豁免项逐条结构化。
 
 #### 16.21.7 真实项目与 PASS 夹具验证（T56，2026-12-01）
 
@@ -1263,7 +1276,19 @@ A 落地时必须带两个修正，否则授权会被绕过或过度放大：
 | --- | --- | --- |
 | 干净 SMS r6 | `git worktree add --detach ... 9d4abfe`；受控策略 `runTests=false`、`buildGate=package`；构建 32.03s 成功；六路扫描 805 项（critical 29 / high 192 / secrets 8） | 开启态 `DENY`：tests `skipped/0`、eligible 189、secrets 8、critical 29、high 192、manual 242；`release-gate --json` 退出 1 |
 | 干净 SMS r6 关闭态 | 同一 805 项现场改 `enabled=false` 再 finalize | `release` 键不存在；CLI 输出“未启用：不计算、不显示、不限制”退出 0；`status` 与报告无“生产准入” |
-| 真实 PASS 夹具 | `fixtures/release-pass`：真实 `mvn package`，JUnit 实际执行 10 个、零失败；六路扫描 0 项 | `readiness=ready`、`release.decision=PASS`、11 项检查全 pass；`--require-pass` 退出 0；报告渲染“生产准入（通过）” |
+| 真实 PASS 夹具 | `fixtures/release-pass`：真实 `mvn package`，JUnit 实际执行 10 个、零失败；六路扫描 0 项 | `readiness=ready`、`release.decision=PASS`、13 项检查全 pass、四类证据指纹齐全；`--require-pass` 退出 0；报告渲染“生产准入（通过）”与证据指纹 |
 
 这次真实验证还暴露并修复了一个门禁缺陷：没有升级计划时 `remaining` 为空，旧实现从 `remaining.secrets` 取密钥数，导致 SMS 的 8 处 gitleaks 被误判成 0。现在 `secrets` 统一从当前扫描的 `bySource.gitleaks` 计算，不再依赖计划；`counts.secrets` 同步暴露该值。`verify-upgrade` 新增“无 plan 时 gitleaks 仍进入 release 硬门禁”断言，`verify:release-pass` 固化真实 PASS 夹具全链。
+
+#### 16.21.8 T57 证据与台账验证（2026-12-01）
+
+| 验证 | 断言/事实 | 结果 |
+| --- | --- | --- |
+| schema v2 | 默认写 v2；v1 可读；未知版本按关闭 | 通过 |
+| 证据指纹 | PASS 夹具 `release.evidence` 四类 sha256 齐全；报告渲染短哈希与完整 sha256 | 16 项夹具断言全过 |
+| CVE 新鲜度 | 只扫 `checkstyle`（不含 Trivy）时 finalize 为 `DENY`，原因含“Trivy 未覆盖当前构建” | 通过 |
+| 豁免绑定证据 | 无证据 v2 豁免被拒；证据不匹配被拒；同批证据生效为 `WAIVER` | 通过 |
+| 豁免台账 | 首次生效写 `granted`；重复 finalize 不重复写；移除后写 `revoked` 并回到 `DENY` | 通过 |
+| 关闭态回归 | 干净 SMS r6 `release-gate --json` 返回 `enabled=false / decision=null`；`final-report.json` 无 `release` 键 | 通过 |
+| 面板 | 逐项展开 13 项检查、证据短哈希、豁免状态、“编辑豁免”入口；关闭态不渲染 | `verify:panel` 通过 |
 

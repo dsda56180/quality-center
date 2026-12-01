@@ -1,8 +1,8 @@
 # Quality Center 项目现状归档
 
 > 快照日期：2026-12-01
-> 插件版本：0.32.17
-> 主分支代码基线：见 `git log`（0.32.17 + T24–T55；第 1–6 波已收口）
+> 插件版本：0.32.18
+> 主分支代码基线：见 `git log`（0.32.18 + T24–T57；第 1–6 波已收口）
 > 用途：本文件是“系统当前状况”的唯一归档入口；**唯一设计方案文档是 `docs/OPTIMIZATION-PLAN.md`**（本文件只记录现状，不复述设计）；**合并任务清单是 `docs/TASK-LIST.md`**。后续每次优化、发版、验证结论变化，都在文末“变更记录”追加条目，不覆盖历史快照。
 
 ## 1. 结论摘要
@@ -17,6 +17,7 @@
 - **T49/T50 范围覆盖修正（2026-12-01）**：`scopeCoverage` 改以 `authorization.scopes` 为准，新增 `authorizationLevel/executableOpen/awaitingCount/manualCount`；未授权静态族从 `not-run` 改为 `awaiting-authorization`，code 87 项改记 `manual`，不再把 `run-state.scopes` 为空回退成 `all` 并硬编码 `authorized=true`。r5 只读重算：static 规则族 `1/12`、可执行 0、待授权 143、人工 151；终态仍 `completed` + `conditional`，明确 `completed` 只代表本轮收尾。授权摘要同步展示静态族/DM/跨线覆盖。
 - **v0.32.16 GitHub Release（2026-12-01）**：`v0.32.16` 标签指向 `84313a0`，GitHub Release 已发布；`Publish Extension` 工作流成功并把最终 VSIX 附加为 `quality-center-0.32.16.vsix`（16,925,113 bytes、sha256 `161c98ef…`）。此前本地/GitHub 只到 `v0.28.21`，本轮把 0.29–0.32 的分发缺口补齐。
 - **T52–T55 可开关生产门禁（2026-12-01）**：新增项目级 `.quality-center/release-gate.json`，默认关闭；关闭时 `finalize` 不计算、不追加 blockers/conditions，`release` 字段完全不存在，报告/面板/status/MCP 均不出现“生产准入”。开启后独立计算 `PASS/WAIVER/DENY`：构建、构建新鲜度、测试、可执行未完成、密钥、critical 为硬检查；high/awaiting/manual/unavailable-fix/accepted-risk 可逐项豁免，豁免必须有 reason/control/owner/不同 approver/到期时间。`release-gate` CLI 只读，DENY 退出 1，`--require-pass` 时 WAIVER 退出 1；开关只能由人工面板命令或配置文件切换，AI/MCP 无写入口。
+- **T57 证据与审计闭环（2026-12-01）**：生产门禁升到 `schemaVersion=2`，`release.evidence` 绑定构建/测试/扫描/修复四类 sha256，证据变化后旧豁免自动失效；新增 `cve-fresh` 硬检查（只有本轮含 Trivy 且构建至少到 package 才承认 CVE 清零）和独立 `jdk-blocked` 可豁免项，共 13 项检查。豁免状态变化写入 `.quality-center/release-waiver-ledger.jsonl`（granted/invalid/invalidated/revoked），重复 finalize 不重复写；`issues.json` 落盘 `scanSources`，避免部分扫描误判。面板卡可逐项展开、显示证据短哈希与豁免状态，新增“编辑豁免”入口和 `qualityCenter.openReleaseGate` 命令。关闭态仍完全不渲染。验证：`verify:upgrade` 215 通过、`verify:release-pass` 16 通过、`verify:release-gate` 全过。
 - **T56 真实验证与密钥口径修复（2026-12-01）**：干净 SMS r6（`9d4abfe` detached worktree）构建 32.03 秒成功，六路扫描 805 项（critical 29 / high 192 / secrets 8）；开启生产门禁后 `DENY`，关闭后 `release` 键不存在、CLI 不计算，证明真实问题项目不会被误判 PASS。新增 `fixtures/release-pass` 真实 Maven 夹具：`mvn package` 实际执行 10 个 JUnit、零失败，六路扫描 0 项，输出 `PASS`。同时修复“无 plan 时 `remaining.secrets` 为空、8 处 gitleaks 被误判为 0”的门禁缺陷，`secrets` 改从当前 `bySource.gitleaks` 计算；新增 `verify:release-pass` 与无 plan 密钥断言。
 - **一次到底未达成（历史现场）**：干净 sms 实测落盘 8/9 后停在 cross-line，`finalize` 仍 190 可执行 / 431 人工 / 8 密钥；设计已定稿为“一次性授权清单”，见 `docs/OPTIMIZATION-PLAN.md` 第 16 节。
 - 插件已经具备“计划 → 执行 → 构建 → 收尾 → 报告”的主流程，并在 0.28.14–0.28.21 补上了策略选择、上一轮复盘、carryover、静态阶段硬门禁。
@@ -32,13 +33,13 @@
 
 | 项目 | 当前值 | 证据 |
 | --- | --- | --- |
-| 版本 | `0.32.17` | `package.json` |
+| 版本 | `0.32.18` | `package.json` |
 | 主分支 | `main` | `git branch --show-current` |
-| 代码最新提交 | 本轮 T52–T56 提交（见 `git log`） | `git log` |
+| 代码最新提交 | 本轮 T52–T57 提交（见 `git log`） | `git log` |
 | 远端 | `https://github.com/dsda56180/quality-center.git` | `git remote -v` |
-| 验证 | `npm run verify:all` 全绿；`verify:upgrade` 208 通过 0 失败；`verify:release-pass` 12 通过 0 失败 | 2026-12-01 收尾记录 |
+| 验证 | `npm run verify:all` 全绿；`verify:upgrade` 215 通过 0 失败；`verify:release-pass` 16 通过 0 失败 | 2026-12-01 收尾记录 |
 | 本机安装 | 待复核（上一轮记录为 `0.31.1`） | 安装日志 |
-| 发版产物 | `v0.32.16` GitHub Release + VSIX；0.32.17 尚未发版 | GitHub Releases |
+| 发版产物 | `v0.32.16` GitHub Release + VSIX；0.32.18 尚未发版 | GitHub Releases |
 
 ### 2.1 已完成的流程能力
 
@@ -351,4 +352,6 @@ SpotBugs 结构：
 | 2026-12-01 | `0.32.16` / T46 / r5 | 干净 sms 宽授权严格复测；23 依赖 + 46 静态；`package` 构建；strict finalize 无 `allowPartial` | `status=completed`、`eligibleRemaining=0`、授权 `consumed`、批次全 0 |
 | 2026-12-01 | `0.32.16` / T47 | `mavenResolver.ts`：`mvn dependency:get` 探测版本，继承 settings 镜像/认证，`--offline-repo`；结果缓存 | `--resolver maven` 下无 curl；guava 33.7.2 判 missing、commons-lang3 3.18.0 exists；`verify:upgrade` 198 通过 |
 | 2026-12-01 | `0.32.16` / T49+T50 | `scopeCoverage` 以授权为准，新增授权级别与可执行/待授权/人工拆分；授权摘要展示静态族/DM/跨线覆盖 | r5 只读重算 static 1/12、可执行 0、待授权 143、人工 151；`verify:upgrade` 201 通过 |
+| 2026-12-01 | `0.32.17` / T52–T56 | 项目级 opt-in 生产门禁 `release-gate.json`，默认关闭；`PASS/WAIVER/DENY`、硬检查与结构化豁免；干净 SMS 开启 DENY/关闭无 release；真实 Maven PASS 夹具；修复无 plan 密钥误判 | `verify:upgrade` 208、`verify:release-pass` 12；关闭态报告/面板/status/CLI 均无生产准入 |
+| 2026-12-01 | `0.32.18` / T57 | `schemaVersion=2` + 四类 evidence；13 项检查（cve-fresh、jdk-blocked）；豁免台账；面板逐项/证据短哈希/编辑入口；`scanSources` 落盘 | `verify:upgrade` 215、`verify:release-pass` 16、`verify:release-gate` 全过；关闭态回归通过 |
 
