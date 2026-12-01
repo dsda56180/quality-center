@@ -2,7 +2,7 @@
 
 > 快照：2026-12-01
 > 当前插件版本：0.32.16
-> 当前 main：`8e7671b`
+> 当前 main：文档提交见 `git log`；代码基线 `8e7671b`
 > 验证基线：`npm run verify:all` 通过；`verify:upgrade` 192 通过 0 失败；`verify:e2e` ready/incompatible/no-auth 三场景通过
 > 设计源：`docs/OPTIMIZATION-PLAN.md` 第 16 节；现状源：`docs/PROJECT-STATUS.md`；证据源：`docs/E2E-VERIFICATION-20261201.md`
 
