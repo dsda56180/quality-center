@@ -25,7 +25,10 @@ import { buildSkippedPreviewHtml, SkippedPreviewItem } from './skippedPreview';
 import { renderPlanDiffReport } from './planDiffReport';
 import { applyUpgrade, planUpgrades, UpgradeCandidate, UpgradeContext } from '../upgrader';
 import { defaultPolicyDocument, loadPolicy } from '../upgradePolicy';
-import { dependencyManagementGranted, isAuthorizationActive, loadAuthorization } from '../authorization';
+import { dependencyManagementGranted, isAuthorizationActive, isWeakCompatEvidence, loadAuthorization } from '../authorization';
+import { applyAuthorization, previewAuthorization } from '../authorize';
+import { buildRuleFamilies } from '../ruleFamilies';
+import { readRuleFamilyDecisions } from '../ruleFamilyState';
 import { buildAgentPrompt, type AgentScope } from '../agentPrompt';
 import { McpStatus, probeMcp } from '../mcpStatus';
 import { beginRun, readRunState, runSnapshot, setRunActor } from '../runState';
@@ -907,6 +910,9 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
         break;
       case 'upgradeNext':
         await this.upgradeNextGroup();
+        break;
+      case 'authorizeStart':
+        await this.authorizeStart();
         break;
       case 'openPolicyPreview':
         await this.openPolicyPreview();
@@ -2507,6 +2513,182 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
    * 向导主入口：只升级当前一组，组后立刻跑策略门禁。
    * 成功自动提示下一组；失败保留现场，并把 Maven 报错翻译成原因/影响/建议。
    */
+  /**
+   * 一次性授权：面板是唯一写 authorization.json 的人类入口（MCP 只读）。
+   * 流程保持“先看清单、再确认、才写入”：选族 → 填跨线兼容证据 → 选终态策略 → 摘要确认。
+   */
+  private async authorizeStart(): Promise<void> {
+    const root = this.runner.root();
+    const result = this.runner.result;
+    if (!root || !result) {
+      void vscode.window.showInformationMessage('还没有扫描结果，请先执行扫描。');
+      return;
+    }
+    if (this.runLocked()) {
+      void vscode.window.showWarningMessage('当前有 AI 运行在推进，先等它结束或暂停，再由人授权。');
+      return;
+    }
+    const existing = loadAuthorization(root);
+    if (existing.exists && isAuthorizationActive(existing)) {
+      const confirmed = await vscode.window.showWarningMessage(
+        `已有生效授权 ${existing.value?.authorizationId}。重新授权会覆盖它，且旧授权立即失效。继续吗？`,
+        { modal: true },
+        '重新授权'
+      );
+      if (confirmed !== '重新授权') {
+        return;
+      }
+    }
+    let planFile: ReturnType<typeof createUpgradePlan>['plan'];
+    try {
+      planFile = createUpgradePlan(root, readIssues(root), { reuse: true, source: 'panel' }).plan;
+    } catch (error) {
+      void vscode.window.showErrorMessage(
+        `生成升级计划失败：${error instanceof Error ? error.message : String(error)}`
+      );
+      return;
+    }
+    const crossLine = planFile.candidates.filter((item) => item.crossLine);
+    const dmSkipped = planFile.skipped.filter(
+      (item) => item.decision === 'policy-denied' || /dependencyManagement|策略未授权/.test(item.reason ?? '')
+    );
+
+    const issues = readIssues(root);
+    const families = buildRuleFamilies(issues, readRuleFamilyDecisions(root)).filter(
+      (family) => family.action !== 'informational' && family.count > 0
+    );
+    const familyPicks = families.length
+      ? await vscode.window.showQuickPick(
+          families.map((family) => ({
+            label: family.label,
+            description: `${family.count} 项 · ${family.action}`,
+            detail: `族 ID：${family.id}；不勾选按人工处理`,
+            familyId: family.id
+          })),
+          {
+            canPickMany: true,
+            title: '一次性授权：规则族',
+            placeHolder: '勾选同意按族批量处理的规则族；不勾选的登记为人工，不再逐族中断'
+          }
+        )
+      : [];
+    if (familyPicks === undefined) {
+      return;
+    }
+
+    const crossLinePackages: Array<{ packageName: string; to: string; riskId: string; compatEvidence: string }> = [];
+    for (const item of crossLine) {
+      const artifact = item.packageName.split(':').pop() ?? item.packageName;
+      const riskId = `R-CROSSLINE-${artifact}-${item.to}`.replace(/[^A-Za-z0-9._-]/g, '-').toUpperCase();
+      const evidence = await vscode.window.showInputBox({
+        title: `跨大版本兼容证据：${item.packageName} ${item.from} → ${item.to}`,
+        prompt: '至少写依赖树差异、受影响 API 引用点或命中路径的测试；只写“构建通过”会被拒绝',
+        placeHolder: '例如：dependency:tree 无新增冲突；受影响 API 引用点 3 处已逐条核对；导出冒烟通过',
+        ignoreFocusOut: true,
+        validateInput: (value) =>
+          isWeakCompatEvidence(value)
+            ? '证据不足：必须说明依赖树/API 差异/测试或冒烟，不能只写构建通过'
+            : undefined
+      });
+      if (evidence === undefined) {
+        return;
+      }
+      crossLinePackages.push({
+        packageName: item.packageName,
+        to: item.to,
+        riskId,
+        compatEvidence: evidence.trim()
+      });
+    }
+
+    const terminalPick = await vscode.window.showQuickPick(
+      [
+        {
+          label: '一次到底（report-and-finish）',
+          description: '未授权项写入终态报告，不再逐项中断',
+          value: 'report-and-finish' as const
+        },
+        {
+          label: '停在闸门（stop-at-gates）',
+          description: '到未授权项时停下等确认（0.32.13 行为）',
+          value: 'stop-at-gates' as const
+        }
+      ],
+      { title: '终态策略', placeHolder: '默认一次到底；未授权项仍然不会被写' }
+    );
+    if (!terminalPick) {
+      return;
+    }
+
+    const now = new Date();
+    const stamp = now.toISOString().replace(/[-:]/g, '').replace(/\..*$/, '').replace('T', '-');
+    const familiesAccepted = (familyPicks ?? []).map((item) => item.familyId);
+    const familiesManual = families.map((item) => item.id).filter((id) => !familiesAccepted.includes(id));
+    const policy = loadPolicy(root).policy;
+    const document = {
+      schemaVersion: '1',
+      authorizationId: `auth-${stamp}`,
+      status: 'active',
+      grantedAt: now.toISOString(),
+      grantedBy: os.userInfo().username || 'user',
+      expiresAt: new Date(now.getTime() + 7 * 24 * 3600 * 1000).toISOString(),
+      runId: null,
+      oneRunOnly: true,
+      terminalPolicy: terminalPick.value,
+      scopes: ['all'],
+      upgrade: {
+        runTests: policy.runTests,
+        buildGate: policy.buildGate,
+        crossLine: { mode: 'allow-list', packages: crossLinePackages },
+        dependencyManagement: {
+          mode: 'allow-list',
+          packages: dmSkipped.map((item) => ({
+            packageName: item.packageName,
+            reason: item.reason && item.reason.length >= 4 ? item.reason : '间接依赖 CVE，需要按项锁定版本'
+          }))
+        }
+      },
+      static: {
+        families: { accepted: familiesAccepted, rejected: [], manual: familiesManual },
+        maxBatch: 50,
+        sampleDiffRequired: true
+      },
+      release: { maxManualItems: 0, requireTests: policy.runTests },
+      secrets: { mode: 'report-only', rotationConfirmedBy: null, rotationConfirmedAt: null },
+      risks: { accepted: [] }
+    };
+    const preview = previewAuthorization(root, document);
+    if (!preview.ok) {
+      void vscode.window.showErrorMessage(`授权未写入：\n${preview.errors.join('\n')}`);
+      return;
+    }
+    const summary = [
+      `授权 ${document.authorizationId}（${document.grantedBy}）`,
+      `终态：${terminalPick.label}`,
+      `跨大版本：${crossLinePackages.map((item) => `${item.packageName}@${item.to}`).join('、') || '无'}`,
+      `dependencyManagement：${dmSkipped.length} 项`,
+      `规则族：接受 ${familiesAccepted.length} / 人工 ${familiesManual.length}`,
+      '写入文件：authorization.json、upgrade-policy.json、release-policy.json、rule-family-decisions.json'
+    ];
+    const confirmed = await vscode.window.showWarningMessage(
+      summary.join('\n') + '\n\n确认写入并开始本轮？',
+      { modal: true },
+      '授权并开始'
+    );
+    if (confirmed !== '授权并开始') {
+      return;
+    }
+    const applied = applyAuthorization(root, document);
+    if (!applied.ok) {
+      void vscode.window.showErrorMessage(`写入失败：\n${applied.errors.join('\n')}`);
+      this.push();
+      return;
+    }
+    void vscode.window.showInformationMessage('授权已生效：清单外的跨线/DM/族会写入终态报告，不再逐项中断。');
+    this.push();
+    await this.copyDrivePrompt();
+  }
+
   private async upgradeNextGroup(): Promise<void> {
     this.log('向导：收到「只升级当前组」');
     const root = this.runner.root();

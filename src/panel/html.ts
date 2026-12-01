@@ -2320,7 +2320,7 @@ export function getHtml(nonce: string): string {
       : '';
     var writeKeys = {
       scan: 1, createPlan: 1, rebasePlan: 1, upgradeNext: 1, buildGate: 1, revertPlan: 1,
-      fixAll: 1, deepFix: 1, upgradeDeps: 1, openPolicy: 1, 'install-mvn': 1
+      fixAll: 1, deepFix: 1, upgradeDeps: 1, openPolicy: 1, authorizeStart: 1, 'install-mvn': 1
     };
     function btn(key, text, primary, extraClass, disabled) {
       var cls = primary ? 'wz-primary' : 'secondary';
@@ -2455,6 +2455,7 @@ export function getHtml(nonce: string): string {
         primaryHint = '只读扫描，不改代码；完成后给出唯一的下一步。';
         break;
       case 'plan':
+        secondary.push(btn('authorizeStart', '一次性授权并开始'));
         if (depCount) {
           primary = btn('createPlan', '生成升级计划', true);
           primaryHint = '只生成计划文件，不改 pom；生成后按组确认执行。';
@@ -2467,6 +2468,7 @@ export function getHtml(nonce: string): string {
         break;
       case 'apply':
       case 'confirm':
+        secondary.push(btn('authorizeStart', '一次性授权并开始'));
         if (state.final && !state.final.stale) {
           if (decisionCount) {
             primary = btn('openPolicy', '先处理待授权 ' + decisionCount + ' 项', true);
@@ -2794,6 +2796,9 @@ export function getHtml(nonce: string): string {
     } else if (key === 'upgradeNext') {
       routePick = 'upgrade';
       vscode.postMessage({ type: 'upgradeNext' });
+    } else if (key === 'authorizeStart') {
+      routePick = 'upgrade';
+      vscode.postMessage({ type: 'authorizeStart' });
     } else if (key === 'openPolicy') {
       routePick = 'upgrade';
       vscode.postMessage({ type: 'openPolicyPreview' });
