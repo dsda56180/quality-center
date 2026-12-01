@@ -128,6 +128,7 @@ export interface FinalizeResult {
     lastEventAt?: string;
     lastEvent?: string;
   };
+  authorization?: { authorizationId: string; status: string; runId?: string; terminalPolicy?: string };
   batchLedger?: {
     queued: number;
     running: number;
@@ -623,7 +624,10 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
   let crossLinePending = 0;
   let crossLineAuthorized = 0;
   const authorization = loadAuthorization(root);
-  const authValue = isAuthorizationActive(authorization) ? authorization.value : undefined;
+  const activeAuth = isAuthorizationActive(authorization) ? authorization.value : undefined;
+  // 终态报告必须保留“本轮授权清单”用于分账：授权已 consumed 时不能再当成没有授权，
+  // 否则重跑 finalize 会把清单外规则族误算成 eligible，并把已消费授权报成 null。
+  const authValue = activeAuth ?? (authorization.value?.status === 'consumed' ? authorization.value : undefined);
   try {
     const check = checkUpgradePlan(root);
     const file = readUpgradePlan(root, check.planId);
@@ -1111,6 +1115,16 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
     },
     batchLedger,
     authorizationAudit,
+    ...(authValue
+      ? {
+          authorization: {
+            authorizationId: authValue.authorizationId,
+            status: authValue.status,
+            runId: authValue.runId ?? undefined,
+            terminalPolicy: authValue.terminalPolicy
+          }
+        }
+      : {}),
     ruleFamilies,
     ruleFamilyBacklog,
     completion,

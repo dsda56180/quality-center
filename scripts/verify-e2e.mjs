@@ -115,6 +115,9 @@ writeJson(path.join(qc, 'issues.json'), {
 const final = finalizeApi.finalizeRun(root, { allowPartial: false });
 if (!final.ok) throw new Error(`ready 夹具收尾未 ready：${final.reason}`);
 if (final.readiness?.level !== 'ready') throw new Error(`ready 夹具应为 ready，实际 ${final.readiness?.level}`);
+const replay = finalizeApi.finalizeRun(root, { allowPartial: false });
+if (replay.authorization?.status !== 'consumed') throw new Error('重跑 finalize 必须保留已消费授权快照');
+if (replay.counts?.eligibleRemaining !== 0) throw new Error(`重跑 finalize 不应把清单外项算成 eligible，实际 ${replay.counts?.eligibleRemaining}`);
 
 // incompatible：跨线 companion 解析不符必须失败
 const incompatible = compatApi.verifyCompanionVersions(root, [
