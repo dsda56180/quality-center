@@ -17,6 +17,7 @@ export type ExplainKind =
   | 'dependency-resolution'
   | 'compile-error'
   | 'convergence'
+  | 'environment'
   | 'unknown';
 
 export interface BuildExplanation {
@@ -68,6 +69,16 @@ export function readBuildLog(root: string): { file: string; text: string; at: st
   } catch {
     return null;
   }
+}
+
+function readTestEnvDeclaration(root: string): boolean {
+  const file = path.join(root, '.quality-center', 'test-env.json');
+  const raw = readJson<{ required?: unknown; command?: unknown }>(file);
+  if (raw && raw.required === true) {
+    return true;
+  }
+  const policy = readJson<{ testEnvRequired?: unknown }>(path.join(root, '.quality-center', 'upgrade-policy.json'));
+  return Boolean(policy && policy.testEnvRequired === true);
 }
 
 interface PomProperty {
@@ -306,6 +317,30 @@ export function explainBuildFailure(root: string, text?: string, logFile?: strin
       impact: '没有失败需要处理',
       suggestion: '执行 qc next 看下一步：复扫验收或进入下一组',
       evidence: [],
+      logFile: sourceFile,
+      checkedAt
+    };
+  }
+
+  // 环境类失败：必须“项目声明 + 基础设施签名”同时成立；只靠关键字会把断言里的 Connection refused 误判
+  const envDeclared = readTestEnvDeclaration(root);
+  const envSignatures = [
+    /Failed to load ApplicationContext/i,
+    /Connection refused/i,
+    /Unable to connect to (?:Redis|Kafka|zookeeper|localhost|127\.0\.0\.1)/i,
+    /Kafka.*(?:not.*available|Connection|Timeout)/i,
+    /(?:Redis|Lettuce|Jedis).*(?:connect|Connection|timeout)/i,
+    /Could not connect to/i
+  ];
+  const envHit = envSignatures.some((pattern) => pattern.test(full));
+  if (envDeclared && envHit) {
+    return {
+      kind: 'environment',
+      ok: false,
+      cause: '项目声明了外部测试环境依赖，构建失败命中基础设施签名（ApplicationContext/Redis/Kafka/连接被拒）',
+      impact: '这不是代码失败：测试/构建没有可用环境，继续修业务代码只会空转',
+      suggestion: '启动声明的依赖服务或改用可用的测试配置；确实无法提供环境时，由人在授权里把 upgrade.runTests=false 前置，并在报告中注明“测试未执行”',
+      evidence: evidence(full, envSignatures, 3),
       logFile: sourceFile,
       checkedAt
     };

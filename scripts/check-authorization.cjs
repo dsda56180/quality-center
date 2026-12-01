@@ -324,6 +324,23 @@ const nonTty = spawnSync(process.execPath, [cli, 'authorize', sprintRoot, '--fil
 assert.notStrictEqual(nonTty.status, 0, '非 TTY 不得写授权');
 assert(/非交互调用禁止写授权/.test(nonTty.stderr), nonTty.stderr);
 
+// T30：环境失败分类必须“声明 + 签名”同时成立
+const { explainBuildFailure } = require(path.join(__dirname, '..', 'out', 'explain.js'));
+const envRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'qc-auth-env-'));
+fs.writeFileSync(path.join(envRoot, 'pom.xml'), '<project><modelVersion>4.0.0</modelVersion></project>');
+fs.mkdirSync(path.join(envRoot, '.quality-center'), { recursive: true });
+const envLog = `[ERROR] Tests run: 1, Failures: 1
+[ERROR] WxControllerTest.getOpenId -- Failed to load ApplicationContext
+[ERROR] Caused by: org.springframework.context.ApplicationContextException
+[ERROR] Caused by: java.net.ConnectException: Connection refused
+[ERROR] BUILD FAILURE`;
+assert.strictEqual(explainBuildFailure(envRoot, envLog).kind, 'unknown', '未声明环境时不得自动归环境');
+fs.writeFileSync(path.join(envRoot, '.quality-center', 'test-env.json'), JSON.stringify({ required: true, command: 'mvn -Dtest=WxControllerTest test' }));
+assert.strictEqual(explainBuildFailure(envRoot, envLog).kind, 'environment', '声明后命中基础设施签名才归环境');
+fs.writeFileSync(path.join(envRoot, '.quality-center', 'test-env.json'), JSON.stringify({ required: false }));
+assert.strictEqual(explainBuildFailure(envRoot, envLog).kind, 'unknown', 'required=false 不得归环境');
+fs.rmSync(envRoot, { recursive: true, force: true });
+
 fs.rmSync(root, { recursive: true, force: true });
 fs.rmSync(sprintRoot, { recursive: true, force: true });
 console.log('check-authorization: ok');
