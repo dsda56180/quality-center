@@ -21,6 +21,7 @@ import {
   UpgradeMode
 } from './upgrader';
 import { buildCommandArgs, inferFrameworkVersion, isDependencyManagementAllowed, loadPolicy } from './upgradePolicy';
+import { crossLineGranted, isAuthorizationActive, loadAuthorization } from './authorization';
 import { isManagedFrameworkProperty } from './explain';
 import {
   appendUpgradeEvent,
@@ -1121,12 +1122,27 @@ function applyUpgradePlanCore(
     };
   }
 
-  const crossLinePkgs = selected.filter((item) => item.crossLine).map((item) => item.packageName);
-  if (crossLinePkgs.length > 0 && !options.allowCrossLine) {
-    return fail(
-      `包含跨大版本候选：${crossLinePkgs.join(', ')}；确认兼容性后传 allowCrossLine=true 或用计划逐个人工处理`,
-      { code: 'cross-line-denied', crossLine: crossLinePkgs }
-    );
+  const authorization = loadAuthorization(root);
+  const crossLineItems = selected.filter((item) => item.crossLine);
+  const crossLinePkgs = crossLineItems.map((item) => item.packageName);
+  const crossLineDenied = crossLineItems.filter((item) => {
+    if (authorization.exists) {
+      // 有授权文件时，以清单为唯一依据：过期/撤销/指纹漂移都不得用参数绕过
+      return !isAuthorizationActive(authorization) || !crossLineGranted(authorization.value, item.packageName, item.to);
+    }
+    return !options.allowCrossLine;
+  });
+  if (crossLineDenied.length > 0) {
+    const names = crossLineDenied.map((item) => (item.to ? `${item.packageName}@${item.to}` : item.packageName));
+    const reason = authorization.exists
+      ? isAuthorizationActive(authorization)
+        ? `跨大版本未在授权清单里（或目标版本不符）：${names.join(', ')}；先由人更新授权再 apply`
+        : `授权文件存在但已失效（${authorization.status}），跨大版本 ${names.join(', ')} 不能落盘；重新授权后再试`
+      : `包含跨大版本候选：${names.join(', ')}；确认兼容性后传 allowCrossLine=true 或用计划逐个人工处理`;
+    return fail(reason, {
+      code: authorization.exists ? 'cross-line-not-authorized' : 'cross-line-denied',
+      crossLine: crossLinePkgs
+    });
   }
 
   let text = original;

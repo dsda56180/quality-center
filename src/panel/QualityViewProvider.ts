@@ -25,6 +25,7 @@ import { buildSkippedPreviewHtml, SkippedPreviewItem } from './skippedPreview';
 import { renderPlanDiffReport } from './planDiffReport';
 import { applyUpgrade, planUpgrades, UpgradeCandidate, UpgradeContext } from '../upgrader';
 import { defaultPolicyDocument, loadPolicy } from '../upgradePolicy';
+import { dependencyManagementGranted, isAuthorizationActive, loadAuthorization } from '../authorization';
 import { buildAgentPrompt, type AgentScope } from '../agentPrompt';
 import { McpStatus, probeMcp } from '../mcpStatus';
 import { beginRun, readRunState, runSnapshot, setRunActor } from '../runState';
@@ -3636,6 +3637,22 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
   }
 
   private async authorizeManagePackages(root: string, packages: string[]): Promise<void> {
+    const authorization = loadAuthorization(root);
+    if (authorization.exists) {
+      if (!isAuthorizationActive(authorization)) {
+        void vscode.window.showErrorMessage(
+          `授权文件存在但已失效（${authorization.status}），面板不能继续扩权；请先在“授权并开始”重新授权。`
+        );
+        return;
+      }
+      const notGranted = packages.filter((name) => !dependencyManagementGranted(authorization.value, name));
+      if (notGranted.length) {
+        void vscode.window.showErrorMessage(
+          `这些包不在授权清单的 dependencyManagement 里，未修改策略：${notGranted.join(', ')}`
+        );
+        return;
+      }
+    }
     const policyFile = path.join(root, '.quality-center', 'upgrade-policy.json');
     let document: Record<string, unknown>;
     if (fs.existsSync(policyFile)) {

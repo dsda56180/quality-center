@@ -38,6 +38,12 @@ import { buildNextAction } from './nextAction';
 import { buildAgentFacts, buildAgentPrompt, type AgentScope } from './agentPrompt';
 import { explainBuildFailure } from './explain';
 import { finalizeRun, type CarryoverItem, type RiskItem } from './finalize';
+import {
+  dependencyManagementGranted,
+  familyGrantFor,
+  isAuthorizationActive,
+  loadAuthorization
+} from './authorization';
 import { applyRuleFamilyDecision, type RuleFamilyDecisionStatus } from './ruleFamilyState';
 import {
   beginRun,
@@ -934,6 +940,25 @@ async function callTool(name: string, params: Record<string, unknown>): Promise<
           true
         );
       }
+      const authorization = loadAuthorization(root);
+      if (authorization.exists) {
+        if (!isAuthorizationActive(authorization)) {
+          return asText(
+            { error: `授权文件存在但已失效（${authorization.status}），不能通过 MCP 扩权；请人重新授权`, authorizationStatus: authorization.status },
+            true
+          );
+        }
+        const notGranted = packages.filter((name) => !dependencyManagementGranted(authorization.value, name));
+        if (notGranted.length) {
+          return asText(
+            {
+              error: `未在授权清单的 dependencyManagement 里，拒绝写入：${notGranted.join(', ')}`,
+              granted: authorization.value.upgrade.dependencyManagement.packages.map((item) => item.packageName)
+            },
+            true
+          );
+        }
+      }
 
       const policyFile = path.join(root, '.quality-center', 'upgrade-policy.json');
       let document: Record<string, unknown>;
@@ -1105,6 +1130,36 @@ async function callTool(name: string, params: Record<string, unknown>): Promise<
     case 'quality_rule_family': {
       const familyId = typeof params.familyId === 'string' ? params.familyId.trim() : '';
       const status = params.status as RuleFamilyDecisionStatus;
+      const authorization = loadAuthorization(root);
+      if (authorization.exists) {
+        if (!isAuthorizationActive(authorization)) {
+          return asText(
+            { error: `授权文件存在但已失效（${authorization.status}），规则族不能通过 MCP 扩权；请人重新授权`, familyId },
+            true
+          );
+        }
+        const granted = familyGrantFor(authorization.value, familyId);
+        if (!granted) {
+          return asText(
+            {
+              error: `规则族 ${familyId} 未在授权清单里，拒绝写入；由人在授权时批量登记`,
+              familyId,
+              grantedFamilies: {
+                accepted: authorization.value.static?.families.accepted ?? [],
+                rejected: authorization.value.static?.families.rejected ?? [],
+                manual: authorization.value.static?.families.manual ?? []
+              }
+            },
+            true
+          );
+        }
+        if (granted !== status) {
+          return asText(
+            { error: `授权清单给 ${familyId} 的结论是 ${granted}，不能改成 ${status}；如有异议请人改授权`, familyId },
+            true
+          );
+        }
+      }
       const result = applyRuleFamilyDecision(root, familyId, status, {
         decidedBy: typeof params.decidedBy === 'string' ? params.decidedBy : 'user',
         note: typeof params.note === 'string' ? params.note : undefined
