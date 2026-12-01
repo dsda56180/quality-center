@@ -1,0 +1,53 @@
+# 干净工作空间端到端验证（nfdh-sms-backend，2026-12-01）
+
+对象：0.32.13（`669771b`）；工作空间 `D:\Idea_workspace\nfdh-sms-backend-e2e-20261201`（`feat/qc-e2e-20261201`，基线 `9d4abfe`，无任何 `.quality-center` 历史）。
+
+## 实际走到哪
+
+| 阶段 | 结果 |
+| --- | --- |
+| 基线构建（默认策略） | **失败**：`WxControllerTest.getOpenId` 报 `Failed to load ApplicationContext`（依赖 Kafka/Redis/DB 等外部环境），门禁不放行 |
+| 基线构建（`runTests=false`） | 成功，11s，产出 jar |
+| 全量扫描 | 805 问题：critical 29 / high 192 / medium 369 / low 215，50s |
+| 升级计划 | 9 候选 + 20 跳过；framework 3（Boot 2.4.2→2.7.18、mysql 8.0.18→8.0.28、okhttp 4.1.0→4.9.2），independent 5，cross-line 1（poi-ooxml 3.17→5.4.0）；20 项因 `allowDependencyManagement=false` 跳过 |
+| framework 落盘 | 3 处改动；随后构建成功（12.8s） |
+| independent 落盘 | 6 处改动；随后构建成功（7.8s） |
+| `next` | `needs-confirm`：`已落盘 8/9 可执行（20 阻塞 / 1 需跨版本确认）`，只剩 cross-line |
+| 复扫 | 761 问题（比基线少 44） |
+| `finalize`（eligibleRemaining=0） | **ok=false**：`仍有 190 个可执行项；仍有 8 处密钥未轮换/清理`；账本 `manual 431 / blocked 28 / eligible 190` |
+
+`finalize` 阻断清单（关键项）：
+
+- 8 处 gitleaks 密钥必须先由人轮换；
+- 19 项间接依赖未授权写 `dependencyManagement`，1 项跨大版本未确认；
+- 静态规则族仍有 190 项“可执行”，其中 `expose-internal 70`、`serial-version 46`、`bean-property-injection 19`、`log-crlf 17` 等，必须逐族人工确认后才能批量处理；
+- 人工判断 431 项，超过发布策略阈值 0，最高只能到 `conditional`；
+- 授权范围“代码与编译”仍有 88 项未覆盖。
+
+## 结论
+
+1. 自动链路本身是通的：计划 → 分组落盘 → 每组构建 → 复扫 → 收尾账本，失败会拦、账本不信 AI 口头“修完了”。
+2. “一次到底”在干净项目上**仍然不成立**，实际停点有 5 个：
+   - 基线测试依赖外部环境（默认策略直接卡死，必须事前决定 `runTests=false`）；
+   - cross-line 必须人确认；
+   - 密钥必须人轮换；
+   - 静态规则族逐族确认（190 项，至少 7 个族）；
+   - 间接依赖写 `dependencyManagement` 默认未授权。
+3. 若要“一次到底”，最小改动是把这些决策前置成一张启动授权清单（跨版本白名单、密钥轮换确认、dependencyManagement 白名单、规则族批量确认、manual 阈值），再由 autopilot 在清单内一次跑完；否则当前设计只能做到“自动面清零 + 停在人工闸门”。
+
+## 复现命令
+
+```powershell
+$w = 'D:\Idea_workspace\nfdh-sms-backend-e2e-20261201'
+node out/cli.js build $w            # 默认策略会在 WxControllerTest 处失败
+# 写入 .quality-center/upgrade-policy.json: {"runTests":false} 后重跑 build
+node out/cli.js scan $w
+node out/cli.js upgrade plan $w
+node out/cli.js upgrade apply $w --plan <id> --hash <hash> --group framework --write
+node out/cli.js build $w
+node out/cli.js upgrade apply $w --plan <id> --hash <hash> --group independent --write
+node out/cli.js build $w
+node out/cli.js next $w --json      # needs-confirm: cross-line
+node out/cli.js scan $w
+node -e "require('./out/finalize.js').finalizeRun('$w',{eligibleRemaining:0})"
+```
