@@ -178,3 +178,38 @@ POI 处置：按推荐永久排除该跨线，`pom.xml` 的 `poi.version` 从 5.
 | 剩余 eligible | `amqp-client`、`commons-lang3`、`ognl`：授权内但未落盘，属于真实未完成任务 |
 
 结论：不可发布修复版本已从 eligible 剥离并单独可解释；账本不再把“仓库根本没有这个版本”和“还有活没干”混为一类。r4 授权已消费且 POM 有手工改动，因此这里只作为账本回归，不作为 T46 严格验收。
+
+### T41/T42/T45 可重复性复测（2026-12-01）
+
+在 r4 上重新生成计划并检查仓库缓存：
+
+| 项 | 结果 |
+| --- | --- |
+| 持久缓存 | `.quality-center/repo-cache.json` 48 条，含 404 空结果与超时 unknown |
+| 二次 plan | 仓库检查 0 秒（全部命中缓存）；首次冷启动仍需等待不可达私服探测 |
+| 候选来源 | `up-20261201-143733` 的 7 个候选均有 `toSource` 与 `versionStatus`；`amqp` 为 `repo-lower`/`published` |
+| `doctor repos` | 6 个仓库：4 个 fresh、1 个 snapshots 空缓存、1 个 `10.60.7.36` unreachable |
+| 不可用清单 | `guava` 1 项，advisory `33.7.2`，仓库最高 `33.8.0-android` |
+| CI 退出码 | `--json` 输出 `ok=false`、`repositories=6`、`unavailableFixes=1`，退出 1 |
+
+结论：仓库元数据不再每次计划重复拉取；不可达仓库只记录为 unknown，不会把候选误判成“版本不存在”；`doctor repos` 能在授权前给出可消费的失败信号。
+
+### 严格覆盖范围复测 r5（2026-12-01，T46）
+
+`nfdh-sms-backend-e2e-20261201-r5`，全新 worktree，基线 `9d4abfe`，分支 `feat/qc-e2e-r5-20261201`。
+
+| 阶段 | 结果 |
+| --- | --- |
+| 初始构建 / 扫描 | `mvn -DskipTests package` 成功；805 项 |
+| 初始计划 | `up-20261201-144737`：9 candidates / 20 skipped，仓库检查 checked=9、无不可用 |
+| 授权 | `auth-e2e-r3-1796107667280`；19 个初始 DM + `serial-version`；跨线不授权 |
+| rebase | `up-20261201-144752-reb`：28 candidates / 1 skipped；`amqp 5.36.1→5.36.0`、`guava 33.7.2→32.0.0-android` |
+| 依赖落盘 | framework 3 + independent 20，共 23；`mvn package` 通过 |
+| 源码阻塞 | `AlarmPushRoleRelationServiceImpl` 残留无效 `org.checkerframework...A` import；删除后构建通过（不是手工改 pom） |
+| 二次计划 | `up-20261201-145452`：8 candidates / 42 skipped；2 个 `unavailable-fix`（guava / amqp-client） |
+| 静态 | serial 46 项；构建成功；复扫 spotbugs 377→331 |
+| 最终扫描 | 685 项 |
+| strict finalize | 不传 `allowPartial`；`status=completed`、`eligibleRemaining=0`、`awaiting=187`、`unavailableFix=2`、`manual=394`、`fixed=66` |
+| 授权 / 批次 | 授权 `consumed`，4 条事件；批次五态全 0；`build-result` gate=`package` 成功 |
+
+结论：干净 sms 首次达到一次到底：**没有手工改 pom、没有手工降级版本、没有 `allowPartial`，终态 eligible 为 0**。跨线 5 项与未授权规则族保持 awaiting，不可发布修复版本单独计入 `unavailableFix`，没有冒充完成。

@@ -2,8 +2,8 @@
 
 > 快照：2026-12-01
 > 当前插件版本：0.32.16
-> 当前 main：文档提交见 `git log`；代码基线 `8e7671b`
-> 验证基线：`npm run verify:all` 通过；`verify:upgrade` 192 通过 0 失败；`verify:e2e` ready/incompatible/no-auth 三场景通过
+> 当前 main：文档提交见 `git log`；代码基线 `9398433`
+> 验证基线：`npm run verify:all` 通过；`verify:upgrade` 197 通过 0 失败；`verify:e2e` ready/incompatible/no-auth 三场景通过
 > 设计源：`docs/OPTIMIZATION-PLAN.md` 第 16 节；现状源：`docs/PROJECT-STATUS.md`；证据源：`docs/E2E-VERIFICATION-20261201.md`
 
 本文件把 T24–T39 的历史任务与 T40–T48 的新优化合并成一张可执行清单。只记录任务、依赖、验收和状态；设计理由不在此重复。
@@ -44,12 +44,12 @@
 | ID | 任务 | 优先级 | 依赖 | 验收条件 | 状态 |
 | --- | --- | --- | --- | --- | --- |
 | T40 | 计划阶段仓库可解析性预检：`maven-metadata.xml`、advisory 修复集合内降级、不可用转 manual | P0 | 无 | `5.36.1→5.36.0` 可降级；`33.7.2` 不存在时不出候选；`repositoryCheck` 落 plan.json | done `6b3efd6` |
-| T41 | 候选来源字段：`toSource=advisory/repo-lower/preserved`、`versionStatus` | P1 | T40 | plan.json 可区分“漏洞库原版 / 仓库降级 / rebase 保留”；面板和 CLI 能展示 | planned |
-| T42 | 持久化仓库元数据缓存：`.quality-center/repo-cache.json`、TTL、`--refresh-repo`、离线降级 | P1 | T40 | 同一计划内不重复拉取；TTL 过期自动刷新；离线返回 `unknown` 而不是误杀 | planned |
+| T41 | 候选来源字段：`toSource=advisory/repo-lower/preserved`、`versionStatus` | P1 | T40 | plan.json 可区分“漏洞库原版 / 仓库降级 / rebase 保留”；面板和 CLI 能展示 | done `9398433` |
+| T42 | 持久化仓库元数据缓存：`.quality-center/repo-cache.json`、TTL、`--refresh-repo`、离线降级 | P1 | T40 | 同一计划内不重复拉取；TTL 过期自动刷新；离线返回 `unknown` 而不是误杀 | done `9398433` |
 | T43 | 终态新增 `unavailable-fix` 账本：修复版本不可发布的包单独计数 | P0 | T40 | 终态计数出现 `unavailableFix=N`；`eligible` 不含这类包；报告列出 advisory 版本与仓库最高可用 | done `8e7671b` |
 | T44 | 授权后新候选分类：快照外的 DM/跨线/新包一律 `awaiting-authorization` | P0 | T40/T43 | 授权后重扫产生的新候选不再计入 `eligible`；crossline 与 DM 分别列项 | done `8e7671b` |
-| T45 | `doctor repos`：仓库可达性、元数据新鲜度、不可解析修复版本清单 | P2 | T42 | 授权前可看到“哪些包无法自动升级”；失败退出码可被 CI 消费 | planned |
-| T46 | 严格覆盖范围复测：干净 sms + 宽授权，禁止手工改 pom，要求 `eligible=0` 后 strict finalize | P0 | T42/T43/T44 | `status` 允许 blocked/conditional，但 `eligibleRemaining=0`；授权 `consumed`；无 `allowPartial` | blocked |
+| T45 | `doctor repos`：仓库可达性、元数据新鲜度、不可解析修复版本清单 | P2 | T42 | 授权前可看到“哪些包无法自动升级”；失败退出码可被 CI 消费 | done `9398433` |
+| T46 | 严格覆盖范围复测：干净 sms + 宽授权，禁止手工改 pom，要求 `eligible=0` 后 strict finalize | P0 | T42/T43/T44 | `status` 允许 blocked/conditional，但 `eligibleRemaining=0`；授权 `consumed`；无 `allowPartial` | done `9398433`（r5 现场） |
 | T47 | Maven Resolver 适配器替换 `curl`：认证仓库、镜像、离线缓存 | P3 | T42 | 不依赖外部 `curl`；私服认证与镜像配置生效；离线可复现 | planned |
 | T48 | 文档同步：设计、现状、E2E、任务清单一致性 | P0 | 当前 | 四份文档同一提交哈希、同一计数口径 | done（本文件） |
 
@@ -74,6 +74,8 @@
 
 完成标志：同一项目连续两次 plan 的候选集合稳定，`doctor repos` 能解释每个不可用包。
 
+状态：**done**（`9398433`）；r4 第二次 plan 缓存命中后 0 秒完成仓库检查；`doctor repos --json` 可被 CI 消费，存在不可达仓库或不可用修复项时退出 1。下一步进入第 3 波 T46。
+
 ### 第 3 波：严格复测（P0）
 
 1. 新建干净 sms worktree，基线 `9d4abfe`。
@@ -86,17 +88,17 @@
 
 完成标志：无手工改 pom、无手工降级版本、无 `allowPartial`，终态可解释。
 
+状态：**done**（r5，代码基线 `9398433`）。干净 worktree `nfdh-sms-backend-e2e-20261201-r5`，基线 `9d4abfe`；宽授权 `auth-e2e-r3-1796107667280`，`23` 个依赖候选落盘，`46` 个静态项；`strict finalize` 不传 `allowPartial`，终态 `completed`、`eligibleRemaining=0`、授权 `consumed`，`build-result` gate=`package` 成功。
+
 ### 第 4 波：解析器硬化（P3）
 
 T47 用 Maven Resolver 替换 `curl`，支持认证仓库/镜像/离线缓存；作为发布前硬化，不阻塞第 3 波。
 
 ## 5. 本轮已验证的结论
 
-- 宽授权能完成 23 个依赖候选 + 46 个静态项，`fixed=69`，构建 `package` 通过。
-- 但旧计划仍留下 4 个 `eligible`：其中 2 个是漏洞库版本未发布，2 个未继续执行。
-- 根因不是“版本号写错”，而是 advisory 修复版本 ≠ 仓库已发布版本；已用 T40 预检消除假候选。
-- 覆盖范围复测仍未达到 `eligible=0`，因此 T46 保持 blocked，不能把 r4 当成一次到底成功。
-- T43/T44 已让不可用修复版本与授权外新 DM 候选有独立归属：前者进 `unavailableFix` 并从 eligible 移除，后者进 `awaiting-authorization`。r4 最新计划重跑 `finalize` 后 old 4 → 3 个 eligible，剩余 3 个是授权内但未落盘的 amqp-client / commons-lang3 / ognl，属于真实未完成任务，不再被账本掩盖。
+- **r5 严格复测已达成一次到底**：干净 worktree、宽授权、23 个依赖 + 46 个静态项、CLI `package` 构建成功；没有手工改 pom、没有手工降级版本、没有传 `allowPartial`，终态 `completed`、`eligibleRemaining=0`、授权 `consumed`。
+- 终态仍有 `awaitingAuthorization=187`、`manual=394`、`unavailableFix=2`：跨线与未授权规则族没有冒充完成，2 个不可用修复版本单独记账。
+- 根因不是“版本号写错”，而是 advisory 修复版本 ≠ 仓库已发布版本；T40 预检、T43 独立账本、T42 缓存与 T45 诊断把假候选和不可达仓库都转成可解释结论。
 
 ## 6. 变更记录
 
@@ -104,3 +106,5 @@ T47 用 Maven Resolver 替换 `curl`，支持认证仓库/镜像/离线缓存；
 | --- | --- |
 | 2026-12-01 | 创建合并任务清单；纳入 T24–T39 历史、T40–T48 新增；T40 已完成，T46 因严格验收 blocked |
 | 2026-12-01 | T43/T44 完成：`unavailable-fix` 独立账本、授权外 DM 候选 awaiting；`verify:upgrade` 192 通过 |
+| 2026-12-01 | T41/T42/T45 完成：候选来源字段、持久仓库缓存与 `doctor repos`；`verify:upgrade` 197 通过 |
+| 2026-12-01 | T46 完成：r5 干净 sms 严格复测通过；`eligibleRemaining=0`、授权 `consumed`、无 `allowPartial` |
