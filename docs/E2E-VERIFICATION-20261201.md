@@ -164,3 +164,17 @@ POI 处置：按推荐永久排除该跨线，`pom.xml` 的 `poi.version` 从 5.
 - 授权绑定 run 后，CLI 每条命令都会关 run，导致后续 `scan → apply` 报“授权已绑定另一个 run”；`7488aa9` 改为授权 active 时保持同一 run，直到 finalize。
 - `finalize` 重跑时把已 `consumed` 授权当成不存在，清单外项误算 eligible；`87203a8` 保留授权快照并正确分账。
 
+
+### T43/T44 账本复测（2026-12-01）
+
+在 r4 上用 T43 代码重生成计划 `up-20261201-141227`，再重跑 `finalize`（仍 `allowPartial=true`，仅用于复盘，不作为验收）：
+
+| 项 | 结果 |
+| --- | --- |
+| 仓库预检 | `checked=7`；`amqp 5.36.1→5.36.0` 降级；`guava` 不可用 |
+| `guava` skipped | `decision=unavailable-fix`，advisory `33.7.2`，仓库最高可用 `33.8.0-android` |
+| 终态计数 | `fixed=69`、`eligible=3`、`awaiting=186`、`unavailableFix=1`、`manual=393` |
+| 独立完成项 | `kind=unavailable-fix`、`count=1`、`status=manual` |
+| 剩余 eligible | `amqp-client`、`commons-lang3`、`ognl`：授权内但未落盘，属于真实未完成任务 |
+
+结论：不可发布修复版本已从 eligible 剥离并单独可解释；账本不再把“仓库根本没有这个版本”和“还有活没干”混为一类。r4 授权已消费且 POM 有手工改动，因此这里只作为账本回归，不作为 T46 严格验收。

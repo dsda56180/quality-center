@@ -1103,9 +1103,9 @@ A 落地时必须带两个修正，否则授权会被绕过或过度放大：
 
 合并版任务清单见 `docs/TASK-LIST.md`，本文件只保留设计约束。
 
-- **已完成**：T40 计划阶段仓库可解析性预检（`src/repoAvailability.ts`、`repositoryCheck`）。
-- **P0 第 1 波**：T43 `unavailable-fix` 账本、T44 授权后新候选分类；先保证 `eligible` 只包含“已授权且可执行”的项。
-- **P1/P2 第 2 波**：T42 元数据持久缓存与 `--refresh-repo`、T41 候选来源字段、T45 `doctor repos`。
+- **已完成**：T40 计划阶段仓库可解析性预检（`src/repoAvailability.ts`、`repositoryCheck`）；T43 `unavailable-fix` 独立账本与 T44 授权快照外 DM 候选分类（`6b3efd6`、`8e7671b`）。r4 重生成计划后 `guava` 落为 `unavailable-fix`，终态 `unavailableFix=1`，不再混入 eligible。
+- **已完成第 1 波**：T43 `unavailable-fix` 账本、T44 授权后新候选分类；终态 eligible 只保留“已授权且真实未落盘”的项。
+- **P1/P2 第 2 波（下一波）**：T42 元数据持久缓存与 `--refresh-repo`、T41 候选来源字段、T45 `doctor repos`。
 - **P0 第 3 波**：T46 严格覆盖范围复测。要求干净 sms、宽授权、不手工改 pom、不手工降版本、不传 `allowPartial`，终态 `eligibleRemaining=0`；允许 `blocked/conditional` 作为项目结论，但不允许把未执行项记成完成。
 - **P3 第 4 波**：T47 Maven Resolver 适配器。
 

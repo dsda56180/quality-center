@@ -2,7 +2,7 @@
 
 > 快照日期：2026-12-01
 > 插件版本：0.32.16
-> 主分支提交：`6b3efd6`（0.32.16 + T24–T40 + 干净 sms 覆盖范围复测）
+> 主分支提交：`8e7671b`（0.32.16 + T24–T44；T43/T44 账本已落地）
 > 用途：本文件是“系统当前状况”的唯一归档入口；**唯一设计方案文档是 `docs/OPTIMIZATION-PLAN.md`**（本文件只记录现状，不复述设计）；**合并任务清单是 `docs/TASK-LIST.md`**。后续每次优化、发版、验证结论变化，都在文末“变更记录”追加条目，不覆盖历史快照。
 
 ## 1. 结论摘要
@@ -10,6 +10,7 @@
 - **0.32.13 现状**：批次 4（T14–T18）与面板系列（0.32.1–0.32.13）已落地，`npm run verify:all` **186 通过 0 失败**；Trae CN 已安装 0.32.13；Open VSX 仍是 0.28.21、无 `v0.32.x` Release，分发未闭环。
 - **授权批次（2026-12-01）**：T24–T28、T30、T31、T25 面板入口、T33 断言已落地并推送；`verify:authorization` 覆盖 schema/指纹/一授权一 run/写穿/非 TTY 拒绝/环境分类/同线优先。干净 sms 已跑通“一次授权 → 清单内自动落盘 → 终态报告并消费授权”；终态 `blocked`（跨线 companion 不兼容 + 静态项未修）。T29 的“样本 diff”前置、T32 小 fixture 仍未完成。
 - **覆盖范围复测（2026-12-01）**：在全新 sms r4 上授权 framework+independent+19 DM+serial，实际完成 23 个依赖候选与 46 个静态项，`fixed=69`、`package` 构建通过；但终态仍有 4 个 `eligible`，没有达到一次到底。根因已定位为 `fixedVersion` ≠ 仓库已发布版本，T40 仓库预检已落地（`amqp 5.36.1` 降级到存在的 `5.36.0`，`guava 33.7.2` 转 manual）；严格复测 T46 仍为 blocked。
+- **T43/T44 账本收口（2026-12-01）**：仓库预检不可用项标记 `decision=unavailable-fix`，终态新增 `counts.unavailableFix` 与 `remaining.unavailableFix`，只进人工账本、不进 `eligible`；计划中授权快照外的间接依赖候选按 `plan-dependency-management` 计入 `awaiting-authorization`。r4 最新计划重跑 `finalize` 后 old 4 → 3 个 eligible，剩余 3 个是授权内但未落盘的 `amqp-client` / `commons-lang3` / `ognl`，属于真实未完成任务。
 - **一次到底未达成**：干净 sms 实测落盘 8/9 后停在 cross-line，`finalize` 仍 190 可执行 / 431 人工 / 8 密钥；设计已定稿为“一次性授权清单”，见 `docs/OPTIMIZATION-PLAN.md` 第 16 节（批次 6，T24–T33，代码未开工）。
 - 插件已经具备“计划 → 执行 → 构建 → 收尾 → 报告”的主流程，并在 0.28.14–0.28.21 补上了策略选择、上一轮复盘、carryover、静态阶段硬门禁。
 - 0.29.0 之前存在三个结构性缺口：**没有完成契约**（AI 不知道何时可以真正停）、**没有风险披露门禁**（高风险改动只给一句备注）、**没有发布就绪度**（用户只看到“还剩多少条”，不知道能不能上线）。
@@ -24,13 +25,13 @@
 
 | 项目 | 当前值 | 证据 |
 | --- | --- | --- |
-| 版本 | `0.31.1` | `package.json` |
+| 版本 | `0.32.16` | `package.json` |
 | 主分支 | `main` | `git branch --show-current` |
-| 最新提交 | `a4ea3c0 feat: 规则族决定持久化、可执行项账本与发布策略（0.31.1）` | `git log -1` |
+| 最新提交 | `8e7671b feat(upgrade): 独立不可用修复版本账本并拦住授权外新候选` | `git log -1` |
 | 远端 | `https://github.com/dsda56180/quality-center.git` | `git remote -v` |
-| 验证 | `npm run verify:all` 全绿；`verify:upgrade` 161 项 | 0.31.1 收尾记录 |
-| 本机安装 | Trae CN 已安装 `dsda56180.quality-center@0.31.1`（安装脚本已执行，重启后生效） | 安装日志 |
-| 发版产物 | `quality-center-0.31.1.vsix`（14.64 MB，209 files） | 仓库根目录 |
+| 验证 | `npm run verify:all` 全绿；`verify:upgrade` 192 通过 0 失败 | 2026-12-01 收尾记录 |
+| 本机安装 | 待复核（上一轮记录为 `0.31.1`） | 安装日志 |
+| 发版产物 | 本轮未重新打包；历史产物见仓库根目录 | 仓库根目录 |
 
 ### 2.1 已完成的流程能力
 
@@ -338,3 +339,4 @@ SpotBugs 结构：
 | 2026-12-01 | `0.32.16` / run 连续性 / `7488aa9` | 授权绑定 run 后 CLI 不再逐命令关 run，直到 finalize 消费授权 | 干净 sms 中 `queue → scan → batch-result` 保持同一 runId |
 | 2026-12-01 | `0.32.16` / T40 / `6b3efd6` | `src/repoAvailability.ts` 计划阶段查 maven-metadata；advisory 修复集合内降级；不可用转 manual；plan JSON 记 `repositoryCheck` | `amqp 5.36.1→5.36.0`；`guava 33.7.2` 转 manual；`verify:all` 189 + e2e 通过 |
 | 2026-12-01 | 文档 / TASK-LIST | 新建 `docs/TASK-LIST.md`，合并 T24–T40 与 T41–T48；同步设计/现状/E2E 指针 | 四份文档同一任务口径；T46 保持 blocked |
+| 2026-12-01 | `0.32.16` / T43+T44 / `8e7671b` | `PlanSkipped.decision` 新增 `unavailable-fix`；`finalize` 新增 `counts.unavailableFix` 与独立完成项；计划中授权快照外 DM 候选计入 awaiting | r4 重生成 `up-20261201-141227` 后 `unavailableFix=1`、eligible 3；`verify:upgrade` 192 通过 |

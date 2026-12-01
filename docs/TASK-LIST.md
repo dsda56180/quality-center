@@ -2,8 +2,8 @@
 
 > 快照：2026-12-01
 > 当前插件版本：0.32.16
-> 当前 main：`6b3efd6`
-> 验证基线：`npm run verify:all` 189 通过 0 失败；`verify:e2e` ready/incompatible/no-auth 三场景通过
+> 当前 main：`8e7671b`
+> 验证基线：`npm run verify:all` 通过；`verify:upgrade` 192 通过 0 失败；`verify:e2e` ready/incompatible/no-auth 三场景通过
 > 设计源：`docs/OPTIMIZATION-PLAN.md` 第 16 节；现状源：`docs/PROJECT-STATUS.md`；证据源：`docs/E2E-VERIFICATION-20261201.md`
 
 本文件把 T24–T39 的历史任务与 T40–T48 的新优化合并成一张可执行清单。只记录任务、依赖、验收和状态；设计理由不在此重复。
@@ -46,8 +46,8 @@
 | T40 | 计划阶段仓库可解析性预检：`maven-metadata.xml`、advisory 修复集合内降级、不可用转 manual | P0 | 无 | `5.36.1→5.36.0` 可降级；`33.7.2` 不存在时不出候选；`repositoryCheck` 落 plan.json | done `6b3efd6` |
 | T41 | 候选来源字段：`toSource=advisory/repo-lower/preserved`、`versionStatus` | P1 | T40 | plan.json 可区分“漏洞库原版 / 仓库降级 / rebase 保留”；面板和 CLI 能展示 | planned |
 | T42 | 持久化仓库元数据缓存：`.quality-center/repo-cache.json`、TTL、`--refresh-repo`、离线降级 | P1 | T40 | 同一计划内不重复拉取；TTL 过期自动刷新；离线返回 `unknown` 而不是误杀 | planned |
-| T43 | 终态新增 `unavailable-fix` 账本：修复版本不可发布的包单独计数 | P0 | T40 | 终态计数出现 `unavailableFix=N`；`eligible` 不含这类包；报告列出 advisory 版本与仓库最高可用 | planned |
-| T44 | 授权后新候选分类：快照外的 DM/跨线/新包一律 `awaiting-authorization` | P0 | T40/T43 | 授权后重扫产生的新候选不再计入 `eligible`；crossline 与 DM 分别列项 | planned |
+| T43 | 终态新增 `unavailable-fix` 账本：修复版本不可发布的包单独计数 | P0 | T40 | 终态计数出现 `unavailableFix=N`；`eligible` 不含这类包；报告列出 advisory 版本与仓库最高可用 | done `8e7671b` |
+| T44 | 授权后新候选分类：快照外的 DM/跨线/新包一律 `awaiting-authorization` | P0 | T40/T43 | 授权后重扫产生的新候选不再计入 `eligible`；crossline 与 DM 分别列项 | done `8e7671b` |
 | T45 | `doctor repos`：仓库可达性、元数据新鲜度、不可解析修复版本清单 | P2 | T42 | 授权前可看到“哪些包无法自动升级”；失败退出码可被 CI 消费 | planned |
 | T46 | 严格覆盖范围复测：干净 sms + 宽授权，禁止手工改 pom，要求 `eligible=0` 后 strict finalize | P0 | T42/T43/T44 | `status` 允许 blocked/conditional，但 `eligibleRemaining=0`；授权 `consumed`；无 `allowPartial` | blocked |
 | T47 | Maven Resolver 适配器替换 `curl`：认证仓库、镜像、离线缓存 | P3 | T42 | 不依赖外部 `curl`；私服认证与镜像配置生效；离线可复现 | planned |
@@ -62,6 +62,8 @@
 3. 补 `check-authorization` / `verify-upgrade` 断言：不可解析修复版本、授权后新候选、终态计数。
 
 完成标志：只跑夹具和单元断言也能证明 `eligible` 不包含这两类项。
+
+状态：**done**（`8e7671b`）；`verify:upgrade` 192 通过，`verify:all` 全绿。下一步进入第 2 波 T42。
 
 ### 第 2 波：可重复与可诊断（P1/P2）
 
@@ -94,9 +96,11 @@ T47 用 Maven Resolver 替换 `curl`，支持认证仓库/镜像/离线缓存；
 - 但旧计划仍留下 4 个 `eligible`：其中 2 个是漏洞库版本未发布，2 个未继续执行。
 - 根因不是“版本号写错”，而是 advisory 修复版本 ≠ 仓库已发布版本；已用 T40 预检消除假候选。
 - 覆盖范围复测仍未达到 `eligible=0`，因此 T46 保持 blocked，不能把 r4 当成一次到底成功。
+- T43/T44 已让不可用修复版本与授权外新 DM 候选有独立归属：前者进 `unavailableFix` 并从 eligible 移除，后者进 `awaiting-authorization`。r4 最新计划重跑 `finalize` 后 old 4 → 3 个 eligible，剩余 3 个是授权内但未落盘的 amqp-client / commons-lang3 / ognl，属于真实未完成任务，不再被账本掩盖。
 
 ## 6. 变更记录
 
 | 日期 | 变更 |
 | --- | --- |
 | 2026-12-01 | 创建合并任务清单；纳入 T24–T39 历史、T40–T48 新增；T40 已完成，T46 因严格验收 blocked |
+| 2026-12-01 | T43/T44 完成：`unavailable-fix` 独立账本、授权外 DM 候选 awaiting；`verify:upgrade` 192 通过 |
