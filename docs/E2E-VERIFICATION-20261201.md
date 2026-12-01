@@ -137,3 +137,8 @@ POI 处置：按推荐永久排除该跨线，`pom.xml` 的 `poi.version` 从 5.
 
 已知基线噪声：`WxControllerTest` 在干净基线就失败（`Tests run: 1, Errors: 1`），所以本轮用 `-DskipTests` 验证编译与打包；终态 `status=blocked` 同时包含该构建失败原因与 151 个未授权可执行项，不是修复失败。
 
+补充机器复核与面板样本：
+
+- `quality-center upgrade compat <dir> group:artifact@ver --check --evidence ...` 把目标包及 companion 强制写入临时 pom，再跑 `dependency:tree`；证据 `method=machine-check` 并保存 `checked`。夹具 `poi-ooxml@5.4.0` 复核通过，`cmp-df6dba6cae5aaf2c`。
+- 面板授权前把每族 3 条样本写成 `.quality-center/sample-diff/授权样本预览.md` 并逐族打开，不再只显示 6 行摘要；确认后 `sampleAck=true`。
+
