@@ -74,6 +74,8 @@ node -e "require('./out/finalize.js').finalizeRun('$w',{eligibleRemaining:0})"
 1. **授权未绑定 runId**：`applyUpgradePlan` 只校验清单，没在首次使用时 `bindAuthorizationRun`；已补“有 active 授权时按当前 runId 绑定，冲突则拒绝”。
 2. **DM 账本口径错**：授权已写穿的 19 项仍被计入 `awaitingAuthorization`，导致“已授权却仍显示等授权”；现在已授权 DM 计入 `eligible`（需重新生成计划后落盘），未列清单的才计入 awaiting。
 
+修复后复测同一现场：`eligible 194 / awaiting 0 / manual 398 / blocked 0`，授权 `consumed`，readiness 仍 `blocked`（原因只剩“194 项未实际处理 + 构建未通过”）。这说明 awaiting 不再虚假残留，剩余阻断都是真实工作量。
+
 ### 结论
 
 - “一次人类授权 → 清单内自动落盘（含 cross-line）→ 无中途提问 → 终态报告并消费授权”这条链已实际跑通。
