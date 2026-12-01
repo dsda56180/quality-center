@@ -25,6 +25,7 @@ import {
   loadAuthorization
 } from './authorization';
 import { readReleasePolicy, type ReleasePolicy } from './releasePolicy';
+import { countPlanDmAwaiting, selectUnavailableFixes } from './planAccounting';
 import { appendAuthorizationEvent, ensureWorkQueue, queueSummary, readWorkQueue, verifiedBatchItemCount } from './workQueue';
 
 export type RiskLevel = 'P0' | 'P1' | 'P2';
@@ -106,6 +107,14 @@ export interface FinalizeResult {
       cveCount?: number;
     }[];
     reportOnly: { source: string; label: string; count: number; reason: string }[];
+    /** 漏洞库修复版本在仓库不可解析：不能自动升级，也不是可执行项 */
+    unavailableFix?: {
+      packageName: string;
+      installedVersion?: string;
+      fixedVersion?: string;
+      cveCount?: number;
+      reason: string;
+    }[];
     secrets: number;
     /** 端点标记等信息项，展示但不进入待修分母 */
     informational?: number;
@@ -118,6 +127,8 @@ export interface FinalizeResult {
     eligibleRemaining: number;
     awaitingAuthorization?: number;
     blockedPolicy: number;
+    /** 修复版本不可发布/镜像未同步，已转人工；不进入 eligible */
+    unavailableFix?: number;
     manual: number;
     acceptedRisk: number;
   };
@@ -146,7 +157,15 @@ export interface FinalizeResult {
     manual: number;
     blocked: number;
     items: {
-      kind: 'plan' | 'rule-family' | 'scope' | 'secrets' | 'policy' | 'manual' | 'authorization';
+      kind:
+        | 'plan'
+        | 'rule-family'
+        | 'scope'
+        | 'secrets'
+        | 'policy'
+        | 'unavailable-fix'
+        | 'manual'
+        | 'authorization';
       id: string;
       count: number;
       status: 'eligible' | 'manual' | 'blocked' | 'awaiting-authorization';
@@ -623,6 +642,8 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
   let remaining: FinalizeResult['remaining'];
   let crossLinePending = 0;
   let crossLineAuthorized = 0;
+  let planAwaitingDm = 0;
+  let unavailableFix: NonNullable<FinalizeResult['remaining']>['unavailableFix'] = [];
   const authorization = loadAuthorization(root);
   const activeAuth = isAuthorizationActive(authorization) ? authorization.value : undefined;
   // 终态报告必须保留“本轮授权清单”用于分账：授权已 consumed 时不能再当成没有授权，
@@ -661,6 +682,19 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
     crossLineAuthorized = authValue
       ? crossLineOpen.filter((item) => crossLineGranted(authValue, item.packageName, item.to)).length
       : 0;
+    planAwaitingDm = countPlanDmAwaiting(
+      file.candidates,
+      appliedNames,
+      authValue !== undefined,
+      (pkg) => (authValue ? dependencyManagementGranted(authValue, pkg) : false)
+    );
+    unavailableFix = selectUnavailableFixes(file.skipped).map((item) => ({
+      packageName: item.packageName,
+      installedVersion: item.installedVersion,
+      fixedVersion: item.fixedVersion,
+      cveCount: item.cveCount,
+      reason: item.reason
+    }));
 
     const skipped = file.skipped
       .filter((item) => item.decision === 'policy-denied' || /dependencyManagement|策略未授权/.test(item.reason))
@@ -694,6 +728,7 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
     remaining = {
       policyDenied: skipped,
       crossLine,
+      unavailableFix,
       reportOnly,
       secrets: Number(bySource.gitleaks ?? 0),
       informational
@@ -716,7 +751,7 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
   const planOpen = plan ? Math.max(0, Number(plan.total ?? 0) - Number(plan.applied ?? 0)) : 0;
   // 计划里被策略拒绝的候选不算可执行；跨大版本单独分账：授权内 eligible，未授权 awaiting
   const crossLineAwaiting = Math.max(0, crossLinePending - crossLineAuthorized);
-  const planPending = Math.max(0, planOpen - planBlocked - crossLinePending) + crossLineAuthorized;
+  const planPending = Math.max(0, planOpen - planBlocked - crossLinePending - planAwaitingDm) + crossLineAuthorized;
   const declaredEligible =
     options.eligibleRemaining !== undefined && Number.isFinite(Number(options.eligibleRemaining))
       ? Math.max(0, Math.floor(Number(options.eligibleRemaining)))
@@ -856,6 +891,15 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
       reason: '跨大版本未在授权清单内，AI 不得自行写；等人在授权里逐包确认'
     });
   }
+  if (planAwaitingDm > 0) {
+    completionItems.push({
+      kind: 'authorization',
+      id: 'plan-dependency-management',
+      count: planAwaitingDm,
+      status: 'awaiting-authorization',
+      reason: '计划里的间接依赖不在本轮授权快照内；等新授权后重新生成计划，不得沿用旧授权写穿'
+    });
+  }
   for (const { family, status, grant } of familyBuckets) {
     completionItems.push({
       kind: 'rule-family',
@@ -908,6 +952,17 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
       count: manualRemainder,
       status: 'manual',
       reason: '未进入规则族或未归类的人工判断项'
+    });
+  }
+  if (unavailableFix.length > 0) {
+    completionItems.push({
+      kind: 'unavailable-fix',
+      id: 'unavailable-fix',
+      count: unavailableFix.length,
+      status: 'manual',
+      reason: `漏洞库修复版本在当前仓库不可解析（${unavailableFix
+        .map((item) => item.packageName)
+        .join('、')}）；不自动升级，需人工选定可用版本或等待镜像同步`
     });
   }
   if (Number(remaining?.secrets ?? 0) > 0) {
@@ -1110,6 +1165,7 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
       eligibleRemaining: completion.eligibleRemaining,
       awaitingAuthorization: completion.awaitingAuthorization,
       blockedPolicy,
+      unavailableFix: unavailableFix.length,
       manual: completion.manual,
       acceptedRisk
     },
@@ -1224,7 +1280,7 @@ function renderMarkdown(result: FinalizeResult): string {
   if (result.completion) {
     lines.push('## 可执行项账本', '');
     lines.push(
-      `- 可执行：${result.completion.eligibleRemaining}；待授权：${result.completion.awaitingAuthorization ?? 0}；人工：${result.completion.manual}；阻断：${result.completion.blocked}`
+      `- 可执行：${result.completion.eligibleRemaining}；待授权：${result.completion.awaitingAuthorization ?? 0}；不可用修复版本：${result.counts?.unavailableFix ?? 0}；人工：${result.completion.manual}；阻断：${result.completion.blocked}`
     );
     if (result.batchLedger) {
       lines.push(

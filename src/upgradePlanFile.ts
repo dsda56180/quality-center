@@ -70,7 +70,7 @@ export interface PlanCandidate {
 export interface PlanSkipped {
   packageName: string;
   reason: string;
-  decision: 'manual' | 'policy-denied' | 'unsupported';
+  decision: 'manual' | 'policy-denied' | 'unsupported' | 'unavailable-fix';
   /** 当前解析版本，来自扫描结果或依赖树 */
   installedVersion?: string;
   /** 可用的同线修复版本 */
@@ -639,7 +639,7 @@ export function createUpgradePlan(
       skipped.push({
         packageName: candidate.packageName,
         reason: resolved.reason ?? `修复版本 ${candidate.to} 在仓库不可解析`,
-        decision: 'manual',
+        decision: 'unavailable-fix',
         ...issueSummary(candidate.packageName)
       });
       return false;

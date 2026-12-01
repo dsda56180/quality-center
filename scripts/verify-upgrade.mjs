@@ -20,6 +20,7 @@ import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 const availability = require('../out/repoAvailability.js');
+const accounting = require('../out/planAccounting.js');
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CLI = path.join(ROOT, 'out', 'cli.js');
 
@@ -33,6 +34,31 @@ check(
 check(
   '仓库预检：advisory 修复版本全部未发布时不允许挑低版本冒充',
   availability.choosePublishedTarget('33.7.2', ['33.7.2'], ['33.5.0-jre']) === undefined
+);
+check(
+  '终态账本：授权快照外新出现的 DM 候选进入 awaiting，不进入 eligible',
+  accounting.countPlanDmAwaiting(
+    [
+      { packageName: 'com.new:dm-only', mode: 'manage' },
+      { packageName: 'org.granted:dm', mode: 'manage' },
+      { packageName: 'com.old:cross', mode: 'manage', crossLine: true },
+      { packageName: 'org.springframework.boot:spring-boot', mode: 'parent' }
+    ],
+    new Set(),
+    true,
+    (pkg) => pkg.startsWith('org.granted:')
+  ) === 1
+);
+check(
+  '终态账本：没有授权快照时不做授权外推断',
+  accounting.countPlanDmAwaiting([{ packageName: 'com.new:dm-only', mode: 'manage' }], new Set(), false, () => false) === 0
+);
+check(
+  '终态账本：unavailable-fix 只收仓库预检项，manual 不混入',
+  accounting.selectUnavailableFixes([
+    { packageName: 'com.google.guava:guava', decision: 'unavailable-fix', reason: '全部未发布' },
+    { packageName: 'a:b', decision: 'manual', reason: '业务判断' }
+  ]).length === 1
 );
 
 function check(name, condition, detail = '') {
