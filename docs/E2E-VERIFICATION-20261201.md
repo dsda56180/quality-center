@@ -51,3 +51,32 @@ node out/cli.js next $w --json      # needs-confirm: cross-line
 node out/cli.js scan $w
 node -e "require('./out/finalize.js').finalizeRun('$w',{eligibleRemaining:0})"
 ```
+
+## 授权端到端复测（0.32.16，2026-12-01）
+
+对象：`459cb03` + 本次 `657279d`；工作空间 `D:\Idea_workspace\nfdh-sms-backend-e2e-auth-20261201`（`feat/qc-e2e-auth-20261201`，基线 `9d4abfe`）。
+
+| 阶段 | 结果 |
+| --- | --- |
+| 策略 | `runTests=false`、`buildGate=package`、`allowDependencyManagement=false` |
+| 基线扫描 | 805 项（critical 29 / high 192 / medium 369 / low 215） |
+| 计划 `up-20261201-101958` | 9 candidates / 20 skipped / 1 cross-line / DM 19 / 11 个规则族 |
+| 授权 `auth-e2e-20261201101958` | cross-line `poi-ooxml@5.4.0`、DM 19 包、11 族 accepted、`report-and-finish`、`maxManualItems=500` |
+| framework 组 | 3 处落盘，构建成功 12.4s |
+| independent 组 | 6 处落盘，构建成功 8.1s |
+| cross-line 组 | 1 处落盘（未传 `--allow-cross-line`，由授权清单放行），**构建失败 26.1s** |
+| 终态 | `status=blocked`、`runClosed=true`、`auth status=consumed` |
+
+跨线失败链：POI 5.4 不再传递 `checkerframework`，先删未用 import；随后 `ExcelUtil.java:194` 报 `WorkbookFactory` 找不到符号。`dependency:tree` 证实 `poi-ooxml:5.4.0` 生效，但 `poi` 仍被 `commons-component` 锁在 `3.17`，companion 未同步，属真实兼容性缺口。
+
+### 这次暴露并已修的两个问题（`657279d`）
+
+1. **授权未绑定 runId**：`applyUpgradePlan` 只校验清单，没在首次使用时 `bindAuthorizationRun`；已补“有 active 授权时按当前 runId 绑定，冲突则拒绝”。
+2. **DM 账本口径错**：授权已写穿的 19 项仍被计入 `awaitingAuthorization`，导致“已授权却仍显示等授权”；现在已授权 DM 计入 `eligible`（需重新生成计划后落盘），未列清单的才计入 awaiting。
+
+### 结论
+
+- “一次人类授权 → 清单内自动落盘（含 cross-line）→ 无中途提问 → 终态报告并消费授权”这条链已实际跑通。
+- 终态是 `blocked`，原因不是授权死锁，而是：跨线 companion 不兼容、175 静态项未实际修、`manual 398` 超阈值。授权只消除“决策停点”，不替代“把活干完”。
+- 计划仍是“逐包升级”，未把 companion（如 `poi-ooxml` 必须同步 `poi`）作为同组候选；这是后续兼容性候选策略要补的点。
+

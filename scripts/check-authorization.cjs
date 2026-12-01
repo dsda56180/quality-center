@@ -341,6 +341,11 @@ fs.writeFileSync(path.join(envRoot, '.quality-center', 'test-env.json'), JSON.st
 assert.strictEqual(explainBuildFailure(envRoot, envLog).kind, 'unknown', 'required=false 不得归环境');
 fs.rmSync(envRoot, { recursive: true, force: true });
 
+// T33：同线有修复版本时必须优先同线，只有没有同线修复才允许跨线候选
+const { pickFixedVersion } = require(path.join(__dirname, '..', 'out', 'suggest.js'));
+assert.strictEqual(pickFixedVersion('4.1.0', ['4.1.5', '5.0.0']), '4.1.5', '同线有修复时不得直接跨大版本');
+assert.strictEqual(pickFixedVersion('3.17', ['5.4.0']), '5.4.0', '无同线修复才允许跨线');
+
 fs.rmSync(root, { recursive: true, force: true });
 fs.rmSync(sprintRoot, { recursive: true, force: true });
 console.log('check-authorization: ok');

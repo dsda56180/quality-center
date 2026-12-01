@@ -1,14 +1,14 @@
 # Quality Center 项目现状归档
 
 > 快照日期：2026-12-01
-> 插件版本：0.32.14
-> 主分支提交：`aa07158`（0.32.14 面板）+ 本会话授权批次（见 §8；文档提交后以最新提交为准）
+> 插件版本：0.32.16
+> 主分支提交：`657279d`（0.32.16 + 授权批次，含 T25 面板入口与 T32 修复）
 > 用途：本文件是“系统当前状况”的唯一归档入口；**唯一设计方案文档是 `docs/OPTIMIZATION-PLAN.md`**（本文件只记录现状，不复述设计）。后续每次优化、发版、验证结论变化，都在文末“变更记录”追加条目，不覆盖历史快照。
 
 ## 1. 结论摘要
 
 - **0.32.13 现状**：批次 4（T14–T18）与面板系列（0.32.1–0.32.13）已落地，`npm run verify:all` **186 通过 0 失败**；Trae CN 已安装 0.32.13；Open VSX 仍是 0.28.21、无 `v0.32.x` Release，分发未闭环。
-- **授权批次（2026-12-01）**：T24–T28、T30、T31 已落地并推送；`verify:authorization` 覆盖 schema/指纹/一授权一 run/写穿/非 TTY 拒绝/环境分类。干净 sms 的 `eligible` 190 → 189，跨版本 1 项转为 `awaiting-authorization`。T25 面板入口、T29 面板批量、T32 端到端仍未完成。
+- **授权批次（2026-12-01）**：T24–T28、T30、T31、T25 面板入口、T33 断言已落地并推送；`verify:authorization` 覆盖 schema/指纹/一授权一 run/写穿/非 TTY 拒绝/环境分类/同线优先。干净 sms 已跑通“一次授权 → 清单内自动落盘 → 终态报告并消费授权”；终态 `blocked`（跨线 companion 不兼容 + 静态项未修）。T29 的“样本 diff”前置、T32 小 fixture 仍未完成。
 - **一次到底未达成**：干净 sms 实测落盘 8/9 后停在 cross-line，`finalize` 仍 190 可执行 / 431 人工 / 8 密钥；设计已定稿为“一次性授权清单”，见 `docs/OPTIMIZATION-PLAN.md` 第 16 节（批次 6，T24–T33，代码未开工）。
 - 插件已经具备“计划 → 执行 → 构建 → 收尾 → 报告”的主流程，并在 0.28.14–0.28.21 补上了策略选择、上一轮复盘、carryover、静态阶段硬门禁。
 - 0.29.0 之前存在三个结构性缺口：**没有完成契约**（AI 不知道何时可以真正停）、**没有风险披露门禁**（高风险改动只给一句备注）、**没有发布就绪度**（用户只看到“还剩多少条”，不知道能不能上线）。
@@ -320,3 +320,5 @@ SpotBugs 结构：
 | 2026-11-30 | `0.31.4` / T23 / `3ea994e` | 全量扫描也检查 compile 新鲜度；Trivy 结果返回 `cveEvidenceValid=false` 与 `freshnessWarning` | 新增 `verify:freshness` 6 项断言；`verify:all` 全绿 |
 | 2026-12-01 | 设计（批次 6，未实现） | 定稿“一次到底授权模型” QCAuthorization v1：`authorization.json`、人类一次性授权、写穿现有策略/族/风险文件、四态账本（eligible/awaiting/manual/blocked）、`terminalPolicy=report-and-finish`；批次 6 任务 T24–T33 立项并整批登记给本会话（代码未开工） | 无代码改动；依据 0.32.13 干净 sms E2E（8/9 落盘后停在 cross-line，finalize 190 可执行/431 人工/8 密钥） |
 | 2026-12-01 | 授权批次（T24–T28/T30/T31） | 新增 `src/authorization.ts`（schema/校验/指纹/生命周期）、`src/authorize.ts`（TTY 确认+写穿+风险卡）、跨线/DM/族扩权收口、四态账本（cross-line 不再计入 eligible）、report 终态与授权消费、环境失败“声明+签名”双命中、MCP 只读 `quality_authorization` 与提示词边界 | `npm run verify:all` 186 通过；`verify:authorization` 33 组断言；干净 sms `eligible` 190→189、跨版本 1 项转 `awaiting-authorization` |
+| 2026-12-01 | `0.32.16` / T25 面板 / `459cb03` | 面板新增“一次性授权并开始”：生成/复用计划 → 多选族 → 逐包跨线证据 → 选终态策略 → 摘要确认后才写穿；取消不落盘 | `verify:panel` 全 true；`verify:all` 186 通过 |
+| 2026-12-01 | `0.32.16` / T32 修复 / `657279d` | 授权首次使用绑定 runId；已授权 DM 计入 eligible 而非 awaiting；next 不再把已授权 cross-line 算 pendingConfirm；补 T33 同线优先断言 | `verify:all` 186 通过；干净 sms 授权 E2E 跑通并终态消费授权（`status=blocked`、`auth=consumed`） |
