@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.32.17
+
+- 新增项目级、默认关闭的生产准入门禁 `.quality-center/release-gate.json`；关闭时 finalize 不计算、不输出 `release`，报告/面板/status 均不显示
+- 开启后输出 `PASS/WAIVER/DENY`：构建、构建新鲜度、测试、可执行未完成、密钥、critical 为硬检查；high/待授权/人工/不可用修复/已接受风险可逐项豁免
+- 豁免必须带 reasonCode、control、owner、不同 approver 与到期时间；过期或计数增加自动失效
+- 新增命令面板开关「质量中心：切换生产准入门禁（默认关闭）」与只读 CLI `quality-center release-gate`
+
 ## 0.32.16
 
 - 计划过期三按钮改为三等分单行：`grid` 均分可用宽度，每个按钮上限约 110px，避免宽窗口下被拉得很长

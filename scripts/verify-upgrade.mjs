@@ -650,6 +650,12 @@ async function main() {
       finalized.counts.eligibleRemaining === 0,
     JSON.stringify({ status: finalized.status, readiness: finalized.readiness, counts: finalized.counts })
   );
+  check(
+    'release-gate 关闭时 finalize 不输出 release 字段',
+    finalized.release === undefined &&
+      !JSON.parse(fs.readFileSync(path.join(dir, '.quality-center', 'final-report.json'), 'utf8')).release &&
+      !fs.readFileSync(path.join(dir, '.quality-center', 'final-report.md'), 'utf8').includes('## 生产准入')
+  );
 
   const riskCard = {
     riskId: 'R-REDIS-SERIALIZER-01',
@@ -1100,6 +1106,70 @@ async function main() {
       JSON.stringify({ group: groupedPlan.groupShown, n: groupedPlan.candidates?.length })
     );
   }
+  const gateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qc-release-gate-e2e-'));
+  fs.mkdirSync(path.join(gateDir, '.quality-center'), { recursive: true });
+  fs.writeFileSync(
+    path.join(gateDir, '.quality-center', 'issues.json'),
+    JSON.stringify({ generatedAt: new Date().toISOString(), issues: [], summary: { total: 0 } }, null, 2),
+    'utf8'
+  );
+  fs.writeFileSync(
+    path.join(gateDir, '.quality-center', 'build-result.json'),
+    JSON.stringify(
+      { ok: true, at: new Date().toISOString(), tests: { state: 'executed', total: 10, failures: 0, errors: 0, skipped: 0 } },
+      null,
+      2
+    ),
+    'utf8'
+  );
+  fs.writeFileSync(
+    path.join(gateDir, '.quality-center', 'release-gate.json'),
+    JSON.stringify({ schemaVersion: '1', enabled: true, waivers: [] }, null, 2),
+    'utf8'
+  );
+  const gateOnCall = await client.request('tools/call', {
+    name: 'quality_finalize',
+    arguments: { path: gateDir, eligibleRemaining: 0 }
+  });
+  const gateOn = JSON.parse(gateOnCall.result?.content?.[0]?.text ?? '{}');
+  check(
+    'release-gate 开启时 finalize 输出 PASS 并写入报告',
+    gateOn.release?.decision === 'PASS' &&
+      fs.readFileSync(path.join(gateDir, '.quality-center', 'final-report.md'), 'utf8').includes('## 生产准入（通过）'),
+    JSON.stringify({ decision: gateOn.release?.decision, why: gateOn.release?.whyNotPass })
+  );
+  const gateCli = JSON.parse(run(['release-gate', gateDir, '--json']).out);
+  check('release-gate CLI 读回 PASS', gateCli.enabled === true && gateCli.decision === 'PASS');
+  fs.writeFileSync(
+    path.join(gateDir, '.quality-center', 'release-gate.json'),
+    JSON.stringify({ schemaVersion: '1', enabled: false, waivers: [] }, null, 2),
+    'utf8'
+  );
+  const gateOffCall = await client.request('tools/call', {
+    name: 'quality_finalize',
+    arguments: { path: gateDir, eligibleRemaining: 0 }
+  });
+  const gateOff = JSON.parse(gateOffCall.result?.content?.[0]?.text ?? '{}');
+  check(
+    'release-gate 关闭时 finalize 不输出 release 且报告不留标题',
+    gateOff.release === undefined &&
+      !fs.readFileSync(path.join(gateDir, '.quality-center', 'final-report.md'), 'utf8').includes('## 生产准入'),
+    JSON.stringify({ release: gateOff.release })
+  );
+  const gateStatus = JSON.parse(run(['status', gateDir, '--json']).out);
+  check(
+    'release-gate 关闭时 status 不输出 release',
+    gateStatus.release === undefined,
+    JSON.stringify({ release: gateStatus.release })
+  );
+  const gateCliOff = JSON.parse(run(['release-gate', gateDir, '--json']).out);
+  check(
+    'release-gate 关闭时 CLI 不计算',
+    gateCliOff.enabled === false && gateCliOff.decision === null,
+    JSON.stringify(gateCliOff)
+  );
+  fs.rmSync(gateDir, { recursive: true, force: true });
+
   client.close();
 
   console.log('8) 分组推进：跨线拒绝 → 逐组落盘 → 回滚');

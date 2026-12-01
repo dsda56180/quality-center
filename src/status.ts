@@ -17,6 +17,12 @@ export interface ProjectStatus {
   upgradePlan: Record<string, unknown> | null;
   run: Record<string, unknown> | null;
   pom: { file: string; hash: string };
+  /** 只在 final-report.json 里存在 release 时返回；门禁关闭时不输出。 */
+  release?: {
+    decision: 'PASS' | 'WAIVER' | 'DENY';
+    whyNotPass: string[];
+    waived: number;
+  };
   nextStep: string;
 }
 
@@ -76,8 +82,7 @@ export function projectStatus(root: string): ProjectStatus {
   }
 
   const runState = readRunState(root);
-  const runSnap = runSnapshot(root);
-  const run = runState
+  const runSnap = runSnapshot(root);  const run = runState
     ? {
         runId: runState.runId,
         mode: runState.mode,
@@ -125,12 +130,34 @@ export function projectStatus(root: string): ProjectStatus {
   }
 
 
+  let release: ProjectStatus['release'];
+  const finalFile = path.join(root, '.quality-center', 'final-report.json');
+  if (fs.existsSync(finalFile)) {
+    try {
+      const finalReport = JSON.parse(fs.readFileSync(finalFile, 'utf8')) as Record<string, unknown>;
+      const raw = finalReport.release as Record<string, unknown> | undefined;
+      if (raw && typeof raw === 'object') {
+        release = {
+          decision:
+            raw.decision === 'PASS' || raw.decision === 'WAIVER' ? raw.decision : 'DENY',
+          whyNotPass: Array.isArray(raw.whyNotPass)
+            ? raw.whyNotPass.map((item) => String(item))
+            : [],
+          waived: Array.isArray(raw.waived) ? raw.waived.length : 0
+        };
+      }
+    } catch {
+      // final-report.json 损坏时不让 status 失败；发布结论宁可缺失，也不伪造。
+    }
+  }
+
   return {
     tools,
     scan,
     upgradePlan,
     run,
     pom: { file: 'pom.xml', hash: pomHash },
+    ...(release ? { release } : {}),
     nextStep
   };
 }

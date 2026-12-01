@@ -26,6 +26,11 @@ import {
   loadAuthorization
 } from './authorization';
 import { readReleasePolicy, type ReleasePolicy } from './releasePolicy';
+import {
+  computeRelease,
+  readReleaseGateConfig,
+  type ReleaseResult
+} from './releaseGate';
 import { countPlanDmAwaiting, selectUnavailableFixes } from './planAccounting';
 import { appendAuthorizationEvent, ensureWorkQueue, queueSummary, readBatchResults, readWorkQueue, verifiedBatchItemCount } from './workQueue';
 
@@ -200,6 +205,8 @@ export interface FinalizeResult {
       | 'blocked';
   }[];
   releasePolicy?: ReleasePolicy;
+  /** 生产准入是 opt-in：release-gate.json 未启用时此字段不存在。 */
+  release?: ReleaseResult;
   risks?: RiskItem[];
   readiness?: ReadinessResult;
   evidence?: string[];
@@ -574,6 +581,7 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
         `最新变更 ${new Date(latestChange).toISOString()}）：先完成改动，再 quality_scan 复扫，最后 quality_finalize。`
     };
   }
+  const releaseGateConfig = readReleaseGateConfig(root);
   const authNow = loadAuthorization(root);
   const scopes = authNow.value?.scopes?.length
     ? authNow.value.scopes
@@ -753,7 +761,11 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
     remaining = undefined;
   }
 
-  const build = readJson<Record<string, unknown>>(path.join(root, '.quality-center', 'build-result.json'));
+  const buildFile = path.join(root, '.quality-center', 'build-result.json');
+  const build = readJson<Record<string, unknown>>(buildFile);
+  const buildMs = fs.existsSync(buildFile) ? fs.statSync(buildFile).mtimeMs : 0;
+  // 生产准入证据必须晚于最后一次源码/依赖变更；构建早于改动时不能拿旧结果证明通过。
+  const buildFresh = Boolean(build?.ok === true && buildMs > 0 && (!latestChange || buildMs + 2000 >= latestChange));
   const blocked = [
     ...(state?.blocked.map((item) => item.message) ?? []),
     ...((plan?.blocked as { packageName: string; reason: string }[] | undefined) ?? []).map(
@@ -1195,6 +1207,28 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
     readiness.nextActions.push('P0=0、构建通过、测试覆盖达标、无人工条件；可以进入发布评审');
   }
 
+  // 生产准入门禁是独立 opt-in 层：关闭时不计算、不输出、不影响 ok/status/releaseReady。
+  let release: ReleaseResult | undefined;
+  if (releaseGateConfig.value.enabled) {
+    const testsTotal = Number(tests?.total ?? 0);
+    release = computeRelease({
+      buildOk: Boolean(build?.ok === true),
+      buildFresh,
+      testState,
+      testTotal: testsTotal,
+      minTests: releasePolicy.minExecutedTests,
+      eligible: completion.eligibleRemaining,
+      secrets: Number(remaining?.secrets ?? 0),
+      critical: Number(current.bySource.critical ?? 0),
+      high: Number(current.bySource.high ?? 0),
+      awaiting: completion.awaitingAuthorization ?? 0,
+      manual: completion.manual,
+      unavailableFix: unavailableFix.length,
+      acceptedRisk,
+      waivers: releaseGateConfig.value.waivers
+    });
+  }
+
   const authEventsFile = path.join(root, '.quality-center', 'authorization-events.jsonl');
   let authorizationAudit: FinalizeResult['authorizationAudit'];
   if (fs.existsSync(authEventsFile)) {
@@ -1259,6 +1293,7 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
     releasePolicy,
     risks,
     readiness,
+    ...(release ? { release } : {}),
     evidence: [
       '.quality-center/issues.json',
       '.quality-center/scan-baseline.json',
@@ -1270,6 +1305,7 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
       '.quality-center/fix-result.json',
       '.quality-center/rule-family-decisions.json',
       '.quality-center/release-policy.json',
+      ...(releaseGateConfig.value.enabled ? ['.quality-center/release-gate.json'] : []),
       ...(authorization.exists ? ['.quality-center/authorization.json', '.quality-center/authorization-events.jsonl'] : []),
       ...(risks.some((item) => item.acceptance.status === 'accepted') ? ['.quality-center/accepted-risks.json', '.quality-center/risk-audit.jsonl'] : []),
       ...(plan ? [`.quality-center/upgrade/${String(plan.planId)}/plan.json`, `.quality-center/upgrade/${String(plan.planId)}/steps.json`] : [])
@@ -1331,10 +1367,47 @@ function renderMarkdown(result: FinalizeResult): string {
     '',
     `> 结论：${conclusion}。`,
     `> 收尾状态：${result.status ?? 'unknown'}；发布就绪度：${result.readiness?.level ?? 'unknown'}。`,
-    '',
-    '## 修复完成度',
     ''
   ];
+  if (result.release) {
+    const releaseLabel: Record<string, string> = {
+      PASS: '通过',
+      WAIVER: '例外放行',
+      DENY: '不通过'
+    };
+    lines.push(
+      `## 生产准入（${releaseLabel[result.release.decision] ?? result.release.decision}）`,
+      '',
+      '> 该结论只由已启用的 `release-gate.json` 计算；未启用时本节不出现。',
+      '',
+      '| 检查 | 结果 | 实际 | 阈值 | 说明 |',
+      '| --- | --- | --- | --- | --- |'
+    );
+    const statusLabel: Record<string, string> = { pass: '通过', fail: '失败', waived: '已豁免' };
+    for (const check of result.release.checks) {
+      lines.push(
+        `| ${check.label} | ${statusLabel[check.status] ?? check.status} | ${String(check.actual)} | ${String(
+          check.limit ?? '-'
+        )} | ${check.detail} |`
+      );
+    }
+    if (result.release.whyNotPass.length > 0) {
+      lines.push('', '**为什么不是通过：**');
+      for (const item of result.release.whyNotPass) {
+        lines.push(`- ${item}`);
+      }
+    }
+    if (result.release.waived.length > 0) {
+      lines.push('', '**已生效豁免：**');
+      for (const waiver of result.release.waived) {
+        lines.push(
+          `- ${waiver.check}：${waiver.reasonCode}；控制 ${waiver.control}；${waiver.owner} 申请，${waiver.approvedBy} 批准；到期 ${waiver.expiresAt}`
+        );
+      }
+    }
+    lines.push('');
+  }
+  lines.push('## 修复完成度', '');
   if (result.counts) {
     lines.push(
       '| 分类 | 数量 | 含义 |',

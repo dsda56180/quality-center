@@ -240,3 +240,14 @@ POI 处置：按推荐永久排除该跨线，`pom.xml` 的 `poi.version` 从 5.
 
 结论：r5 的 `eligibleRemaining=0` 仍是授权内 upgrade + `serial-version` 的真实结果；报告不再把 `completed` 暗示成全范围或发布就绪，也不再把这些项整段误报成 `not-run`。
 
+
+### T52–T55 可开关生产门禁（2026-12-01）
+
+| 项 | 结果 |
+| --- | --- |
+| 默认关闭 | 无 `.quality-center/release-gate.json` 时 `finalize` 不输出 `release`；报告无“生产准入”标题，面板不渲染卡片，`status --json` 无 release |
+| 开启 | `release-gate.json` 写 `enabled=true`、`waivers=[]`；空问题 + 10 个已执行测试 + 新鲜构建时输出 `decision=PASS`，报告出现“生产准入（通过）” |
+| 关闭回退 | 同一 fixture 改回 `enabled=false` 再 finalize；`release` 消失，报告标题消失，status 也不输出 |
+| 硬检查 | build / build-fresh / tests / eligible / secrets / critical 不可豁免；critical 即使写 waiver 仍 DENY |
+| 豁免 | high=2 且有合法 waiver（reason/control/owner/approver/expiry/maxCount 齐备）时 `decision=WAIVER`；过期、同人审批、maxCount 不足均 DENY |
+| 断言 | `verify:release-gate` 12 组断言全过；`verify:upgrade` 207 通过 0 失败 |

@@ -161,6 +161,27 @@ export interface Snapshot {
       conditions: string[];
       nextActions: string[];
     };
+    /** 生产准入是 opt-in；release-gate.json 关闭时字段不存在。 */
+    release?: {
+      decision: 'PASS' | 'WAIVER' | 'DENY';
+      checks: {
+        id: string;
+        label: string;
+        status: 'pass' | 'fail' | 'waived';
+        actual: string | number | boolean;
+        limit?: string | number;
+        detail: string;
+      }[];
+      whyNotPass: string[];
+      waived: {
+        check: string;
+        reasonCode: string;
+        control: string;
+        owner: string;
+        approvedBy: string;
+        expiresAt: string;
+      }[];
+    };
     ruleFamilies?: {
       id: string;
       label: string;
@@ -2139,6 +2160,26 @@ export function getHtml(nonce: string): string {
             esc(f.readiness.nextActions.slice(0, 3).join('；')) + '</div>' : '') +
           '</div>';
       }
+      var releaseHtml = '';
+      if (f.release) {
+        var releaseLabel = f.release.decision === 'PASS' ? '🟢 通过' :
+          f.release.decision === 'WAIVER' ? '🟡 例外放行' : '🔴 不通过';
+        var releaseWhy = f.release.whyNotPass.length
+          ? '未通过：' + f.release.whyNotPass.slice(0, 3).join('；')
+          : f.release.waived.length
+            ? '已生效豁免 ' + f.release.waived.length + ' 项；' +
+              f.release.waived.map(function (item) {
+                return item.check + '（' + item.reasonCode + '，' + item.approvedBy + ' 批准，' + item.expiresAt + ' 到期）';
+              }).join('；')
+            : '所有生产准入检查通过。';
+        releaseHtml = '<div class="wz-result-row"><div class="wz-result-row-head">' +
+          '<strong>生产准入 · ' + releaseLabel + '</strong><span class="wz-result-tag">release-gate</span></div>' +
+          '<div class="wz-result-why">' + esc(releaseWhy) + '</div>' +
+          '<div class="wz-result-why">' + f.release.checks.map(function (check) {
+            return check.label + ' ' + (check.status === 'pass' ? '✓' : check.status === 'waived' ? '豁免' : '✗');
+          }).join(' · ') + '</div>' +
+          '</div>';
+      }
       var riskHtml = '';
       if (f.risks && f.risks.length) {
         var riskRows = f.risks.slice(0, 3).map(function (risk) {
@@ -2179,7 +2220,7 @@ export function getHtml(nonce: string): string {
         '</span></div>' +
         scanNote +
         (staleNote ? '<div class="wz-result-stale">' + staleNote + '</div>' : '') +
-        readinessHtml + countsLine + riskHtml + familyHtml +
+        readinessHtml + releaseHtml + countsLine + riskHtml + familyHtml +
         '<div class="wz-result-why">消失 ' + f.removed + ' / 新增 ' + f.added +
         (planLine ? ' · ' + planLine : '') + (buildLine ? ' · ' + buildLine : '') + '</div>' +
         (resultCells ? '<div class="wz-result-grid">' + resultCells + '</div>' : '') +

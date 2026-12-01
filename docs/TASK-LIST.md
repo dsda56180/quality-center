@@ -1,10 +1,10 @@
 # Quality Center 任务清单（合并版）
 
 > 快照：2026-12-01
-> 当前插件版本：0.32.16
-> 当前 main：文档提交见 `git log`；代码基线 `701fb3a`（T49/T50 范围覆盖）
-> 验证基线：`npm run verify:all` 通过；`verify:upgrade` 201 通过 0 失败；`verify:e2e` ready/incompatible/no-auth 三场景通过
-> 设计源：`docs/OPTIMIZATION-PLAN.md` 第 16 节；现状源：`docs/PROJECT-STATUS.md`；证据源：`docs/E2E-VERIFICATION-20261201.md`
+> 当前插件版本：0.32.17
+> 当前 main：本轮 T52–T55 提交见 `git log`；上一代码基线 `84313a0`
+> 验证基线：`npm run verify:all` 通过；`verify:upgrade` 207 通过 0 失败；`verify:e2e` ready/incompatible/no-auth 三场景通过
+> 设计源：`docs/OPTIMIZATION-PLAN.md` 第 16 节（生产门禁见 §16.21）；现状源：`docs/PROJECT-STATUS.md`；证据源：`docs/E2E-VERIFICATION-20261201.md`
 
 本文件把 T24–T39 的历史任务与 T40–T48 的新优化合并成一张可执行清单。只记录任务、依赖、验收和状态；设计理由不在此重复。
 
@@ -55,6 +55,10 @@
 | T49 | 范围覆盖账本：以 `authorization.scopes` 为准，拆分可执行/待授权/人工，修正 static/code 误判 | P0 | T43/T44 | `scopeCoverage` 有 `authorizationLevel/executableOpen/awaitingCount/manualCount`；空 `run-state.scopes` 不再回退掩盖授权；未授权静态项不误判 `not-run` | done `701fb3a` |
 | T50 | 授权覆盖摘要：`all` 不等于全族全 DM，授权摘要展示静态族/DM/跨线覆盖 | P0 | T49 | `quality-center authorize --show`/摘要能看到“静态族 1/12、DM N、跨线 M，未列项待授权” | done `701fb3a` |
 | T51 | 验证与收口：198→201 断言、r5 只读重算、四文档一致性 | P0 | T49/T50 | `verify:all` 全绿；r5 覆盖重算不改原报告；文档记录 completed≠releaseReady | done（本文件） |
+| T52 | 生产准入门禁开关：项目级 `release-gate.json`，默认关闭，关闭时结果层完全省略 | P0 | T48 | 默认无 `release`；文件缺失按关闭；损坏按关闭；面板命令可人工切换；MCP/CLI 无写开关入口 | done（本轮提交） |
+| T53 | 生产准入判定：硬检查（build/build-fresh/tests/eligible/secrets/critical）+ 可豁免（high/awaiting/manual/unavailable-fix/accepted-risk）+ `PASS/WAIVER/DENY` | P0 | T52 | 硬检查不可豁免；`WAIVER` 必须 owner/approver 不同、control/reason 合法、未过期、maxCount 够；`DENY` 有 whyNotPass | done（本轮提交） |
+| T54 | 结果面接线：`final-report.json/md`、面板、`status --json`、MCP `quality_finalize`、`release-gate` CLI | P0 | T53 | 关闭时四处均无 release/标题/占位；开启时 panel 有卡、md 有表、status 有 release、CLI DENY 退出 1 | done（本轮提交） |
+| T55 | 验证与文档：单元断言、finalize 开关端到端、`verify:all`、版本 0.32.17 | P0 | T52/T53/T54 | `verify:release-gate` 全过；`verify:upgrade` 207；文档 §16.21；提交并推送 main | done（本轮提交） |
 
 ## 4. 执行顺序
 
@@ -109,6 +113,17 @@ T47 用 Maven Resolver 替换 `curl`，支持认证仓库/镜像/离线缓存；
 
 状态：**done**（`701fb3a`）；`verify:all` 全绿，`verify:upgrade` 201 通过；r5 只读重算已记录在 E2E。
 
+### 第 6 波：可开关的生产准入门禁（P0）
+
+1. T52：新增项目级 `.quality-center/release-gate.json`，默认 `enabled=false`；文件缺失/损坏均按关闭；关闭时 `release` 字段完全省略。
+2. T53：开启后计算硬检查与可豁免检查，输出 `PASS/WAIVER/DENY`；硬检查不允许豁免，豁免必须逐项有 reason/control/owner/approver/expiry。
+3. T54：接入 `final-report.json/md`、面板、`status --json`、MCP `quality_finalize` 与 `release-gate` CLI；关闭时所有结果面不出现“生产准入”。
+4. T55：补 `verify:release-gate` 与 finalize 开关端到端断言；版本升到 0.32.17；文档同步。
+
+完成标志：关闭态辅助 finalize 不产生 `release`，报告/面板/status/CLI 均无生产准入内容；开启态 PASS/WAIVER/DENY 可解释，DENY 退出 1，硬检查不可豁免。
+
+状态：**done**（本轮提交）；`verify:release-gate` 全过，`verify:upgrade` 207 通过。
+
 
 ## 5. 本轮已验证的结论
 
@@ -127,5 +142,6 @@ T47 用 Maven Resolver 替换 `curl`，支持认证仓库/镜像/离线缓存；
 | 2026-12-01 | T47 完成（opt-in）：`--resolver maven` 走 Maven Resolver，支持认证/镜像/`--offline-repo`；`verify:upgrade` 198 通过 |
 | 2026-12-01 | T49/T50 完成：范围覆盖以授权为准，拆分 `authorizationLevel/executableOpen/awaitingCount/manualCount`；未授权族不再误判 `not-run`；授权摘要显示静态族/DM/跨线覆盖 |
 | 2026-12-01 | T51 完成：`verify:upgrade` 201 通过；r5 只读重算确认 static 1/12、可执行 0；文档记录 `completed` 不等于 `releaseReady` |
+| 2026-12-01 | T52–T55 完成：项目级 opt-in `release-gate.json` 默认关闭，关闭时结果层完全省略；开启后 `PASS/WAIVER/DENY`、硬检查与结构化豁免；`verify:upgrade` 207 通过，版本 0.32.17 |
 
 

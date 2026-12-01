@@ -50,6 +50,7 @@ import { writeCompatEvidence } from './compatibility';
 import { probeCompanionVersions } from './compatibility';
 import { loadAuthorization } from './authorization';
 import { ensureWorkQueue, readWorkQueue, recordBatchResult, workQueueMarkdown } from './workQueue';
+import { readReleaseGateConfig } from './releaseGate';
 
 const HELP = `质量中心（quality-center）命令行 —— 给 AI agent 与 CI 用的无界面接口
 
@@ -64,6 +65,8 @@ const HELP = `质量中心（quality-center）命令行 —— 给 AI agent 与 
   quality-center tools status [--json]   查看外部工具安装状态
   quality-center tools install <id>      自动安装 mvn / gitleaks / trivy
   quality-center doctor repos [目录]     查看仓库可达性、元数据缓存新鲜度与无法自动升级的包（--json 给 CI）
+  quality-center release-gate [目录] [--json] [--require-pass]
+                                         查看生产准入门禁；关闭时不显示不限制；--require-pass 连 WAIVER 也判失败
   quality-center report [--json|--md]    复用 .quality-center/issues.json 输出结果
   quality-center upgrade plan [目录]     生成升级计划（plan.json + pom.diff），不改 pom；--reuse 复用同 hash 的计划，--replace 覆盖进行中计划，--refresh-repo 强制刷新仓库元数据，--resolver maven 用 Maven Resolver
   quality-center upgrade compat <pkg@ver> 授权前生成兼容证据（--evidence 依赖树/API/冒烟；--check 用临时 pom 跑 dependency:tree）
@@ -1137,9 +1140,49 @@ async function authorizeCommand(args: Args): Promise<number> {
   }
 }
 
+function releaseGateCommand(args: ReturnType<typeof parseArgs>): number {
+  const root = targetRoot(args);
+  const config = readReleaseGateConfig(root);
+  if (!config.value.enabled) {
+    if (args.flags['--json'] === true) {
+      process.stdout.write(`${JSON.stringify({ enabled: false, configured: config.exists, decision: null }, null, 2)}\n`);
+    } else {
+      process.stdout.write('生产准入门禁未启用：不计算、不显示、不限制。\n');
+    }
+    return 0;
+  }
+  const finalFile = path.join(root, '.quality-center', 'final-report.json');
+  let release: Record<string, unknown> | undefined;
+  if (fs.existsSync(finalFile)) {
+    try {
+      const payload = JSON.parse(fs.readFileSync(finalFile, 'utf8')) as Record<string, unknown>;
+      release = payload.release as Record<string, unknown> | undefined;
+    } catch {
+      release = undefined;
+    }
+  }
+  if (!release) {
+    process.stdout.write('生产准入门禁已启用，但还没有 final-report.json 的 release 结论：先完成一次 finalize。\n');
+    return 2;
+  }
+  const decision = String(release.decision ?? 'DENY');
+  const why = Array.isArray(release.whyNotPass) ? release.whyNotPass.map(String) : [];
+  if (args.flags['--json'] === true) {
+    process.stdout.write(`${JSON.stringify({ enabled: true, decision, whyNotPass: why }, null, 2)}\n`);
+  } else {
+    process.stdout.write(`生产准入：${decision}\n`);
+    for (const item of why) {
+      process.stdout.write(`  - ${item}\n`);
+    }
+  }
+  if (decision === 'DENY') {
+    return 1;
+  }
+  return args.flags['--require-pass'] === true && decision === 'WAIVER' ? 1 : 0;
+}
+
 async function dispatch(args: ReturnType<typeof parseArgs>): Promise<number> {
-  switch (args.command) {
-    case 'scan':
+  switch (args.command) {    case 'scan':
       return scanCommand(args);
     case 'status':
       return statusCommand(args);
@@ -1161,6 +1204,8 @@ async function dispatch(args: ReturnType<typeof parseArgs>): Promise<number> {
       return toolsCommand(args);
     case 'doctor':
       return doctorCommand(args);
+    case 'release-gate':
+      return releaseGateCommand(args);
     case 'report':
       return reportCommand(args);
     case 'upgrade':

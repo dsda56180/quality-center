@@ -1153,3 +1153,105 @@ A 落地时必须带两个修正，否则授权会被绕过或过度放大：
 - 当前方案把“范围、授权级别、可执行/待授权/人工、阶段”拆开，才可能同时做到“授权内清零”和“未授权项如实保留”。
 
 **仍存在的边界**：code/static 的实际批量执行器还没有覆盖全部授权族；`ready` 仍要求 `manual=0`，r5 的 394 项人工不是本轮能自动消除的。下一步应先按 `executableOpen>0` 的族补执行队列，而不是直接把 `all` 当成全族全 DM。
+
+### 16.21 可开关的生产准入门禁（T52–T55，2026-12-01）
+
+**结论**：没有比“项目级 opt-in + 独立 release 对象”更优的结构。生产准入不应改写 `readiness`，也不应默认开启；否则会把“本轮 run 是否收尾”与“这个版本能否上线”混成一个数，用户既无法关闭，也无法解释为什么 `completed` 仍不能上线。
+
+#### 16.21.1 两层门禁
+
+| 层 | 字段 | 默认 | 回答的问题 | 关闭方式 |
+| --- | --- | --- | --- | --- |
+| run 门禁 | `readiness` / `status` / `ok` | 始终启用 | 本轮是否收尾：构建、可执行项、授权、P0、规则族、测试/人工阈值 | 不可关闭；关闭会让“本轮完成”失真 |
+| 生产门禁 | `release` | 默认关闭 | 这个版本能否进入生产：构建新鲜度、测试、critical/high、密钥、待授权/人工/不可用修复 | `release-gate.json` 的 `enabled=false`，或文件缺失 |
+
+生产门禁不改变 `ok/status/exit code/releaseReady`；它只回答生产准入。关闭时 `release` 字段**完全不存在**，不是 `null`，也不是空对象；`final-report.json/md`、`status --json`、面板、MCP 都不会出现“生产准入”标题或占位。开启后 `quality-center release-gate` 才做 CI 退出码判断。
+
+#### 16.21.2 开关与写入口
+
+- 路径：`.quality-center/release-gate.json`；文件缺失等价于 `enabled=false`。
+- 默认：`{"schemaVersion":"1","enabled":false,"waivers":[]}`。
+- 人工入口：VS Code 命令 `质量中心：切换生产准入门禁（默认关闭）`（`qualityCenter.toggleReleaseGate`），弹窗明确说明“关闭后完全不显示、不限制”。
+- AI/MCP：不提供写开关的工具；`quality_finalize` 只读配置。
+- CLI：`quality-center release-gate [目录] [--json] [--require-pass]` 只读；不提供 `--enable/--disable`，避免自动化自行打开生产门禁。
+- 损坏或 `schemaVersion` 非 1：按关闭处理，不因配置文件错误阻断 run。
+
+#### 16.21.3 开启后的判定模型
+
+`release.decision` 只有三种：
+
+| 结论 | 含义 |
+| --- | --- |
+| `PASS` | 所有硬检查和可豁免检查都通过，没有使用豁免 |
+| `WAIVER` | 没有未豁免失败；至少一项通过结构化豁免 |
+| `DENY` | 至少一项未通过且没有有效豁免；或硬检查失败 |
+
+硬检查（不可豁免）：
+
+| 检查 | 通过条件 | 为什么不可豁免 |
+| --- | --- | --- |
+| `build` | `build-result.json.ok=true` | 构建失败没有可发布产物 |
+| `build-fresh` | 构建时间晚于最后一次源码/依赖变更（2 秒容差） | 旧构建不能证明当前代码可发布 |
+| `tests` | `state=executed` 且 `total >= release-policy.minExecutedTests` | 生产门禁不允许 `requireTests=false` 绕过测试 |
+| `eligible` | `eligibleRemaining=0` | 授权内还有可执行项，不能宣称完成 |
+| `secrets` | `secrets=0` | 密钥必须清零，不接受“用户认为不影响” |
+| `critical` | `critical=0` | critical 不接受风险接受或人工判断掩盖 |
+
+可豁免检查（必须逐项豁免，不能用总分或“整体可接受”替代）：
+
+| 检查 | 通过条件 | 豁免适用范围 |
+| --- | --- | --- |
+| `high` | high=0 | JDK/框架阻断、无修复版本、仓库不可达、误报等 |
+| `awaiting` | awaiting=0 | 授权范围外的下一轮工作，允许带控制上线 |
+| `manual` | manual=0 | 人工判断项；必须逐项有 owner/approver |
+| `unavailable-fix` | unavailableFix=0 | advisory 修复版本未发布或私服未同步 |
+| `accepted-risk` | acceptedRisk=0 | 已有风险接受记录仍要在生产门禁单独豁免，避免“接受一次就永久放行” |
+
+#### 16.21.4 结构化豁免
+
+`waivers` 的每一项必须包含：
+
+```json
+{
+  "check": "high",
+  "maxCount": 2,
+  "reasonCode": "NO_FIX_AVAILABLE",
+  "control": "FEATURE_DISABLED",
+  "owner": "team-a",
+  "approvedBy": "security-b",
+  "expiresAt": "2027-03-31T00:00:00.000Z"
+}
+```
+
+- `check` 必须是上表可豁免项；`maxCount` 必须不小于实际数量。
+- `reasonCode` 限定为 `PLATFORM_BLOCKED / NO_FIX_AVAILABLE / REPO_UNAVAILABLE / OPERATIONAL_WINDOW / FALSE_POSITIVE / TEST_ONLY / REVOKED`。
+- `control` 限定为 `FEATURE_DISABLED / NETWORK_ISOLATION / WAF_RULE / LEAST_PRIVILEGE / RUNTIME_MONITOR / BACKPORT_PATCH / DEPENDENCY_EXCLUSION`；只写“已知悉”不算控制。
+- `owner` 与 `approvedBy` 必填且必须是不同的人；`expiresAt` 必须是未来时间。
+- 豁免只对当次 finalize 的计数生效；计数增加后原 `maxCount` 自动失效，必须重新审批。
+- v1 不引入 100 分制，也不允许“总分 80 就通过”；每个失败项只能 PASS 或 WAIVER。
+
+**为什么这样能处理“不同用户对生产基线理解不同”**：硬线只保留不可协商的构建、测试、密钥、critical、可执行项；JDK 限制、无修复版本、用户认为不影响但实际有风险的事项，统一落到 `WAIVER`，并要求不同的人批准、控制措施、到期时间。这样不是把基线降成“用户说不影响就不影响”，而是把例外变成可审计、可过期、可撤回的对象。
+
+#### 16.21.5 结果面
+
+- `final-report.json`：开启时增加 `release`；关闭时键不存在。
+- `final-report.md`：开启时出现 `## 生产准入（通过/例外放行/不通过）`；关闭时不出现。
+- 面板：只在 `final.release` 存在时渲染“生产准入 · 🟢/🟡/🔴”卡；关闭时连同标题、占位、按钮一起不渲染。
+- `status --json`：只在 `final-report.json` 有 `release` 时输出 `release`；关闭时不输出。
+- `quality_finalize`：返回体透传 `release`；关闭时不返回。
+- `quality-center release-gate`：关闭输出“未启用：不计算、不显示、不限制”退出 0；开启后 `DENY` 退出 1，`WAIVER` 默认退出 0，`--require-pass` 时退出 1。
+
+#### 16.21.6 本轮实现边界
+
+已实现 T52–T55：开关、硬/可豁免检查、结构化豁免、报告/面板/status/CLI 结果面、关闭态完全消失、单元与 finalize 端到端断言。
+
+未实现、留到 T56 的增强：
+
+- 证据指纹（构建、测试、扫描、修复批次的 `sha256` 绑定）尚未进入豁免；当前只绑定计数、审批角色和到期时间。
+- 豁免台账的历史版本与撤销事件尚未单独落盘；当前只保留 `release-gate.json` 当前快照。
+- JDK 阻断目前通过 `high`/`manual` 计数进入豁免，尚未单独建 `jdk-blocked` 分类；后续在 `remaining` 增加独立维度后再拆检查项。
+- `scanFreshness.cveEvidenceValid` 仍未进入 release 检查；Trivy 证据新鲜度目前由 `readiness` 的扫描新鲜度覆盖，生产门禁后续应单独消费。
+- 面板只显示摘要，不提供逐项展开与豁免编辑；豁免仍通过人工编辑 JSON 或后续 UI 完成。
+
+**为什么先做这一版而不是一次性做完整 v2**：开关与结果层解耦是用户明确要求，必须先保证关闭时“完全不显示、不限制”；豁免台账和证据指纹可以在不改变外部结构的前提下增量加入。若本轮直接做完整 v2，会把一个可立即验证的开关变成大范围重构，反而无法证明关闭态没有副作用。
+

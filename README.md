@@ -174,6 +174,24 @@ code --install-extension dsda56180.quality-center
 
 另外支持在项目根目录放置 `.trivyignore` 文件忽略指定 CVE（Trivy 原生格式，每行一个 CVE 编号）。
 
+### 生产准入门禁（默认关闭）
+
+生产准入是独立于“本轮是否收尾”的 opt-in 门禁，配置在项目内 `.quality-center/release-gate.json`：
+
+```json
+{
+  "schemaVersion": "1",
+  "enabled": false,
+  "waivers": []
+}
+```
+
+- 文件缺失或 `enabled=false`：`finalize` 不计算、不输出 `release`，报告、面板、`status --json` 都不显示“生产准入”，也不影响 `ok/status`。
+- `enabled=true`：开启后输出 `PASS/WAIVER/DENY`。构建、构建新鲜度、测试、可执行未完成、密钥、critical 是硬检查；high、待授权、人工、不可用修复、已接受风险可逐项豁免。
+- 豁免必须写明 `reasonCode`、`control`、`owner`、不同的 `approvedBy`、`expiresAt`、`maxCount`；过期或计数增加后自动失效。
+- 人工切换：命令面板执行「质量中心：切换生产准入门禁（默认关闭）」；AI/MCP 不提供写入口。
+- CI 查看：`quality-center release-gate <目录> --json`；`DENY` 退出 1，`--require-pass` 时 `WAIVER` 也退出 1。
+
 ## 命令
 
 | 命令 | 说明 |

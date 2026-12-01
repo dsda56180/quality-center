@@ -398,6 +398,46 @@ function readFinalSummary(
               : []
           }
         : undefined,
+      release: raw.release && typeof raw.release === 'object'
+        ? {
+            decision:
+              raw.release.decision === 'PASS' || raw.release.decision === 'WAIVER'
+                ? raw.release.decision
+                : 'DENY',
+            checks: Array.isArray(raw.release.checks)
+              ? raw.release.checks.map((item: Record<string, any>) => ({
+                  id: String(item.id ?? ''),
+                  label: String(item.label ?? item.id ?? ''),
+                  status:
+                    item.status === 'pass' || item.status === 'waived' ? item.status : 'fail',
+                  actual:
+                    typeof item.actual === 'boolean' || typeof item.actual === 'number'
+                      ? item.actual
+                      : String(item.actual ?? ''),
+                  limit:
+                    typeof item.limit === 'boolean' || typeof item.limit === 'number'
+                      ? item.limit
+                      : item.limit === undefined
+                        ? undefined
+                        : String(item.limit),
+                  detail: String(item.detail ?? '')
+                }))
+              : [],
+            whyNotPass: Array.isArray(raw.release.whyNotPass)
+              ? raw.release.whyNotPass.map((item: unknown) => String(item))
+              : [],
+            waived: Array.isArray(raw.release.waived)
+              ? raw.release.waived.map((item: Record<string, any>) => ({
+                  check: String(item.check ?? ''),
+                  reasonCode: String(item.reasonCode ?? ''),
+                  control: String(item.control ?? ''),
+                  owner: String(item.owner ?? ''),
+                  approvedBy: String(item.approvedBy ?? ''),
+                  expiresAt: String(item.expiresAt ?? '')
+                }))
+              : []
+          }
+        : undefined,
       ruleFamilies: Array.isArray(raw.ruleFamilies)
         ? raw.ruleFamilies.map((item: Record<string, any>) => ({
             id: String(item.id ?? ''),
