@@ -923,7 +923,7 @@ A 落地时必须带两个修正，否则授权会被绕过或过度放大：
 | 2 | 跨线 `poi-ooxml@5.4.0` 写盘后构建失败，`poi` 仍解析为 3.17 | 候选按单包生成，缺 companion 包；`compatEvidence` 只是自由文本，未验证 | 假证据可写入授权；失败发生在写盘后，只能回滚，无法事前拦截 |
 | 3 | 19 项 DM 已授权，但旧计划仍标 skipped | 授权写穿后没有自动 rebase 计划；`eligible` 里挂“需重新生成计划” | 下一步动作不明确，AI 容易漏做或重复 plan |
 | 4 | `static.sampleDiffRequired=true` 与 `maxBatch=50` 只在校验字段，运行期未消费；11 族 175 项整族 accepted | 没有样本 diff 产物，也没有按批执行/验证的状态 | 一次授权等于“整族盲批”，风险与批次不可审计 |
-| 5 | 终态 `consumed` 时 `runId` 为空 | 绑定只在真正 apply 的核心路径发生；计划已全部落盘时会被 `already-applied` 提前返回 | “一授权一 run”在“授权后未落盘/只收尾”场景没有兜底 |
+| 5 | 终态 `consumed` 时 `runId` 为空 | 绑定只在真正 apply 的核心路径发生；计划已全部落盘时会被 `already-applied` 提前返回 | “一授权一 run”在“授权后未落盘/只收尾”场景没有兜底；已由 `765d73b` 改为授权写入即绑定 |
 | 6 | 验收要求 `conditional`，实际 `blocked` | 跨线失败 + 静态未执行；T32 没有 ready 小夹具 | 无法区分“授权链通过”与“项目 ready”，验收口径失真 |
 
 #### 16.13.2 重修原则
@@ -1009,7 +1009,7 @@ A 落地时必须带两个修正，否则授权会被绕过或过度放大：
 
 #### 16.13.8 立即修复（T39）
 
-- 授权写入时创建/绑定 `runId`（`authorize` 内 `ensureRun`），不再依赖“首次真正 apply”；`already-applied` 等零写入路径也能证明一授权一 run。
+- 授权写入时创建/绑定 `runId`（`authorize` 内 `ensureRun`），不再依赖“首次真正 apply”；`already-applied` 等零写入路径也能证明一授权一 run。**本轮已实现（`765d73b`）**。
 - `authorization-events.jsonl` 增加 `bound / batch-start / batch-result / consumed` 四类事件，终态报告引用事件序号。
 - 终态消费时机保持“finalize 无论 ready/conditional/blocked 都消费”，但报告必须写明消费原因与未完成批次。
 

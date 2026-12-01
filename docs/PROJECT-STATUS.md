@@ -2,7 +2,7 @@
 
 > 快照日期：2026-12-01
 > 插件版本：0.32.16
-> 主分支提交：`657279d`（0.32.16 + 授权批次，含 T25 面板入口与 T32 修复）
+> 主分支提交：`765d73b`（0.32.16 + 授权批次 + 复测后重修设计）
 > 用途：本文件是“系统当前状况”的唯一归档入口；**唯一设计方案文档是 `docs/OPTIMIZATION-PLAN.md`**（本文件只记录现状，不复述设计）。后续每次优化、发版、验证结论变化，都在文末“变更记录”追加条目，不覆盖历史快照。
 
 ## 1. 结论摘要
@@ -322,3 +322,4 @@ SpotBugs 结构：
 | 2026-12-01 | 授权批次（T24–T28/T30/T31） | 新增 `src/authorization.ts`（schema/校验/指纹/生命周期）、`src/authorize.ts`（TTY 确认+写穿+风险卡）、跨线/DM/族扩权收口、四态账本（cross-line 不再计入 eligible）、report 终态与授权消费、环境失败“声明+签名”双命中、MCP 只读 `quality_authorization` 与提示词边界 | `npm run verify:all` 186 通过；`verify:authorization` 33 组断言；干净 sms `eligible` 190→189、跨版本 1 项转 `awaiting-authorization` |
 | 2026-12-01 | `0.32.16` / T25 面板 / `459cb03` | 面板新增“一次性授权并开始”：生成/复用计划 → 多选族 → 逐包跨线证据 → 选终态策略 → 摘要确认后才写穿；取消不落盘 | `verify:panel` 全 true；`verify:all` 186 通过 |
 | 2026-12-01 | `0.32.16` / T32 修复 / `657279d` | 授权首次使用绑定 runId；已授权 DM 计入 eligible 而非 awaiting；next 不再把已授权 cross-line 算 pendingConfirm；补 T33 同线优先断言 | `verify:all` 186 通过；干净 sms 授权 E2E 跑通并终态消费授权（`status=blocked`、`auth=consumed`） |
+| 2026-12-01 | `0.32.16` / 复测重修 / `765d73b` | 复测暴露 6 个问题并新增 T34–T39：工作队列/批次执行、跨线 companion+证据门禁、静态样本 diff、双夹具、账本状态机、授权绑定审计；先行实现授权写入即绑定 runId | `verify:authorization` 新增 runId 绑定断言；`verify:all` 186 通过 |
