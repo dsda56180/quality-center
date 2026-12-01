@@ -173,6 +173,11 @@ export interface FinalizeOptions {
    * 任何大于 0 的取值都会阻止收尾，避免“还有活没干就结束”。
    */
   eligibleRemaining?: number;
+  /**
+   * 显式允许“队列未清空也收尾”：只用于 report-and-finish 下把剩余批次如实记为 blocked。
+   * 默认 false，避免把没执行的工作伪装成已完成。
+   */
+  allowPartial?: boolean;
 }
 
 const CARRYOVER_KINDS: CarryoverKind[] = ['failed', 'quarantined', 'unfinished', 'manual'];
@@ -524,7 +529,7 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
     const queue = ensureWorkQueue(root);
     if (queue) {
       const queueStats = queueSummary(queue);
-      if (queueStats.remainingBatches > 0) {
+      if (queueStats.remainingBatches > 0 && !options.allowPartial) {
         return {
           ok: false,
           reason:

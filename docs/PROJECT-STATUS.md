@@ -327,3 +327,4 @@ SpotBugs 结构：
 | 2026-12-01 | `0.32.16` / T35 / `47a7102` | 新增 `src/compatibility.ts`：poi/jackson/log4j companion；授权跨线落盘后跑 `dependency:tree` 复核实际版本，不等则恢复 pom、不写步骤、返回 `companion-mismatch` | 现场 `poi-ooxml 5.4.0 + poi 3.17` 被拦且 pom 哈希恢复；`verify:all` 187 通过 |
 | 2026-12-01 | `0.32.16` / T36 / `c3872f3` | 新增 `src/sampleDiff.ts`：每族最多 3 条真实样本写 `sample-diff/<family>.json`；授权 CLI/面板摘要展示样本，`applyAuthorization` 记录 `sampleDiffAckAt`；执行批次继承 `maxBatch` | `verify:authorization` 新增样本生成/落盘断言；`verify:panel` 全 true；`verify:all` 187 通过 |
 | 2026-12-01 | `0.32.16` / T38 部分 / `4f280bb` | `next` 检测“DM 已授权但旧计划仍 skipped”，优先返回 `action=plan` 与 `upgrade plan --rebase --replace`，不再直接进队列或收尾 | 临时现场 19 项 DM 正确转 plan；`verify:all` 187 通过 |
+| 2026-12-01 | `0.32.16` / 试点验收 | `finalize` 新增 `allowPartial`：队列未清空默认拒绝，显式开启才允许写 `blocked` 终态并消费授权；干净 sms 实跑 serial-version 46 项成功、unicode-case 11 项判定误报失败，POI 回退 3.17 | serial 批复扫 46→0、构建成功；终态 `blocked`、`runClosed=true`、授权 `consumed`；`verify:all` 187 通过 |

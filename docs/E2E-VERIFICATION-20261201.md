@@ -82,3 +82,22 @@ node -e "require('./out/finalize.js').finalizeRun('$w',{eligibleRemaining:0})"
 - 终态是 `blocked`，原因不是授权死锁，而是：跨线 companion 不兼容、175 静态项未实际修、`manual 398` 超阈值。授权只消除“决策停点”，不替代“把活干完”。
 - 计划仍是“逐包升级”，未把 companion（如 `poi-ooxml` 必须同步 `poi`）作为同组候选；这是后续兼容性候选策略要补的点。
 
+### 试点执行（2026-12-01，serial-version + unicode-case）
+
+按“授权链闭环 + 小规模真执行”的验收口径，在干净 sms 现场实际跑了两个静态批次，不再只做流程验证：
+
+| 批次 | 结果 | 证据 |
+| --- | --- | --- |
+| `b-static-serial-version-01`（46 项） | **成功** | 46 个 Serializable 类补 `serialVersionUID=1L`（含 `AsyncTaskConfig.MdcThreadPoolTaskExecutor` 嵌套类）；`mvn -B -DskipTests package` BUILD SUCCESS；复扫 `SE_NO_SERIALVERSIONID` 46 → 0 |
+| `b-static-unicode-case-01`（11 项） | **失败（判定误报）** | 改为 `Locale.ROOT` 大小写比较后构建成功，但复扫 `IMPROPER_UNICODE` 仍 11 处；已回退，不计入自动修复 |
+
+POI 处置：按推荐永久排除该跨线，`pom.xml` 的 `poi.version` 从 5.4.0 回退 3.17，构建恢复成功；`poi-ooxml 5.4.0 + poi 3.17` 不再进入执行队列。
+
+队列状态：serial 批成功后从队列移除（对应规则已清零）；unicode 批保留 `failed`；其余 7 批仍 `queued`。终态用新增的 `allowPartial` 显式收尾：`status=blocked`、`runClosed=true`、授权 `consumed`，`ready=False`。
+
+这次试点暴露的新问题：
+
+1. **批次结果没有进授权事件流**：`batch-result` 只改 `work-queue.json`，`authorization-events.jsonl` 只有 `granted`，没有 `batch-start/batch-result`（T39 未做），46 项成功无法从事件流独立审计。
+2. **终态 `fixed=0`**：`final-report.json` 的 `counts.fixed` 没有反映 46 项已清零，账本仍按旧口径统计；T38 五项账本需要补。
+3. **队列重建会丢已验证批次**：serial 批写回后因规则清零，`ensureWorkQueue` 重建时直接移除该批，历史进度只留在旧文件里；需要把批次结果沉淀为持久记录，而不是依赖队列文件本身。
+

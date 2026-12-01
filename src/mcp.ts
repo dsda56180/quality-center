@@ -527,6 +527,11 @@ const TOOLS: ToolDef[] = [
           description:
             '当前策略下还能继续修的可执行项数；必须为 0 才允许收尾。未传时插件按未落盘计划项推导，不会把 pending 计划当成已完成。'
         },
+        allowPartial: {
+          type: 'boolean',
+          description:
+            '显式允许工作队列未清空也收尾：只用于 report-and-finish 下把剩余批次如实记为 blocked，并消费授权；默认 false 会拒绝。'
+        },
         risks: {
           type: 'array',
           description:
@@ -1349,7 +1354,8 @@ async function callTool(name: string, params: Record<string, unknown>): Promise<
         carryover: params.carryover as CarryoverItem[] | undefined,
         risks: params.risks as RiskItem[] | undefined,
         eligibleRemaining:
-          typeof params.eligibleRemaining === 'number' ? Number(params.eligibleRemaining) : undefined
+          typeof params.eligibleRemaining === 'number' ? Number(params.eligibleRemaining) : undefined,
+        allowPartial: params.allowPartial === true
       });
       return asText(result, !result.ok);
     }
