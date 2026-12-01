@@ -33,7 +33,7 @@
 | 主分支 | `main` | `git branch --show-current` |
 | 代码最新提交 | `701fb3a`（T49/T50 范围覆盖） | `git log` |
 | 远端 | `https://github.com/dsda56180/quality-center.git` | `git remote -v` |
-| 验证 | `npm run verify:all` 全绿；`verify:upgrade` 200 通过 0 失败 | 2026-12-01 收尾记录 |
+| 验证 | `npm run verify:all` 全绿；`verify:upgrade` 201 通过 0 失败 | 2026-12-01 收尾记录 |
 | 本机安装 | 待复核（上一轮记录为 `0.31.1`） | 安装日志 |
 | 发版产物 | 本轮未重新打包；历史产物见仓库根目录 | 仓库根目录 |
 
@@ -347,4 +347,5 @@ SpotBugs 结构：
 | 2026-12-01 | `0.32.16` / T41+T42+T45 / `9398433` | 候选 `toSource/versionStatus`；仓库缓存 24h TTL、`--refresh-repo`；`doctor repos` 输出可达性/新鲜度/不可用清单 | r4 缓存 48 条、二次 plan 0 秒；`doctor repos --json` 退出 1；`verify:upgrade` 197 通过 |
 | 2026-12-01 | `0.32.16` / T46 / r5 | 干净 sms 宽授权严格复测；23 依赖 + 46 静态；`package` 构建；strict finalize 无 `allowPartial` | `status=completed`、`eligibleRemaining=0`、授权 `consumed`、批次全 0 |
 | 2026-12-01 | `0.32.16` / T47 | `mavenResolver.ts`：`mvn dependency:get` 探测版本，继承 settings 镜像/认证，`--offline-repo`；结果缓存 | `--resolver maven` 下无 curl；guava 33.7.2 判 missing、commons-lang3 3.18.0 exists；`verify:upgrade` 198 通过 |
-| 2026-12-01 | `0.32.16` / T49+T50 | `scopeCoverage` 以授权为准，新增授权级别与可执行/待授权/人工拆分；授权摘要展示静态族/DM/跨线覆盖 | r5 只读重算 static 1/12、可执行 0、待授权 143、人工 151；`verify:upgrade` 200 通过 |
+| 2026-12-01 | `0.32.16` / T49+T50 | `scopeCoverage` 以授权为准，新增授权级别与可执行/待授权/人工拆分；授权摘要展示静态族/DM/跨线覆盖 | r5 只读重算 static 1/12、可执行 0、待授权 143、人工 151；`verify:upgrade` 201 通过 |
+

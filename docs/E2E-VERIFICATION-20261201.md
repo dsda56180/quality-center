@@ -236,6 +236,7 @@ POI 处置：按推荐永久排除该跨线，`pom.xml` 的 `poi.version` 从 5.
 | 新口径 | `authorization.scopes` 为唯一范围来源；只有 `executableOpen>0` 才要求阶段或阻断；未授权项记 `awaiting-authorization`；code 87 项记 `manual` |
 | r5 重算 | upgrade partial / 可执行 0 / 待授权 44；static partial 1/12 / 可执行 0 / 待授权 143 / 人工 151；code manual 87；secrets blocked 8 |
 | 终态 | 仍 `completed` + `conditional`，但报告明确 `completed` 只代表本轮收尾，不代表全范围或发布就绪 |
-| 断言 | 新增“范围覆盖以 authorization.scopes 为准”和“授权摘要暴露部分覆盖”两项；`verify:upgrade` 200 通过 0 失败 |
+| 断言 | 新增“范围覆盖以 authorization.scopes 为准”“授权摘要暴露部分覆盖”“已授权静态项未进阶段仍 not-run”三项；`verify:upgrade` 201 通过 0 失败 |
 
 结论：r5 的 `eligibleRemaining=0` 仍是授权内 upgrade + `serial-version` 的真实结果；报告不再把 `completed` 暗示成全范围或发布就绪，也不再把这些项整段误报成 `not-run`。
+
