@@ -315,3 +315,4 @@ SpotBugs 结构：
 | 2026-11-30 | `0.31.3` / T21 / `68f6ae2` | `completion` 账本逐项求和、`counts` 同源、计划分母排除阻断项、`consolidation` 纳入范围覆盖 | `verify:upgrade` 新增账本/计数/范围对账，164 通过 |
 | 2026-11-30 | `0.32.0` / 批次 4 / `368f05c` | T17 计划 `counts` 与进度分母、T15 `stale/drift` 差异摘要、T16 `upgrade plan --rebase` 与 MCP、T14 `active/superseded` 生命周期、T18 扫描复用原因可见 | `verify:upgrade` 180 通过 0 失败；`verify:panel` 全 true；`verify:all` 全绿；真实项目复扫未做 |
 | 2026-11-30 | `0.31.4` / T23 / `3ea994e` | 全量扫描也检查 compile 新鲜度；Trivy 结果返回 `cveEvidenceValid=false` 与 `freshnessWarning` | 新增 `verify:freshness` 6 项断言；`verify:all` 全绿 |
+| 2026-12-01 | 设计（批次 6，未实现） | 定稿“一次到底授权模型” QCAuthorization v1：`authorization.json`、人类一次性授权、写穿现有策略/族/风险文件、四态账本（eligible/awaiting/manual/blocked）、`terminalPolicy=report-and-finish`；批次 6 任务 T24–T33 立项并整批登记给本会话（代码未开工） | 无代码改动；依据 0.32.13 干净 sms E2E（8/9 落盘后停在 cross-line，finalize 190 可执行/431 人工/8 密钥） |

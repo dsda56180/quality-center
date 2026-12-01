@@ -1,7 +1,7 @@
 # Quality Center 最终修复方案
 
-> 状态：批次 1–4 已落地（0.29.0–0.32.0）；批次 5（T19–T23）已在 0.31.2–0.31.4 收口；批次 4（T14–T18）在 0.32.0 交付
-> 适用范围：插件修复主流程、风险披露、发布就绪度、静态缺陷治理、计划与扫描的输入一致性
+> 状态：批次 1–4 已落地（0.29.0–0.32.0）；批次 5（T19–T23）已在 0.31.2–0.31.4 收口；批次 4（T14–T18）在 0.32.0 交付；批次 6（T24–T33，一次到底授权模型）设计定稿，代码未开工
+> 适用范围：插件修复主流程、风险披露、发布就绪度、静态缺陷治理、计划与扫描的输入一致性、一次性授权与终态策略
 > 基准版本：0.31.0 / `eef71af`
 > 关联现状：`docs/PROJECT-STATUS.md`
 > 归档规则：后续所有方案调整、任务变更、决策变更都在文末“变更记录”追加，不覆盖历史版本。
@@ -640,3 +640,47 @@
 
 - 不引入 100 分制评分；发布结论仍是 `blocked/conditional/ready` 三级加阻断/条件清单。
 - 不做后台自动替用户发消息驱动 AI；T19 只保证“不新建 run、不要求用户重新描述任务”，继续动作仍由面板/用户触发一次。
+
+## 16. 批次 6：一次到底授权模型（0.33.0，设计定稿）
+
+**立项依据**（`docs/E2E-VERIFICATION-20261201.md`，0.32.13 干净 sms 实测）：
+
+- 默认策略在基线构建就卡在 `WxControllerTest` 的 `ApplicationContext`（外部 Kafka/Redis/DB），必须事前决定 `runTests=false`；
+- 落盘 framework 3 项 + independent 5 项后 `next=needs-confirm`：`8/9 可执行（20 阻塞 / 1 需跨版本确认）`；
+- `finalize` 仍报 `eligibleRemaining=190 / manual=431 / blocked=28`：8 处密钥、19 项 DM 未授权、1 项跨线、7+ 静态规则族；
+- 结构性问题：cross-line 被算进 `eligible`，但 prompt 禁止 AI 写 cross-line，导致有跨线候选的项目永远不能合法收尾。
+
+**设计**：`docs/AUTHORIZATION-MODEL.md`（QCAuthorization v1）。核心是“人授权一次、AI 跑到终态”：新增 `.quality-center/authorization.json`，授权时写穿现有 `upgrade-policy`/`release-policy`/`rule-family-decisions`/`accepted-risks`，运行期门禁仍读原文件；cross-line 按 `packageName + to` 精确放行；账本增加 `awaiting-authorization` 四态；`terminalPolicy=report-and-finish` 时未授权项转终态报告而不是对话回合。无授权文件时行为与 0.32.13 完全一致。
+
+**批次 6 任务（T24–T33）**
+
+| ID | 任务 | 独占文件 | 依赖 | 优先级 |
+| --- | --- | --- | --- | --- |
+| T24 | 授权 schema、读写与校验 | `src/authorization.ts`、`scripts/check-authorization.cjs` | — | P0 |
+| T25 | 人类授权入口、写穿与 proposal；收口 MCP 扩权入口（DM/族） | `src/authorize.ts`、`src/cli.ts`、`src/mcp.ts`（只读+门禁）、`src/panel/*` | T24 | P0 |
+| T26 | 升级门禁接线（cross-line/DM/失效） | `src/upgradePlanFile.ts`、`src/cli.ts`、`src/mcp.ts` | T24/T25 | P0 |
+| T27 | 四态账本与 next/finalize | `src/finalize.ts`、`src/nextAction.ts`、`src/status.ts`、`src/agentPrompt.ts` | T24 | P0 |
+| T28 | 终态策略、密钥与人工阈值 | `src/finalize.ts`、`src/releasePolicy.ts`、`src/panel/html.ts` | T27 | P0 |
+| T29 | 静态规则族批量授权 | `src/ruleFamilyState.ts`、`src/agentPrompt.ts`、`src/panel/*` | T25 | P1 |
+| T30 | 构建失败分类（环境/代码） | `src/agentOps.ts`、`src/nextAction.ts` | —（可与 T24 并行） | P1 |
+| T31 | 审计、面板与提示词 | `src/upgradeEvents.ts`、`src/panel/*`、`src/agentPrompt.ts`、`README.md` | T26/T27 | P1 |
+| T32 | 端到端验收（干净 sms + 小 fixture） | `scripts/verify-authorization.mjs`、干净 sms 工作空间 | 全部 | P0 |
+| T33 | 兼容优先候选策略（可后置） | `src/upgradePlanFile.ts` | T26 | P2 |
+
+**分轨建议**
+
+- A 轨（核心）：T24 → T25 → T26 → T27 → T28；独占 `authorization.ts`、`authorize.ts`、`finalize.ts`、`nextAction.ts`。
+- B 轨（静态）：T29；等 T25 后启动，独占 `ruleFamilyState.ts`。
+- C 轨（失败分类）：T30；可与 A 轨并行，独占 `agentOps.ts`。
+- D 轨（审计/面板/文案）：T31；等 T26/T27 合并后启动。
+- T32 最后统一验收；T33 视 cross-line 授权量决定是否做。
+
+**归属登记（一次标全，生效优先于后续口头分配）**
+
+| 范围 | 归属 | 状态 | 依据 |
+| --- | --- | --- | --- |
+| 设计与文档（本节 + `AUTHORIZATION-MODEL.md`） | 本会话（S1） | 已完成（2026-12-01，待提交） | 用户指示“分析设计方案、更新文档并生成任务清单” |
+| 实现 T24–T33 | 本会话（S1） | 已整批登记，**代码未开工** | 按“一阶段一整批登记”规则，防止其它执行体抢占；开工前需先在本节把状态改为“进行中” |
+| 验收/复核 | 其它执行体 | 只读 | 未开工前不得写上述独占文件 |
+
+> 与 0.32.x 的兼容：没有 `authorization.json` 时 `terminalPolicy` 按 `stop-at-gates`，`next`/`finalize` 行为不变；旧报告缺 `awaitingAuthorization` 时面板显示“未评估”。
