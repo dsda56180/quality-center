@@ -11,6 +11,7 @@ import { readScanBaseline } from './scanDigest';
 import { patchRun, readRunState } from './runState';
 import type { Issue } from './model';
 import {
+  RULE_FAMILY_TABLE,
   buildRuleFamilies,
   buildRuleFamilyBacklog,
   type RuleFamilySummary
@@ -26,7 +27,7 @@ import {
 } from './authorization';
 import { readReleasePolicy, type ReleasePolicy } from './releasePolicy';
 import { countPlanDmAwaiting, selectUnavailableFixes } from './planAccounting';
-import { appendAuthorizationEvent, ensureWorkQueue, queueSummary, readWorkQueue, verifiedBatchItemCount } from './workQueue';
+import { appendAuthorizationEvent, ensureWorkQueue, queueSummary, readBatchResults, readWorkQueue, verifiedBatchItemCount } from './workQueue';
 
 export type RiskLevel = 'P0' | 'P1' | 'P2';
 export type RiskAcceptanceStatus = 'pending' | 'accepted' | 'rejected';
@@ -176,10 +177,27 @@ export interface FinalizeResult {
   scopeCoverage?: {
     scope: string;
     label: string;
+    /** 范围级授权：all/upgrade/static 等是否在清单里 */
     authorized: boolean;
+    /** full=范围与执行清单完整；partial=只授权了部分规则族/DM；scope-only=只有范围没有执行清单 */
+    authorizationLevel: 'full' | 'partial' | 'scope-only' | 'none';
+    authorizedFamilies?: number;
+    totalFamilies?: number;
     phaseEntered: boolean;
+    /** 当前授权下仍可自动执行、但尚未处理的项 */
+    executableOpen: number;
+    /** 未进授权清单、只能等下一轮授权的项 */
+    awaitingCount: number;
+    /** 需要人工判断或已拒绝的项 */
+    manualCount: number;
     openCount: number;
-    status: 'covered' | 'not-run' | 'manual' | 'blocked';
+    status:
+      | 'covered'
+      | 'not-run'
+      | 'in-progress'
+      | 'awaiting-authorization'
+      | 'manual'
+      | 'blocked';
   }[];
   releasePolicy?: ReleasePolicy;
   risks?: RiskItem[];
@@ -556,11 +574,15 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
         `最新变更 ${new Date(latestChange).toISOString()}）：先完成改动，再 quality_scan 复扫，最后 quality_finalize。`
     };
   }
-  const scopes = state?.scopes ?? [];
+  const authNow = loadAuthorization(root);
+  const scopes = authNow.value?.scopes?.length
+    ? authNow.value.scopes
+    : state?.scopes?.length
+      ? state.scopes
+      : [];
   // 授权是预算，队列是执行。active 授权下队列没清空，不允许用 finalize 把“没干”记成“终态”。
   let queueNow: ReturnType<typeof ensureWorkQueue>;
   let appliedPackageNames = new Set<string>();
-  const authNow = loadAuthorization(root);
   if (authNow.exists && isAuthorizationActive(authNow)) {
     const queue = ensureWorkQueue(root);
     queueNow = queue;
@@ -576,7 +598,6 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
       }
     }
   }
-  const wantsStatic = scopes.includes('all') || scopes.includes('static');
   const staticCount = Math.max(
     0,
     Number(current.bySource.spotbugs ?? 0) +
@@ -584,14 +605,8 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
       Number(current.bySource.astgrep ?? 0) -
       informational
   );
-  if (wantsStatic && staticCount > 0 && !(state?.declaredPhases ?? []).includes('static_fix')) {
-    return {
-      ok: false,
-      reason:
-        `本次授权范围包含静态缺陷，但运行中没有进入 static_fix 阶段：SpotBugs/qcsec/astgrep 共 ${staticCount} 条仍未处理。` +
-        '先调用 quality_phase(static_fix)，按批给出文件:行 + diff + 风险，完成或明确隔离后再 quality_finalize。'
-    };
-  }
+  // 静态硬门禁不再用“静态项总数 > 0”一刀切：未授权的静态项属于 awaiting，
+  // 不能因为它们存在就要求进入 static_fix。真正的门禁看 scopeCoverage.executableOpen。
   const baselineDigest = readScanBaseline(root);
   const baseline = baselineDigest
     ? {
@@ -828,44 +843,90 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
   // 账本口径：计划可执行 + 未决定规则族 + AI 额外声明的可执行项；三者相加与最终分母一致
   const eligibleRemaining = ledgerEligible + declaredExcess;
   const releasePolicy = readReleasePolicy(root);
-  const authorizedScopes = state?.scopes?.length ? state.scopes : ['all'];
+  const authorizedScopes = scopes.length ? scopes : ['all'];
   const expandedScopes = authorizedScopes.includes('all')
     ? ['upgrade', 'consolidation', 'code', 'secrets', 'static']
     : authorizedScopes.filter((scope) => scope !== 'all');
-  const scopeCoverage = expandedScopes.map((scope) => {
-    const openCount =
-      scope === 'upgrade'
-        ? planPending > 0
-          ? planPending
-          : Number(current.bySource.trivy ?? 0)
-        : scope === 'code'
-          ? Number(current.bySource.checkstyle ?? 0)
-          : scope === 'consolidation'
-            ? consolidationCount
-            : scope === 'secrets'
-              ? Number(current.bySource.gitleaks ?? 0)
-              : staticCount;
-    const phaseEntered =
-      scope === 'upgrade'
-        ? Boolean(plan)
-        : scope === 'code'
-          ? (state?.declaredPhases ?? []).includes('fix')
-          : scope === 'static'
-            ? (state?.declaredPhases ?? []).includes('static_fix')
-            : true;
+  const staticTableFamilies = RULE_FAMILY_TABLE.length;
+  const staticAcceptedFamilies = authValue?.static?.families.accepted.length ?? 0;
+  const staticPhaseRecorded =
+    (state?.declaredPhases ?? []).includes('static_fix') ||
+    readBatchResults(root).some((record) => record.kind === 'static' && record.status === 'verified');
+  const hasScope = (scope: string): boolean =>
+    authorizedScopes.includes('all') || authorizedScopes.includes(scope);
+  const scopeLevel = (scope: string): 'full' | 'partial' | 'scope-only' | 'none' => {
+    if (!authValue || !hasScope(scope)) {
+      return 'none';
+    }
+    if (scope === 'static') {
+      if (staticAcceptedFamilies === 0) {
+        return 'scope-only';
+      }
+      return staticAcceptedFamilies >= staticTableFamilies ? 'full' : 'partial';
+    }
+    if (scope === 'upgrade') {
+      return crossLineAwaiting === 0 && planAwaitingDm === 0 && policyAwaiting === 0
+        ? 'full'
+        : 'partial';
+    }
+    return 'scope-only';
+  };
+  const scopeCoverage: NonNullable<FinalizeResult['scopeCoverage']> = expandedScopes.map((scope) => {
+    let executableOpen = 0;
+    let awaitingCount = 0;
+    let manualCount = 0;
+    let openCount = 0;
+    let phaseEntered = true;
+    if (scope === 'upgrade') {
+      executableOpen = planPending + policyEligible;
+      awaitingCount = crossLineAwaiting + planAwaitingDm + policyAwaiting;
+      openCount = executableOpen + awaitingCount;
+      phaseEntered = Boolean(plan);
+    } else if (scope === 'static') {
+      executableOpen = familyEligible;
+      awaitingCount = familyAwaiting;
+      // 手工项 = 静态总开项 - 授权可执行 - 待授权，避免把 backlog 与族人工重复相加
+      manualCount = Math.max(0, staticCount - executableOpen - awaitingCount);
+      openCount = staticCount;
+      phaseEntered = staticPhaseRecorded;
+    } else if (scope === 'code') {
+      manualCount = Number(current.bySource.checkstyle ?? 0);
+      openCount = manualCount;
+      phaseEntered = (state?.declaredPhases ?? []).includes('fix');
+    } else if (scope === 'consolidation') {
+      manualCount = consolidationCount;
+      openCount = consolidationCount;
+    } else if (scope === 'secrets') {
+      manualCount = Number(current.bySource.gitleaks ?? 0);
+      openCount = manualCount;
+    }
+    const level = scopeLevel(scope);
     const status: NonNullable<FinalizeResult['scopeCoverage']>[number]['status'] =
       openCount === 0
         ? 'covered'
         : scope === 'secrets'
           ? 'blocked'
-          : phaseEntered
-            ? 'manual'
-            : 'not-run';
+          : executableOpen > 0
+            ? phaseEntered
+              ? 'in-progress'
+              : 'not-run'
+            : awaitingCount > 0
+              ? 'awaiting-authorization'
+              : manualCount > 0
+                ? 'manual'
+                : 'manual';
     return {
       scope,
       label: SCOPE_LABEL[scope] ?? scope,
-      authorized: true,
+      authorized: level !== 'none',
+      authorizationLevel: level,
+      ...(scope === 'static'
+        ? { authorizedFamilies: staticAcceptedFamilies, totalFamilies: staticTableFamilies }
+        : {}),
       phaseEntered,
+      executableOpen,
+      awaitingCount,
+      manualCount,
       openCount,
       status
     };
@@ -1068,8 +1129,18 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
     );
   }
   for (const scope of scopeCoverage) {
-    if (scope.openCount > 0 && scope.status === 'not-run') {
-      readiness.conditions.push(`授权范围「${scope.label}」尚未进入阶段，仍有 ${scope.openCount} 项未覆盖`);
+    if (scope.executableOpen > 0 && (scope.status === 'not-run' || scope.status === 'in-progress')) {
+      readiness.conditions.push(
+        `授权范围「${scope.label}」仍有 ${scope.executableOpen} 项可执行未完成${scope.phaseEntered ? '' : '，且未进入执行阶段'}`
+      );
+    }
+    if (scope.authorizationLevel === 'partial' && scope.openCount > 0) {
+      readiness.conditions.push(
+        `授权范围「${scope.label}」只覆盖部分执行清单` +
+          (scope.scope === 'static' && scope.totalFamilies !== undefined
+            ? `（规则族 ${scope.authorizedFamilies ?? 0}/${scope.totalFamilies}）`
+            : `（${scope.awaitingCount} 项待授权）`)
+      );
     }
   }
   if (testState !== 'executed') {
@@ -1116,8 +1187,8 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
     readiness.nextActions.push('静态/安全项按来源和严重度分批处理；本轮不再自动改的，登记为人工条件');
   }
   for (const scope of scopeCoverage) {
-    if (scope.openCount > 0 && scope.status === 'not-run') {
-      readiness.nextActions.push(`先进入「${scope.label}」阶段处理 ${scope.openCount} 项，或在范围决策里明确排除`);
+    if (scope.executableOpen > 0 && (scope.status === 'not-run' || scope.status === 'in-progress')) {
+      readiness.nextActions.push(`先完成「${scope.label}」阶段剩余 ${scope.executableOpen} 项，或在范围决策里明确排除`);
     }
   }
   if (readiness.level === 'ready') {
@@ -1302,16 +1373,33 @@ function renderMarkdown(result: FinalizeResult): string {
   }
   if (result.scopeCoverage && result.scopeCoverage.length > 0) {
     lines.push('## 授权范围覆盖', '');
-    lines.push('| 范围 | 已进阶段 | 未处理 | 状态 |', '| --- | --- | ---: | --- |');
+    lines.push(
+      '| 范围 | 授权级别 | 授权族 | 已进阶段 | 可执行未完成 | 待授权 | 人工 | 未处理 | 状态 |',
+      '| --- | --- | --- | --- | ---: | ---: | ---: | ---: | --- |'
+    );
+    const levelLabel: Record<string, string> = {
+      full: '完整',
+      partial: '部分',
+      'scope-only': '仅范围',
+      none: '未授权'
+    };
+    const statusLabel: Record<string, string> = {
+      covered: '已覆盖',
+      'not-run': '未进入阶段',
+      'in-progress': '执行中',
+      'awaiting-authorization': '待授权',
+      manual: '人工/未完成',
+      blocked: '阻断'
+    };
     for (const scope of result.scopeCoverage) {
-      const statusLabel: Record<string, string> = {
-        covered: '已覆盖',
-        'not-run': '未进入阶段',
-        manual: '人工/未完成',
-        blocked: '阻断'
-      };
       lines.push(
-        `| ${scope.label} | ${scope.phaseEntered ? '是' : '否'} | ${scope.openCount} | ${statusLabel[scope.status] ?? scope.status} |`
+        `| ${scope.label} | ${levelLabel[scope.authorizationLevel] ?? scope.authorizationLevel} | ${
+          scope.scope === 'static' && scope.totalFamilies !== undefined
+            ? `${scope.authorizedFamilies ?? 0}/${scope.totalFamilies}`
+            : '-'
+        } | ${scope.phaseEntered ? '是' : '否'} | ${scope.executableOpen} | ${scope.awaitingCount} | ${
+          scope.manualCount
+        } | ${scope.openCount} | ${statusLabel[scope.status] ?? scope.status} |`
       );
     }
     lines.push('');

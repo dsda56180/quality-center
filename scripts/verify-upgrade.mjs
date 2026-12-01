@@ -22,6 +22,9 @@ const require = createRequire(import.meta.url);
 const availability = require('../out/repoAvailability.js');
 const accounting = require('../out/planAccounting.js');
 const mavenResolver = require('../out/mavenResolver.js');
+const authApi = require('../out/authorization.js');
+const authorizeApi = require('../out/authorize.js');
+const finalizeApi = require('../out/finalize.js');
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CLI = path.join(ROOT, 'out', 'cli.js');
 
@@ -963,6 +966,83 @@ async function main() {
       String(manualBlocked.readiness?.conditions ?? '').includes('超过发布策略阈值'),
     JSON.stringify(manualBlocked.readiness)
   );
+  // 范围覆盖必须读授权，而不是可能为空的 run-state.scopes；未授权族是 awaiting，不是 not-run
+  const coverageDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qc-scope-coverage-'));
+  fs.mkdirSync(path.join(coverageDir, '.quality-center'), { recursive: true });
+  fs.writeFileSync(
+    path.join(coverageDir, '.quality-center', 'issues.json'),
+    JSON.stringify({
+      generatedAt: new Date().toISOString(),
+      issues: [
+        { source: 'spotbugs', severity: 'medium', rule: 'SE_NO_SERIALVERSIONID', message: 'serialVersionUID', file: 'A.java', line: 1 },
+        { source: 'spotbugs', severity: 'medium', rule: 'SE_NO_SERIALVERSIONID', message: 'serialVersionUID', file: 'B.java', line: 1 },
+        { source: 'checkstyle', severity: 'low', rule: 'UnusedImports', message: 'unused', file: 'C.java', line: 1 },
+        { source: 'gitleaks', severity: 'high', rule: 'generic-api-key', message: 'secret', file: 'application.yml', line: 1 }
+      ],
+      summary: { total: 4, spotbugs: 2, checkstyle: 1, gitleaks: 1, medium: 2, low: 1, high: 1 }
+    }, null, 2),
+    'utf8'
+  );
+  fs.writeFileSync(
+    path.join(coverageDir, '.quality-center', 'build-result.json'),
+    JSON.stringify({ ok: true, at: new Date().toISOString(), tests: { state: 'skipped', total: 0, failures: 0, errors: 0, skipped: 1 } }, null, 2),
+    'utf8'
+  );
+  const nowIso = new Date().toISOString();
+  const coverageAuth = {
+    schemaVersion: '1',
+    authorizationId: 'auth-scope-coverage',
+    status: 'active',
+    grantedAt: nowIso,
+    grantedBy: 'verify',
+    expiresAt: new Date(Date.now() + 2 * 24 * 3600 * 1000).toISOString(),
+    runId: null,
+    oneRunOnly: false,
+    terminalPolicy: 'report-and-finish',
+    scopes: ['all'],
+    upgrade: {
+      runTests: false,
+      buildGate: 'package',
+      crossLine: { mode: 'allow-list', packages: [] },
+      dependencyManagement: { mode: 'allow-list', packages: [] }
+    },
+    static: {
+      families: { accepted: ['unicode-case'], rejected: [], manual: [] },
+      maxBatch: 50,
+      sampleDiffRequired: false
+    },
+    release: { maxManualItems: 500, requireTests: false },
+    secrets: { mode: 'report-only', rotationConfirmedBy: 'verify', rotationConfirmedAt: nowIso },
+    risks: { accepted: [] },
+    binding: { policyFingerprint: authApi.policyFingerprint(coverageDir) }
+  };
+  fs.writeFileSync(
+    path.join(coverageDir, '.quality-center', 'authorization.json'),
+    JSON.stringify(coverageAuth, null, 2),
+    'utf8'
+  );
+  const coverageResult = finalizeApi.finalizeRun(coverageDir, {});
+  const coverageSummary = authorizeApi.authorizationSummary(coverageAuth);
+  const staticScope = (coverageResult.scopeCoverage ?? []).find((item) => item.scope === 'static');
+  check(
+    '授权摘要暴露部分覆盖，不把 all 当成全族全 DM',
+    coverageSummary.includes('范围覆盖：静态族 1/') &&
+      coverageSummary.includes('dependencyManagement 0 个') &&
+      coverageSummary.includes('未列项终态记待授权'),
+    coverageSummary
+  );
+  check(
+    '范围覆盖以 authorization.scopes 为准：未授权族记 awaiting，不误判 not-run',
+    coverageResult.status === 'completed' &&
+      staticScope?.authorizationLevel === 'partial' &&
+      staticScope?.authorizedFamilies === 1 &&
+      staticScope?.executableOpen === 0 &&
+      staticScope?.awaitingCount === 2 &&
+      staticScope?.status === 'awaiting-authorization',
+    JSON.stringify({ status: coverageResult.status, static: staticScope, readiness: coverageResult.readiness })
+  );
+
+  fs.rmSync(coverageDir, { recursive: true, force: true });
   fs.rmSync(familyDir, { recursive: true, force: true });
   fs.rmSync(policyDir, { recursive: true, force: true });
   fs.rmSync(manualPolicyDir, { recursive: true, force: true });
@@ -1657,4 +1737,6 @@ main().catch((error) => {
   console.error(error);
   process.exitCode = 2;
 });
+
+
 

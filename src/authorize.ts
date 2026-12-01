@@ -23,6 +23,7 @@ import { buildSampleDiffs, sampleDiffMarkdown, writeSampleDiffFiles, type Family
 import { defaultPolicyDocument } from './upgradePolicy';
 import { readReleasePolicy } from './releasePolicy';
 import { applyRuleFamilyDecision } from './ruleFamilyState';
+import { RULE_FAMILY_TABLE } from './ruleFamilies';
 
 const EVENTS_REL = path.join('.quality-center', 'authorization-events.jsonl');
 const RISK_AUDIT_REL = path.join('.quality-center', 'risk-audit.jsonl');
@@ -462,6 +463,9 @@ export function authorizationSummary(value: AuthorizationV1, samples: FamilySamp
   const lines = [
     `授权 ${value.authorizationId}（${value.grantedBy}，到期 ${value.expiresAt}）`,
     `终态策略：${value.terminalPolicy}；范围：${value.scopes.join(', ')}`,
+    `范围覆盖：静态族 ${value.static?.families.accepted.length ?? 0}/${RULE_FAMILY_TABLE.length}；` +
+      `dependencyManagement ${value.upgrade.dependencyManagement.packages.length} 个；` +
+      `跨大版本 ${value.upgrade.crossLine.packages.length} 个（未列项终态记待授权，不会自动执行）`,
     `跨大版本：${crossLine}`,
     `dependencyManagement：${dm}`,
     `规则族：${families}`,
