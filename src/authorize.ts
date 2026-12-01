@@ -17,6 +17,7 @@ import {
   validateAuthorization,
   writeAuthorization
 } from './authorization';
+import { ensureRun, readRunState } from './runState';
 import { defaultPolicyDocument } from './upgradePolicy';
 import { readReleasePolicy } from './releasePolicy';
 import { applyRuleFamilyDecision } from './ruleFamilyState';
@@ -318,6 +319,16 @@ export function applyAuthorization(root: string, raw: unknown, options: { now?: 
     return { ok: false, errors: preview.errors, warnings: preview.warnings, writtenFiles: [] };
   }
   const value = preview.value;
+  // 一授权一 run：先做冲突预检，避免写穿一半才拒绝
+  const existingRunId = value.oneRunOnly ? readRunState(root)?.runId : undefined;
+  if (value.oneRunOnly && value.runId && existingRunId && value.runId !== existingRunId) {
+    return {
+      ok: false,
+      errors: [`授权已绑定 run ${value.runId}，当前 run 是 ${existingRunId}；一授权一 run，请重新授权`],
+      warnings: preview.warnings,
+      writtenFiles: []
+    };
+  }
   const written: string[] = [];
   try {
     upgradePolicyWrite(root, value, written);
@@ -333,8 +344,11 @@ export function applyAuthorization(root: string, raw: unknown, options: { now?: 
     };
   }
   // 写穿后再取指纹：授权只对“此刻这套策略”有效
+  // 一授权一 run：授权写入时即绑定 run，避免“授权后没落盘”导致 runId 为空、无法证明归属
+  const runId = value.runId ?? (value.oneRunOnly ? ensureRun(root, { kind: 'cli', tool: 'authorize' }).runId : null);
   const stamped: AuthorizationV1 = {
     ...value,
+    runId,
     binding: { ...value.binding, policyFingerprint: policyFingerprint(root) }
   };
   writeAuthorization(root, stamped);
@@ -342,6 +356,7 @@ export function applyAuthorization(root: string, raw: unknown, options: { now?: 
   appendEvent(root, {
     event: 'authorization.granted',
     authorizationId: stamped.authorizationId,
+    runId: stamped.runId,
     grantedBy: stamped.grantedBy,
     terminalPolicy: stamped.terminalPolicy,
     scopes: stamped.scopes,

@@ -287,6 +287,8 @@ assert.strictEqual(preview.ok, true, preview.errors.join('; '));
 assert.strictEqual(fs.existsSync(path.join(sprintRoot, '.quality-center', 'authorization.json')), false, '预览不得写文件');
 const applied = applyAuthorization(sprintRoot, applyDocument);
 assert.strictEqual(applied.ok, true, applied.errors.join('; '));
+const boundAuth = JSON.parse(fs.readFileSync(path.join(sprintRoot, '.quality-center', 'authorization.json'), 'utf8'));
+assert.ok(boundAuth.runId, '授权写入时必须绑定 runId，保证一授权一 run');
 
 const policy = JSON.parse(fs.readFileSync(path.join(sprintRoot, '.quality-center', 'upgrade-policy.json'), 'utf8'));
 assert.strictEqual(policy.runTests, false, '授权写穿 runTests');

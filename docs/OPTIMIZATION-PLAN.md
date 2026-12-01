@@ -1,6 +1,6 @@
 # Quality Center 最终修复方案
 
-> 状态：批次 1–4 已落地（0.29.0–0.32.0）；批次 5（T19–T23）已在 0.31.2–0.31.4 收口；批次 4（T14–T18）在 0.32.0 交付；批次 6（T24–T33，一次到底授权模型）设计定稿，代码未开工
+> 状态：批次 1–4 已落地（0.29.0–0.32.0）；批次 5（T19–T23）已在 0.31.2–0.31.4 收口；批次 4（T14–T18）在 0.32.0 交付；批次 6（T24–T33）大部分落地，复测后按 16.13 重修并新增 T34–T39
 > 适用范围：插件修复主流程、风险披露、发布就绪度、静态缺陷治理、计划与扫描的输入一致性、一次性授权与终态策略
 > 基准版本：0.31.0 / `eef71af`
 > 关联现状：`docs/PROJECT-STATUS.md`
@@ -867,6 +867,8 @@ A 落地时必须带两个修正，否则授权会被绕过或过度放大：
 - T32：干净 sms 已跑通“一次授权 → framework/independent/cross-line 自动落盘 → 终态报告并消费授权”；终态 `blocked`（跨线 companion 不兼容 + 静态项未修），授权链本身无死锁。小 fixture 未单独建，状态 **部分完成**。
 - T32 实测修复：授权首次使用时绑定 runId（`applyUpgradePlan`），已授权 DM 计入 eligible 而不是 awaiting（`finalize`）。
 - T33：`pickFixedVersion` 已保证“同线有修复优先同线”，本次补断言固化；跨线 companion（`poi-ooxml` 需同步 `poi`）仍按逐包候选，属后续增强。
+- T39（先行部分）：`authorize` 写入时即创建/绑定 `runId`，并做“已绑定其他 run”预检；`authorization.granted` 事件记录 `runId`。剩余事件类型（batch-start/batch-result）随 T34 落地。
+- 重修设计：见 16.13–16.15；T29/T32/T33 分别并入 T36/T37/T35，新增 T34–T39。
 - 现场核对：旧干净 sms 的 `eligible` 由 190 降至 189，跨版本 1 项进入 `awaiting-authorization`，死锁根因已消除。
 
 ### 16.11 分轨与归属登记
@@ -908,3 +910,128 @@ A 落地时必须带两个修正，否则授权会被绕过或过度放大：
    - 支持“仅本 run 有效”：`oneRunOnly=true`（默认），finalize 即 `consumed`；未绑定 runId 且闲置超 24h 提示、到期自动 `expired`。
    - 高敏范围（含 `secrets` 或 cross-line 包 ≥3 个）建议面板默认 24h，仍允许人改到 7 天。
 
+
+### 16.13 复测后重修设计（2026-12-01）
+
+复测对象是干净 sms 授权 run（`auth-e2e-20261201101958`）。授权链本身跑通，但终态 `blocked`，账本暴露的不是“授权死锁”，而是“授权之后没有人真正执行”。
+
+#### 16.13.1 复测暴露的问题
+
+| # | 事实 | 根因 | 影响 |
+| --- | --- | --- | --- |
+| 1 | `eligible 194 = 175 静态 + 19 DM`，`awaiting 0` | 授权只写穿了“决定”，没有把决定编译成可执行队列；AI 没逐批改代码 | 账本把“已授权但没干”与“可立即执行”混为一谈，无法驱动一次到底 |
+| 2 | 跨线 `poi-ooxml@5.4.0` 写盘后构建失败，`poi` 仍解析为 3.17 | 候选按单包生成，缺 companion 包；`compatEvidence` 只是自由文本，未验证 | 假证据可写入授权；失败发生在写盘后，只能回滚，无法事前拦截 |
+| 3 | 19 项 DM 已授权，但旧计划仍标 skipped | 授权写穿后没有自动 rebase 计划；`eligible` 里挂“需重新生成计划” | 下一步动作不明确，AI 容易漏做或重复 plan |
+| 4 | `static.sampleDiffRequired=true` 与 `maxBatch=50` 只在校验字段，运行期未消费；11 族 175 项整族 accepted | 没有样本 diff 产物，也没有按批执行/验证的状态 | 一次授权等于“整族盲批”，风险与批次不可审计 |
+| 5 | 终态 `consumed` 时 `runId` 为空 | 绑定只在真正 apply 的核心路径发生；计划已全部落盘时会被 `already-applied` 提前返回 | “一授权一 run”在“授权后未落盘/只收尾”场景没有兜底 |
+| 6 | 验收要求 `conditional`，实际 `blocked` | 跨线失败 + 静态未执行；T32 没有 ready 小夹具 | 无法区分“授权链通过”与“项目 ready”，验收口径失真 |
+
+#### 16.13.2 重修原则
+
+1. **授权是预算，不是完成。** 授权只回答“允许做什么”；是否做完由工作队列与验证证据回答。
+2. **一切可执行项必须有批次 ID。** `eligible` 不再是裸计数，而是队列中 `queued/running/verification-pending` 的求和。
+3. **跨线以“捆绑 + 实证”为单位。** 单包升级不算候选；companion 未同步、`dependency:tree` 未验证，授权就不该写入。
+4. **静态批量先看样本。** 样本 diff 在授权阶段生成并留痕；执行按 `maxBatch` 分批，失败回滚该批，不无限重试。
+5. **计划跟不上授权就自动 rebase。** 授权写穿后计划必须重建，`next` 直接给 `execute-batch` 或 `replan`，不返回“有 eligible 但不知做什么”。
+
+#### 16.13.3 工作队列（T34）
+
+新增 `.quality-center/work-queue.json`：
+
+```json
+{
+  "schemaVersion": "1",
+  "authorizationId": "auth-…",
+  "runId": "run-…",
+  "batches": [
+    {
+      "batchId": "b-static-expose-internal-01",
+      "kind": "static",
+      "family": "expose-internal",
+      "itemIds": ["s-1", "s-2"],
+      "size": 2,
+      "sampleDiffId": "sample-expose-internal",
+      "status": "queued"
+    }
+  ],
+  "items": [
+    {
+      "id": "s-1",
+      "kind": "static",
+      "file": "src/main/java/…",
+      "line": 42,
+      "status": "queued",
+      "attempts": 0,
+      "evidence": []
+    }
+  ]
+}
+```
+
+- `items.status`：`queued → running → fixed → verified`，失败进 `failed`，人工不处理进 `skipped`；只有 `verified` 从账本扣除。
+- `next` 返回 `action=execute-batch`，带 `batchId`、样本、文件清单与验证命令；队列空才允许 `finalize`。
+- AI 每批完成后写 `batch-result.json`（改动文件、构建结果、定向复扫结果）；插件只认证据，不认口头“修好了”。
+- 升级项同样进队列：`framework/independent/cross-line` 组各成批，DM 授权后由 rebase 生成候选再入队。
+
+#### 16.13.4 跨线兼容包与证据门禁（T35）
+
+- **companion 规则**：`poi-ooxml` 必须同步 `poi`、`poi-ooxml-lite`；`jackson-databind` 同步 `core/annotations`；`spring-boot-starter-*` 走 BOM 同版；规则表放 `src/compatibility.ts`，未知 companion 一律拒绝。
+- **候选变 bundle**：计划里一个 cross-line 项包含多条 pom 改动，整组原子落盘；任一条解析失败整组回滚，不允许“升一半”。
+- **实证产物**：新增 `quality upgrade compat --plan <id> --package <g:a>`，在隔离副本/worktree 内落盘该 bundle，执行 `mvn dependency:tree -Dincludes=<g:a>` 与 `mvn -DskipTests package`，写 `upgrade/<plan>/compat/<pkg>.json`：`basePomSha`、`resolvedVersions`、`treeSha`、`buildOk`、`logRef`、`generatedAt`、`toolVersion`。
+- **授权 schema v2**：`crossLine.packages[]` 必填 `evidenceId` 与 `evidenceSha256`；`compatEvidence` 自由文本降级为备注，不再作为放行依据。缺失/失败/哈希不符在 `authorize` 预检即拒绝。
+- **apply 复核**：写入后立刻校验实际解析版本等于 bundle 目标；不等就回滚该组并转 `awaiting`，不进入构建阶段。
+- 这样本次 `poi 3.17` 的缺口会在授权前或落盘时被拦住，而不是构建 26 秒后才发现。
+
+#### 16.13.5 静态样本 diff 与分批（T36）
+
+- `authorize` 对每个 `accepted` 族生成 3 条代表性样本：`file:line + 规则 + 建议改法`，写入 `sample-diff/<family>.json`；无样本不得批量授予。
+- CLI 必须 `--sample-ack`（或授权文件 `static.sampleDiffAckAt` 非空），面板展示样本后才允许确认；`sampleDiffRequired` 从“字段”变成“门禁”。
+- 执行按 `family × maxBatch` 切批；每批最多 2 次构建失败，仍失败回滚该批并把族标 `failed`，剩余项转人工。
+- 不追求“插件自动改任意 Java”；插件负责生成样本、切批、记账、验证，具体改法仍由 AI 执行。
+
+#### 16.13.6 账本与 next 状态机（T38）
+
+`completion` 增加 `queued / running / verificationPending / needsReplan / failedBatch` 五项，`eligibleRemaining` 只等于前四项之和；`awaitingAuthorization` 只放“清单未覆盖”。`next` 优先级：
+
+1. 有 `failedBatch` → `explain/rollback`；
+2. 有 `needsReplan` → `replan`（自动执行一次 `upgrade plan --rebase`）；
+3. 有 `queued` → `execute-batch`（最小 batchId）；
+4. 队列空 → `finalize`。
+
+`ready` 条件收紧为：队列空 + 构建/测试通过 + 无密钥/P0 + `manual ≤ maxManualItems`（默认 0）。只有 `manual/secrets` 残留时才是 `conditional`；失败批次或构建失败一律 `blocked`。
+
+#### 16.13.7 夹具与验收（T37）
+
+- `fixtures/e2e-ready`：小 Maven 项目，无 CVE，3 个可修静态族、测试通过；脚本执行 授权→样本→分批修完→finalize，断言 `ready`、零中途提问。
+- `fixtures/e2e-incompatible`：一个 cross-line 包故意缺 companion；断言授权预检拒绝或落盘回滚，终态不得 `ready`。
+- `fixtures/e2e-no-auth`：同一项目不授权；断言 cross-line 仍 `needs-confirm`、apply 被拒。
+- `verify:e2e` 纳入 `verify:all`，用临时目录跑，不污染工作树。
+
+#### 16.13.8 立即修复（T39）
+
+- 授权写入时创建/绑定 `runId`（`authorize` 内 `ensureRun`），不再依赖“首次真正 apply”；`already-applied` 等零写入路径也能证明一授权一 run。
+- `authorization-events.jsonl` 增加 `bound / batch-start / batch-result / consumed` 四类事件，终态报告引用事件序号。
+- 终态消费时机保持“finalize 无论 ready/conditional/blocked 都消费”，但报告必须写明消费原因与未完成批次。
+
+### 16.14 重修任务清单（T34–T39）
+
+| ID | 任务 | 交付物 | 依赖 | 验收 | 优先级 |
+| --- | --- | --- | --- | --- | --- |
+| T34 | 工作队列与批次执行 | `src/workQueue.ts`、`src/nextAction.ts`、`src/finalize.ts`、MCP/CLI 读写 | T24/T27 | 194 项变成可枚举批次；`next` 给 batchId；队列空才 finalize | P0 |
+| T35 | 跨线 companion 与实证门禁 | `src/compatibility.ts`、`src/authorization.ts` v2、`src/upgradePlanFile.ts`、`src/authorize.ts` | T26 | 缺 companion/无证据拒绝；apply 后版本复核；失败整组回滚 | P0 |
+| T36 | 静态样本 diff 与分批 | `src/ruleFamilyState.ts`、`src/authorize.ts`、面板样本页 | T25 | 无样本不得批量；单批 ≤ maxBatch；失败批回滚并转人工 | P0 |
+| T37 | 双夹具端到端 | `fixtures/`、`scripts/verify-e2e.mjs` | T34–T36 | ready / incompatible / no-auth 三场景断言通过 | P0 |
+| T38 | 账本状态机与自动 rebase | `src/finalize.ts`、`src/nextAction.ts`、`src/upgradePlanFile.ts` | T34 | 授权后计划过期自动 replan；五项账本同源；ready/conditional/blocked 口径固定 | P1 |
+| T39 | 授权绑定与审计 | `src/authorize.ts`、`src/authorization.ts`、`src/upgradeEvents.ts` | T24 | 授权即绑定 runId；四类事件可追溯；终态报告引用事件 | P1 |
+
+执行顺序：T34 → T35 → T36 → T37 →（T38 ∥ T39）。
+
+**与旧任务的关系**：T29 的样本 diff 与批量上限并入 T36；T32 的小 fixture 与三场景验收并入 T37；T33 的同线优先保留，companion 规则并入 T35。旧验收“干净 sms 必须 conditional”改为“授权链必须闭环；项目结果按真实证据定级”，避免把不可兼容升级算成产品失败。
+
+### 16.15 验收口径（替换 16.9 第 1、2 条的项目级判断）
+
+1. **授权链**：一次授权 → 自动 rebase → 队列批次 → 每批证据 → 终态消费；全程除硬停止外不提问；`blocked` 也是合法终态。
+2. **ready**：夹具 `e2e-ready` 队列清空、构建/测试通过、无密钥/P0、manual=0。
+3. **conditional**：只剩 manual/secrets，且无 failedBatch/构建失败。
+4. **blocked**：failedBatch、构建失败、证据缺失、P0/密钥未处理。
+5. `verify:all` 全绿，`verify:authorization` 覆盖绑定/证据/样本/队列，`verify:e2e` 覆盖三夹具。
