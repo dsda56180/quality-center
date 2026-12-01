@@ -876,8 +876,26 @@ A 落地时必须带两个修正，否则授权会被绕过或过度放大：
 
 ### 16.12 未决问题（实现前需拍板）
 
-1. P0 风险预接受是否允许随授权批量签？建议允许但必须逐条列 `riskId` 与缓解、到期，且风险卡已存在；默认空。
-2. `report-and-finish` 下 `manual` 阈值默认值：保持 0（只能 conditional）还是给项目级默认 500？建议保持 0，授权里显式填。
-3. 环境类失败的判定边界：仅靠日志关键字（ApplicationContext/Kafka/Connection refused）是否足够，还是要项目声明 `testEnvRequired`？
-4. 跨线兼容证据的最低要求：`mvn -DskipTests package` 是否够，还是必须附 API 差异清单与单测？
-5. 授权有效期默认 7 天是否合适；是否支持“仅本 run 有效”（`expiresAt` 为空时以 consumed 为界）。
+> 以下“建议”为 2026-12-01 设计评审结论，标记为待用户确认；确认后删除“待确认”，转为实现默认值。
+
+1. **P0 风险预接受**：允许随授权批量签，但只能是“逐条列举”，不能通配。
+   - 每条必须有 `riskId`、非空 `mitigation`、`expiresAt`（≤30 天）、`acceptedVia=authorizationId`，且对应风险卡已存在；任一缺失在授权写入时即拒绝整份授权。
+   - **例外**：`category=secrets/credential` 或 `blocking=hard` 的 P0 不允许预接受，只能走 `secrets.rotationConfirmed*` 人工确认；避免“一次授权顺手把密钥风险签掉”。
+   - 写入 `accepted-risks.json` 并追加 `risk-audit.jsonl`（append-only），面板逐卡展示；授权撤销不自动撤销已接受风险，需显式 `revoke`。
+2. **`report-and-finish` 的 `manual` 阈值**：默认保持 **0**，不设 500 这种拍脑袋默认。
+   - 原因：431 项人工判断在语义项目前等于“整仓未审”，用 500 换绿灯是自欺；`conditional` 应是遗留项目的正常终态，不是失败。
+   - 授权里显式填 `release.maxManualItems` 才放宽；同时要求报告给出 `manualByRule` 分布与 Top-N 明细，禁止只报一个总数。
+   - 附加硬约束：存在任一未接受的 P0/P1、或密钥未确认时，即使阈值放宽也最高 `conditional`。
+3. **环境类失败判定**：**项目声明优先，日志仅作兜底**。
+   - 首选 `.quality-center/test-env.json`（或 `upgrade-policy.testEnvRequired=true`）+ 显式 `testCommand`；声明环境依赖后，环境不可用直接记 `blocked(environment)`，不判代码失败。
+   - 无声明时日志关键字只能是“疑似”：必须同时满足 `testsExecuted==0`（或失败全部同签名）且命中基础设施签名（Connection refused / Kafka / Redis / ApplicationContext 加载失败），才归环境类；否则按代码失败处理。
+   - 禁止运行期自动把 `runTests` 改成 false；只能由授权里的 `upgrade.runTests=false` 前置决定，并在报告中注明“测试未执行”。
+4. **跨线兼容证据最低要求**：`mvn -DskipTests package` **不够**，它只证明能编译。
+   - 最低三件套：`package` 成功 + `dependency:tree` 前后差异（无新增冲突/降级）+ **受影响 API 清单**（被移除/改签名 API 在项目中的引用点逐条列出，可为脚本生成）。
+   - 大版本跨线（如 POI 3.x→5.x、Boot 2.4→2.7）额外要求：至少一个命中受影响代码路径的测试，或人工签署“无可用测试”的理由与替代验证（启动冒烟/接口回归）。
+   - `compatEvidence` 为空或只写“构建通过”的条目，授权写入时即拒绝。
+5. **授权有效期**：默认 **7 天**（1–30 可配）是合适的；不需要“永不过期”。
+   - 一授权一 run 已由 `runId` 绑定兜底，过期主要防“签了不用、后来被复用”；`expiresAt` 必须显式存在，不允许为空。
+   - 支持“仅本 run 有效”：`oneRunOnly=true`（默认），finalize 即 `consumed`；未绑定 runId 且闲置超 24h 提示、到期自动 `expired`。
+   - 高敏范围（含 `secrets` 或 cross-line 包 ≥3 个）建议面板默认 24h，仍允许人改到 7 天。
+
