@@ -9,6 +9,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { explainBuildFailure, detectManagedPropertyOverrides, readBuildState } from './explain';
 import { loadPolicy } from './upgradePolicy';
+import { crossLineGranted, isAuthorizationActive, loadAuthorization } from './authorization';
 import { projectStatus } from './status';
 import {
   checkUpgradePlan,
@@ -39,7 +40,8 @@ export type NextState =
   | 'verify'
   | 'done'
   | 'unfinished'
-  | 'needs-confirm';
+  | 'needs-confirm'
+  | 'needs-finalize';
 
 export type NextActionKind =
   | 'none'
@@ -52,7 +54,8 @@ export type NextActionKind =
   | 'revert'
   | 'install'
   | 'integrate'
-  | 'confirm';
+  | 'confirm'
+  | 'finalize';
 
 export interface NextBlocker {
   code: string;
@@ -711,6 +714,42 @@ function computeNextAction(root: string): NextActionPayload {
   const progress = progressText(nextGroup);
 
   if (nextGroup === 'cross-line') {
+    const authorization = loadAuthorization(root);
+    const authValue = isAuthorizationActive(authorization) ? authorization.value : undefined;
+    const crossLineItems = plan.candidates.filter((item) => item.group === 'cross-line');
+    const allGranted = authValue
+      ? crossLineItems.every((item) => crossLineGranted(authValue, item.packageName, item.to))
+      : false;
+    if (allGranted) {
+      return {
+        ...base,
+        state: check.state === 'partial' ? 'partial' : 'pending',
+        title: `跨大版本组已获授权（${crossLineItems.length} 项），继续落盘`,
+        action: 'apply',
+        command: `${QC} upgrade apply . --plan ${plan.planId} --hash ${hash} --group cross-line --write`,
+        why: '授权清单已逐包确认 packageName 与目标版本；仍按一组一构建推进',
+        progress,
+        plan: planInfo,
+        pom: status.pom,
+        scan,
+        policy
+      };
+    }
+    if (authValue?.terminalPolicy === 'report-and-finish') {
+      return {
+        ...base,
+        state: 'needs-finalize',
+        title: `跨大版本 ${crossLineItems.length} 项未在授权清单内，按终态报告收尾`,
+        action: 'finalize',
+        command: `${QC} finalize .`,
+        why: 'report-and-finish：未授权项写入 carryover 后结束本次 run，不再逐项中断提问',
+        progress,
+        plan: planInfo,
+        pom: status.pom,
+        scan,
+        policy
+      };
+    }
     blockers.push({
       code: 'cross-line-confirm',
       severity: 'blocking',

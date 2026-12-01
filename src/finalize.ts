@@ -16,6 +16,12 @@ import {
   type RuleFamilySummary
 } from './ruleFamilies';
 import { readRuleFamilyDecisions } from './ruleFamilyState';
+import {
+  crossLineGranted,
+  familyGrantFor,
+  isAuthorizationActive,
+  loadAuthorization
+} from './authorization';
 import { readReleasePolicy, type ReleasePolicy } from './releasePolicy';
 
 export type RiskLevel = 'P0' | 'P1' | 'P2';
@@ -107,6 +113,7 @@ export interface FinalizeResult {
   counts?: {
     fixed: number;
     eligibleRemaining: number;
+    awaitingAuthorization?: number;
     blockedPolicy: number;
     manual: number;
     acceptedRisk: number;
@@ -117,13 +124,14 @@ export interface FinalizeResult {
   /** 可执行项账本：不再只靠 AI 声明的 eligibleRemaining */
   completion?: {
     eligibleRemaining: number;
+    awaitingAuthorization?: number;
     manual: number;
     blocked: number;
     items: {
-      kind: 'plan' | 'rule-family' | 'scope' | 'secrets' | 'policy' | 'manual';
+      kind: 'plan' | 'rule-family' | 'scope' | 'secrets' | 'policy' | 'manual' | 'authorization';
       id: string;
       count: number;
-      status: 'eligible' | 'manual' | 'blocked';
+      status: 'eligible' | 'manual' | 'blocked' | 'awaiting-authorization';
       reason: string;
     }[];
   };
@@ -571,6 +579,10 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
 
   let plan: Record<string, unknown> | undefined;
   let remaining: FinalizeResult['remaining'];
+  let crossLinePending = 0;
+  let crossLineAuthorized = 0;
+  const authorization = loadAuthorization(root);
+  const authValue = isAuthorizationActive(authorization) ? authorization.value : undefined;
   try {
     const check = checkUpgradePlan(root);
     const file = readUpgradePlan(root, check.planId);
@@ -595,6 +607,14 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
       applied: group.candidates.filter((candidate) => appliedNames.has(candidate)).length
     }));
     plan.applied = appliedNames.size;
+
+    const crossLineOpen = file.candidates.filter(
+      (item) => item.crossLine === true && !appliedNames.has(item.packageName)
+    );
+    crossLinePending = crossLineOpen.length;
+    crossLineAuthorized = authValue
+      ? crossLineOpen.filter((item) => crossLineGranted(authValue, item.packageName, item.to)).length
+      : 0;
 
     const skipped = file.skipped
       .filter((item) => item.decision === 'policy-denied' || /dependencyManagement|策略未授权/.test(item.reason))
@@ -648,8 +668,9 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
   const pendingP0Reason = riskBlockReason(risks);
   const planBlocked = plan ? (plan.blocked as unknown[] | undefined)?.length ?? 0 : 0;
   const planOpen = plan ? Math.max(0, Number(plan.total ?? 0) - Number(plan.applied ?? 0)) : 0;
-  // 计划里被策略拒绝/跨大版本阻断的候选不算“还能继续修”的可执行项；否则 finalize 分母永远大于真实可执行面
-  const planPending = Math.max(0, planOpen - planBlocked);
+  // 计划里被策略拒绝的候选不算可执行；跨大版本单独分账：授权内 eligible，未授权 awaiting
+  const crossLineAwaiting = Math.max(0, crossLinePending - crossLineAuthorized);
+  const planPending = Math.max(0, planOpen - planBlocked - crossLinePending) + crossLineAuthorized;
   const declaredEligible =
     options.eligibleRemaining !== undefined && Number.isFinite(Number(options.eligibleRemaining))
       ? Math.max(0, Math.floor(Number(options.eligibleRemaining)))
@@ -661,33 +682,43 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
   const testState = tests?.state ?? 'unknown';
   const reportOnlyTotal = (remaining?.reportOnly ?? []).reduce((sum, item) => sum + item.count, 0);
   const fixed = delta?.removed ?? Math.max(0, Number(baseline?.total ?? current.total) - current.total);
-  const blockedPolicy = Math.max(
-    remaining ? remaining.policyDenied.length + remaining.crossLine.length : blocked.length,
-    planBlocked
-  );
+  const policyOpenCount = Math.max(remaining ? remaining.policyDenied.length : blocked.length, planBlocked);
+  // 有授权文件时，DM 未列清单属于“等授权”，不再算硬阻塞；无授权保持 0.32.13 的 blocked 口径
+  const policyAwaiting = authValue ? policyOpenCount : 0;
+  const blockedPolicy = authValue ? 0 : policyOpenCount;
   const acceptedRisk = risks.filter((item) => item.acceptance.status === 'accepted').length;
   const familyDecisions = readRuleFamilyDecisions(root);
   const ruleFamilies = buildRuleFamilies(currentRaw.issues as Issue[], familyDecisions);
   const ruleFamilyBacklog = buildRuleFamilyBacklog(currentRaw.issues as Issue[]);
   const backlogCount = ruleFamilyBacklog.reduce((sum, item) => sum + item.count, 0);
-  const familyEligible = ruleFamilies
-    .filter(
-      (family) =>
-        family.action !== 'informational' &&
-        family.action !== 'manual' &&
-        family.decision?.status !== 'manual' &&
-        family.decision?.status !== 'rejected'
-    )
-    .reduce((sum, family) => sum + family.count, 0);
-  const familyManual = ruleFamilies
-    .filter(
-      (family) =>
+  const familyBuckets = ruleFamilies
+    .filter((family) => family.action !== 'informational' && family.count > 0)
+    .map((family) => {
+      const grant = authValue ? familyGrantFor(authValue, family.id) : undefined;
+      const manualDecision =
         family.action === 'manual' ||
         family.decision?.status === 'manual' ||
-        family.decision?.status === 'rejected'
-    )
-    .reduce((sum, family) => sum + family.count, 0);
+        family.decision?.status === 'rejected' ||
+        grant === 'manual' ||
+        grant === 'rejected';
+      const status: 'eligible' | 'manual' | 'awaiting-authorization' = manualDecision
+        ? 'manual'
+        : authValue && !grant && family.decision?.status !== 'accepted'
+          ? 'awaiting-authorization'
+          : 'eligible';
+      return { family, status, grant };
+    });
+  const familyEligible = familyBuckets
+    .filter((item) => item.status === 'eligible')
+    .reduce((sum, item) => sum + item.family.count, 0);
+  const familyManual = familyBuckets
+    .filter((item) => item.status === 'manual')
+    .reduce((sum, item) => sum + item.family.count, 0);
+  const familyAwaiting = familyBuckets
+    .filter((item) => item.status === 'awaiting-authorization')
+    .reduce((sum, item) => sum + item.family.count, 0);
   const ledgerEligible = planPending + familyEligible;
+  const awaitingAuthorization = crossLineAwaiting + familyAwaiting + policyAwaiting;
   const declaredExcess = Math.max(0, (declaredEligible ?? 0) - ledgerEligible);
   // 账本口径：计划可执行 + 未决定规则族 + AI 额外声明的可执行项；三者相加与最终分母一致
   const eligibleRemaining = ledgerEligible + declaredExcess;
@@ -746,22 +777,27 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
       reason: '计划中还有未落盘的候选'
     });
   }
-  for (const family of ruleFamilies) {
-    if (family.action === 'informational' || family.count <= 0) {
-      continue;
-    }
-    const manualDecision =
-      family.action === 'manual' ||
-      family.decision?.status === 'manual' ||
-      family.decision?.status === 'rejected';
+  if (crossLineAwaiting > 0) {
+    completionItems.push({
+      kind: 'authorization',
+      id: 'cross-line',
+      count: crossLineAwaiting,
+      status: 'awaiting-authorization',
+      reason: '跨大版本未在授权清单内，AI 不得自行写；等人在授权里逐包确认'
+    });
+  }
+  for (const { family, status, grant } of familyBuckets) {
     completionItems.push({
       kind: 'rule-family',
       id: family.id,
       count: family.count,
-      status: manualDecision ? 'manual' : 'eligible',
-      reason: manualDecision
-        ? `规则族 ${family.label} 已转人工/被拒绝，不再自动批量处理`
-        : `规则族 ${family.label} 可按族确认后批量处理`
+      status,
+      reason:
+        status === 'manual'
+          ? `规则族 ${family.label} 已转人工/被拒绝，不再自动批量处理`
+          : status === 'awaiting-authorization'
+            ? `规则族 ${family.label} 未在授权清单里；由人决定接受/拒绝/人工，AI 不得自批`
+            : `规则族 ${family.label} 已由授权登记为 ${grant ?? family.decision?.status ?? 'accepted'}，可按族批量处理`
     });
   }
   if (backlogCount > 0) {
@@ -819,12 +855,24 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
       id: 'policy',
       count: blockedPolicy,
       status: 'blocked',
-      reason: '间接依赖未授权或跨大版本未确认'
+      reason: '间接依赖未授权（未配置授权清单）'
+    });
+  }
+  if (policyAwaiting > 0) {
+    completionItems.push({
+      kind: 'authorization',
+      id: 'dependency-management',
+      count: policyAwaiting,
+      status: 'awaiting-authorization',
+      reason: '间接依赖未列入授权清单；写穿后需重新生成计划才会变成可执行项'
     });
   }
   const completion = {
     eligibleRemaining: completionItems
       .filter((item) => item.status === 'eligible')
+      .reduce((sum, item) => sum + item.count, 0),
+    awaitingAuthorization: completionItems
+      .filter((item) => item.status === 'awaiting-authorization')
       .reduce((sum, item) => sum + item.count, 0),
     manual: completionItems
       .filter((item) => item.status === 'manual')
@@ -857,10 +905,17 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
   if (expiring.length > 0) {
     readiness.conditions.push(`有 ${expiring.length} 个已接受风险将在 7 天内到期：${expiring.join(', ')}`);
   }
-  if (remaining?.policyDenied.length) {
+  if (awaitingAuthorization > 0) {
+    readiness.conditions.push(
+      `有 ${awaitingAuthorization} 项等待授权（跨大版本/规则族/依赖管理）；${
+        authValue?.terminalPolicy === 'report-and-finish' ? '本 run 按终态报告收尾' : '按 stop-at-gates 停在授权闸门'
+      }`
+    );
+  }
+  if (remaining?.policyDenied.length && !authValue) {
     readiness.conditions.push(`${remaining.policyDenied.length} 项间接依赖未授权写 dependencyManagement`);
   }
-  if (remaining?.crossLine.length) {
+  if (remaining?.crossLine.length && !authValue) {
     readiness.conditions.push(`${remaining.crossLine.length} 项跨大版本未确认兼容性`);
   }
   if (completion.manual > releasePolicy.maxManualItems) {
@@ -903,7 +958,11 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
     readiness.nextActions.push('按 accepted-risks.json 的缓解措施上线，并完成风险卡里的上线后验证');
   }
   if (remaining?.policyDenied.length || remaining?.crossLine.length) {
-    readiness.nextActions.push('按项授权间接依赖或确认跨大版本；不授权就保留为条件项，不写“已修复”');
+    readiness.nextActions.push(
+      awaitingAuthorization > 0
+        ? '把等待授权的项补进 authorization.json（人确认）后重跑；未授权项写入终态报告，不要让 AI 自行扩权'
+        : '按项授权间接依赖或确认跨大版本；不授权就保留为条件项，不写“已修复”'
+    );
   }
   if (reportOnlyTotal > 0) {
     readiness.nextActions.push('静态/安全项按来源和严重度分批处理；本轮不再自动改的，登记为人工条件');
@@ -934,6 +993,7 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
     counts: {
       fixed,
       eligibleRemaining: completion.eligibleRemaining,
+      awaitingAuthorization: completion.awaitingAuthorization,
       blockedPolicy,
       manual: completion.manual,
       acceptedRisk
@@ -956,6 +1016,7 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
       '.quality-center/fix-result.json',
       '.quality-center/rule-family-decisions.json',
       '.quality-center/release-policy.json',
+      ...(authorization.exists ? ['.quality-center/authorization.json', '.quality-center/authorization-events.jsonl'] : []),
       ...(risks.some((item) => item.acceptance.status === 'accepted') ? ['.quality-center/accepted-risks.json', '.quality-center/risk-audit.jsonl'] : []),
       ...(plan ? [`.quality-center/upgrade/${String(plan.planId)}/plan.json`, `.quality-center/upgrade/${String(plan.planId)}/steps.json`] : [])
     ]
@@ -1010,7 +1071,8 @@ function renderMarkdown(result: FinalizeResult): string {
       '| 分类 | 数量 | 含义 |',
       '| --- | ---: | --- |',
       `| 已消失问题 | ${result.counts.fixed} | 相对基线的消失项，不等于净减少 |`,
-      `| 当前可执行项 | ${result.counts.eligibleRemaining} | 当前策略下还能继续修的项；必须为 0 才能收尾 |`,
+      `| 当前可执行项 | ${result.counts.eligibleRemaining} | 授权内还能继续修；必须为 0 才能收尾 |`,
+      `| 待授权 | ${result.counts.awaitingAuthorization ?? 0} | 未进授权清单的跨版本/族/DM；写终态报告，不由 AI 扩权 |`,
       `| 策略阻塞 | ${result.counts.blockedPolicy} | 待授权间接依赖 / 跨大版本，需用户决策 |`,
       `| 人工判断 | ${result.counts.manual} | 静态、安全、配置等需人工或分族处理 |`,
       `| 已接受风险 | ${result.counts.acceptedRisk} | 已签字接受的高风险变更 |`,
@@ -1020,7 +1082,7 @@ function renderMarkdown(result: FinalizeResult): string {
   if (result.completion) {
     lines.push('## 可执行项账本', '');
     lines.push(
-      `- 可执行：${result.completion.eligibleRemaining}；人工：${result.completion.manual}；阻断：${result.completion.blocked}`
+      `- 可执行：${result.completion.eligibleRemaining}；待授权：${result.completion.awaitingAuthorization ?? 0}；人工：${result.completion.manual}；阻断：${result.completion.blocked}`
     );
     if (result.completion.items.length > 0) {
       lines.push('', '| 类型 | 对象 | 数量 | 状态 | 原因 |', '| --- | --- | ---: | --- | --- |');
