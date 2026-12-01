@@ -27,6 +27,7 @@ import { applyUpgrade, planUpgrades, UpgradeCandidate, UpgradeContext } from '..
 import { defaultPolicyDocument, loadPolicy } from '../upgradePolicy';
 import { dependencyManagementGranted, isAuthorizationActive, isWeakCompatEvidence, loadAuthorization } from '../authorization';
 import { applyAuthorization, previewAuthorization } from '../authorize';
+import { writeCompatEvidence } from '../compatibility';
 import { buildRuleFamilies } from '../ruleFamilies';
 import { readRuleFamilyDecisions } from '../ruleFamilyState';
 import { buildAgentPrompt, type AgentScope } from '../agentPrompt';
@@ -2625,6 +2626,23 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
     const familiesAccepted = (familyPicks ?? []).map((item) => item.familyId);
     const familiesManual = families.map((item) => item.id).filter((id) => !familiesAccepted.includes(id));
     const policy = loadPolicy(root).policy;
+    const crossLineWithEvidence = crossLinePackages.map((item) => {
+      const written = writeCompatEvidence(
+        root,
+        item.packageName,
+        item.to,
+        item.compatEvidence,
+        os.userInfo().username || 'user'
+      );
+      return { ...item, evidenceId: written.value?.evidenceId, error: written.error };
+    });
+    const evidenceError = crossLineWithEvidence.find((item) => !item.evidenceId);
+    if (evidenceError) {
+      void vscode.window.showErrorMessage(
+        `跨线证据未写入：${evidenceError.packageName}@${evidenceError.to} ${evidenceError.error ?? ''}`
+      );
+      return;
+    }
     const document = {
       schemaVersion: '1',
       authorizationId: `auth-${stamp}`,
@@ -2639,7 +2657,16 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       upgrade: {
         runTests: policy.runTests,
         buildGate: policy.buildGate,
-        crossLine: { mode: 'allow-list', packages: crossLinePackages },
+        crossLine: {
+          mode: 'allow-list',
+          packages: crossLineWithEvidence.map((item) => ({
+            packageName: item.packageName,
+            to: item.to,
+            riskId: item.riskId,
+            compatEvidence: item.compatEvidence,
+            evidenceId: item.evidenceId
+          }))
+        },
         dependencyManagement: {
           mode: 'allow-list',
           packages: dmSkipped.map((item) => ({
@@ -2682,7 +2709,7 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
     if (confirmed !== '授权并开始') {
       return;
     }
-    const applied = applyAuthorization(root, document);
+    const applied = applyAuthorization(root, document, { sampleAck: true });
     if (!applied.ok) {
       void vscode.window.showErrorMessage(`写入失败：\n${applied.errors.join('\n')}`);
       this.push();

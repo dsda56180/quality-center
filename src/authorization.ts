@@ -25,6 +25,8 @@ export interface CrossLineGrant {
   to: string;
   riskId: string;
   compatEvidence: string;
+  /** 授权前由 quality upgrade compat 生成的证据文件 id */
+  evidenceId?: string;
 }
 
 export interface DependencyManagementGrant {
@@ -171,6 +173,7 @@ function validateCrossLine(value: unknown, errors: string[], warnings: string[])
     const to = text(item.to, 60);
     const riskId = text(item.riskId, 80);
     const compatEvidence = text(item.compatEvidence, 2000);
+    const evidenceId = text(item.evidenceId, 80);
     if (!isPackageCoordinate(packageName)) {
       errors.push(`crossLine[${index}].packageName 必须是 group:artifact`);
     }
@@ -188,7 +191,13 @@ function validateCrossLine(value: unknown, errors: string[], warnings: string[])
       );
     }
     if (packageName && to && riskId && compatEvidence && !isWeakCompatEvidence(compatEvidence)) {
-      packages.push({ packageName, to, riskId, compatEvidence });
+      packages.push({
+        packageName,
+        to,
+        riskId,
+        compatEvidence,
+        ...(evidenceId ? { evidenceId } : {})
+      });
     }
   }
   const seen = new Set<string>();

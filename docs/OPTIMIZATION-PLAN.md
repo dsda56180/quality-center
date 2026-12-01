@@ -1024,9 +1024,9 @@ A 落地时必须带两个修正，否则授权会被绕过或过度放大：
 | ID | 任务 | 交付物 | 依赖 | 验收 | 优先级 |
 | --- | --- | --- | --- | --- | --- |
 | T34 | 工作队列与批次执行 | `src/workQueue.ts`、`src/nextAction.ts`、`src/finalize.ts`、MCP/CLI 读写 | T24/T27 | 194 项变成可枚举批次；`next` 给 batchId；队列空才 finalize | P0 |
-| T35 | 跨线 companion 与实证门禁 | `src/compatibility.ts`、`src/authorization.ts` v2、`src/upgradePlanFile.ts`、`src/authorize.ts` | T26 | 缺 companion/无证据拒绝；apply 后版本复核；失败整组回滚 | P0 |
-| T36 | 静态样本 diff 与分批 | `src/ruleFamilyState.ts`、`src/authorize.ts`、面板样本页 | T25 | 无样本不得批量；单批 ≤ maxBatch；失败批回滚并转人工 | P0 |
-| T37 | 双夹具端到端 | `fixtures/`、`scripts/verify-e2e.mjs` | T34–T36 | ready / incompatible / no-auth 三场景断言通过 | P0 |
+| T35 | 跨线 companion 与实证门禁 | `src/compatibility.ts`、`src/authorization.ts` v2、`src/upgradePlanFile.ts`、`src/authorize.ts` | T26 | 缺 companion/无证据拒绝；apply 后版本复核；失败整组回滚。**基本完成：落盘后复核/回滚、`upgrade compat` 证据产物、授权 `evidenceId` 强制已做；证据当前为人工 attestation，未自动跑目标 pom 的依赖树** | P0 |
+| T36 | 静态样本 diff 与分批 | `src/ruleFamilyState.ts`、`src/authorize.ts`、面板样本页 | T25 | 无样本不得批量；单批 ≤ maxBatch；失败批回滚并转人工。**基本完成：样本生成/落盘、`--sample-ack` 硬拒绝、面板确认 sampleAck 已做；面板仍是摘要 modal，未做逐族浏览** | P0 |
+| T37 | 双夹具端到端 | `fixtures/`、`scripts/verify-e2e.mjs` | T34–T36 | ready / incompatible / no-auth 三场景断言通过。**已完成：`verify:e2e` 接入 `verify:all`，ready/incompatible/no-auth 三场景通过** | P0 |
 | T38 | 账本状态机与自动 rebase | `src/finalize.ts`、`src/nextAction.ts`、`src/upgradePlanFile.ts` | T34 | 授权后计划过期自动 replan；五项账本同源；ready/conditional/blocked 口径固定。**基本完成：`allowPartial`、`batchLedger` 五态、`fixed` 取历史、授权 DM 提升候选并自动 rebase 已做** | P1 |
 | T39 | 授权绑定与审计 | `src/authorize.ts`、`src/authorization.ts`、`src/upgradeEvents.ts` | T24 | 授权即绑定 runId；四类事件可追溯；终态报告引用事件。**基本完成：runId 绑定 + `bound/batch-start/batch-result/consumed` 四类事件 + 报告 `authorizationAudit` 事件计数已做** | P1 |
 
@@ -1055,4 +1055,14 @@ A 落地时必须带两个修正，否则授权会被绕过或过度放大：
 | 队列未清时无法写终态 | `finalize` 只拒绝，没有“如实记 blocked”的出口 | `allowPartial` 显式允许 partial 收尾并消费授权，默认仍拒绝 | 已实现 |
 | 终态没有批次分账 | `counts` 只有可执行/人工/阻断 | 新增 `batchLedger` 五态：queued/running/verificationPending/needsReplan/failedBatch | 已实现 |
 
-仍未完成：T37 三夹具与 `verify:e2e`；T35 授权前 `quality upgrade compat` 证据产物；T36 独立 `--sample-ack` 硬拒绝。T38 自动 rebase 已落地：`createUpgradePlan` 把授权 DM 加入 allowlist，`next` 检测到旧计划仍跳过已授权 DM 时直接 rebase 并返回 apply。T39 四类事件与 `authorizationAudit` 已落地。
+仍未完成：T37 已补 `verify:e2e`（ready/incompatible/no-auth 三场景）；T35 `upgrade compat` 证据当前为人工 attestation，尚未自动跑目标 pom 依赖树；T36 面板样本页仍是摘要 modal。T38 自动 rebase 已落地：`createUpgradePlan` 把授权 DM 加入 allowlist，`next` 检测到旧计划仍跳过已授权 DM 时直接 rebase 并返回 apply。T39 四类事件与 `authorizationAudit` 已落地。
+
+### 16.17 补齐后的复盘与可优化项（2026-12-01）
+
+| 已完成 | 优化空间 |
+| --- | --- |
+| `verify:e2e` 三场景：ready、incompatible、no-auth | ready 夹具用合成 issues + 合成 build-result，验证的是账本/门禁，不覆盖真实 SpotBugs/Trivy；后续可换成真实扫描的小项目 |
+| `upgrade compat` 生成 `cmp-*` 证据文件；授权 crossLine 缺 `evidenceId` 直接拒绝 | 证据是人工 attestation，未自动对“目标版本 pom”跑依赖树；后续把候选应用到临时 pom 后跑 `dependency:tree`，失败即拒绝 |
+| `--sample-ack` 硬门禁；面板确认样本后自动带 `sampleAck` | 面板仍是摘要 modal，未逐族展开样本；后续加样本页与逐族展开 |
+| 自动 rebase 把授权 DM 提升候选 | rebase 会保留原 skipped 的无关项，`skipped` 数量仍偏大；后续按授权清单清理已失效 skip 原因 |
+| `batchLedger` 五态、`batch-results.jsonl` | `verificationPending` 依赖 item.status=fixed，当前批次执行协议未强制先写 `fixed`；后续 batch-result 支持逐项状态 |

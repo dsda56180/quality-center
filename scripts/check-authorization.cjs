@@ -282,13 +282,33 @@ const applyDocument = base({
     ]
   }
 });
+const compatApi = require(path.join(__dirname, '..', 'out', 'compatibility.js'));
+const compatEvidence = compatApi.writeCompatEvidence(
+  sprintRoot,
+  'org.apache.poi:poi-ooxml',
+  '5.4.0',
+  'dependency:tree 前后一致；POI 3.x/5.x 受影响 API 清单已逐条核对；导出导入各跑一次冒烟',
+  'test'
+);
+assert.strictEqual(compatEvidence.ok, true, compatEvidence.error);
+applyDocument.upgrade.crossLine.packages[0].evidenceId = compatEvidence.value.evidenceId;
 const preview = previewAuthorization(sprintRoot, applyDocument);
 assert.strictEqual(preview.ok, true, preview.errors.join('; '));
 assert.strictEqual(fs.existsSync(path.join(sprintRoot, '.quality-center', 'authorization.json')), false, '预览不得写文件');
-const applied = applyAuthorization(sprintRoot, applyDocument);
+const noAck = applyAuthorization(sprintRoot, applyDocument);
+assert.strictEqual(noAck.ok, false, '要求样本 diff 时未显式 ack 必须拒绝');
+assert.match(noAck.errors.join('; '), /sample-ack/);
+const missingCompat = applyDocument.upgrade.crossLine.packages[0].evidenceId;
+delete applyDocument.upgrade.crossLine.packages[0].evidenceId;
+const noCompat = applyAuthorization(sprintRoot, applyDocument, { sampleAck: true });
+assert.strictEqual(noCompat.ok, false, 'cross-line 缺 evidenceId 必须拒绝');
+assert.match(noCompat.errors.join('; '), /evidenceId/);
+applyDocument.upgrade.crossLine.packages[0].evidenceId = missingCompat;
+const applied = applyAuthorization(sprintRoot, applyDocument, { sampleAck: true });
 assert.strictEqual(applied.ok, true, applied.errors.join('; '));
 const boundAuth = JSON.parse(fs.readFileSync(path.join(sprintRoot, '.quality-center', 'authorization.json'), 'utf8'));
 assert.ok(boundAuth.runId, '授权写入时必须绑定 runId，保证一授权一 run');
+assert.ok(boundAuth.static.sampleDiffAckAt, '显式 sampleAck 后必须记录确认时间');
 
 // T34：授权 → 工作队列 → 批次写回；只有 verified 且带证据才扣账
 boundAuth.static.families.accepted = ['expose-internal'];

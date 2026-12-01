@@ -102,3 +102,16 @@ POI 处置：按推荐永久排除该跨线，`pom.xml` 的 `poi.version` 从 5.
 3. **队列重建会丢已验证批次**：serial 批写回后因规则清零，`ensureWorkQueue` 重建时直接移除该批。已新增 `.quality-center/batch-results.jsonl` 追加历史，队列重建不再影响“哪批做过、证据是什么”。
 4. **终态缺少批次五态**：已新增 `batchLedger`：`queued=7 / running=0 / verificationPending=0 / needsReplan=0 / failedBatch=1`，与 `counts` 分账。
 
+### 夹具级 e2e（`verify:e2e`）
+
+新增 `fixtures/e2e-ready` 与 `scripts/verify-e2e.mjs`，已接入 `verify:all`：
+
+- **ready**：合成 3 条 `EI_EXPOSE_REP2`，授权 `expose-internal` + `sampleAck`，队列 1 批 → 写回 verified → 复写 0 条 + 合成 build ok → `finalize` 断言 `ready`。
+- **incompatible**：对 `poi-ooxml@5.4.0` 跑 companion 复核，实际解析 `3.17`，断言 `ok=false`。
+- **no-auth**：同一夹具不授权，计划含 `poi-ooxml` 跨线候选，`applyUpgradePlan` 断言被拒绝且原因指向跨大版本/授权。
+
+同时补了两道授权门禁：
+
+- `--sample-ack`：`sampleDiffRequired=true` 时，不显式确认样本直接拒绝写穿；面板确认样本页后自动带 `sampleAck`。
+- `evidenceId`：cross-line 授权必须引用 `upgrade compat` 生成的 `cmp-*` 证据文件，缺失/包版本不一致直接拒绝。
+

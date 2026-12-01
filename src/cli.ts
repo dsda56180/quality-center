@@ -44,6 +44,7 @@ import { integrate } from './integrate';
 import { buildAgentFacts, buildAgentPrompt, type AgentScope } from './agentPrompt';
 import { beginRun, beginTool, endTool, finishRun, readRunState, setRunActor } from './runState';
 import { authorizationSummary, applyAuthorization, previewAuthorization, revokeAuthorization } from './authorize';
+import { writeCompatEvidence } from './compatibility';
 import { loadAuthorization } from './authorization';
 import { ensureWorkQueue, readWorkQueue, recordBatchResult, workQueueMarkdown } from './workQueue';
 
@@ -61,11 +62,12 @@ const HELP = `质量中心（quality-center）命令行 —— 给 AI agent 与 
   quality-center tools install <id>      自动安装 mvn / gitleaks / trivy
   quality-center report [--json|--md]    复用 .quality-center/issues.json 输出结果
   quality-center upgrade plan [目录]     生成升级计划（plan.json + pom.diff），不改 pom；--reuse 复用同 hash 的计划，--replace 覆盖进行中计划
+  quality-center upgrade compat <pkg@ver> 授权前生成兼容证据（--evidence 依赖树/API/冒烟；授权 crossLine 引用 evidenceId）
   quality-center upgrade apply [目录]    按计划落盘（默认只预览，--write 才写；--group/--only 分批）
   quality-center upgrade check [目录]    校验当前 pom 是否与计划一致（CI 门禁）
   quality-center upgrade revert [目录]   回滚到计划生成前的 pom 快照
   quality-center upgrade log [目录]      查看升级事件流与计划汇总（--plan / --limit / --json）
-  quality-center authorize [目录]       人类授权：读取清单、确认后写穿策略（仅 TTY；--show/--revoke）
+  quality-center authorize [目录]       人类授权：读取清单、确认后写穿策略（仅 TTY；--show/--revoke；样本必看时须 --sample-ack）
   quality-center queue [目录] [--json]   查看/生成一次性授权的工作队列与下一批
   quality-center batch-result [目录] --batch <id> --status verified|failed (--evidence <文本>)
                                          批次执行完写回证据；verified 必须带证据
@@ -547,6 +549,31 @@ async function upgradeCommand(args: Args): Promise<number> {
     return 0;
   }
 
+  if (action === 'compat') {
+    const spec = typeof args.positionals[1] === 'string' ? String(args.positionals[1]).trim() : '';
+    const at = spec.lastIndexOf('@');
+    if (at <= 0 || at === spec.length - 1) {
+      progress('用法：upgrade compat <group:artifact>@<版本> --evidence "依赖树差异/受影响 API/冒烟结果"');
+      return 3;
+    }
+    const packageName = spec.slice(0, at);
+    const to = spec.slice(at + 1);
+    const evidence = typeof args.flags['--evidence'] === 'string' ? String(args.flags['--evidence']) : '';
+    const by = typeof args.flags['--by'] === 'string' ? String(args.flags['--by']) : 'cli';
+    const result = writeCompatEvidence(root, packageName, to, evidence, by);
+    if (!result.ok) {
+      progress(result.error ?? '兼容证据写入失败');
+      return 2;
+    }
+    if (args.flags['--json'] === true) {
+      process.stdout.write(`${JSON.stringify(result.value, null, 2)}\n`);
+      return 0;
+    }
+    process.stdout.write(`兼容证据 ${result.value?.evidenceId} 已写入 ${path.relative(root, result.file ?? '')}\n`);
+    process.stdout.write(`授权 crossLine 需引用 "evidenceId": "${result.value?.evidenceId}"\n`);
+    return 0;
+  }
+
   if (action === 'apply') {
     const write = args.flags['--write'] === true;
     const expectedHash = typeof args.flags['--hash'] === 'string' ? String(args.flags['--hash']) : undefined;
@@ -972,7 +999,9 @@ async function authorizeCommand(args: Args): Promise<number> {
       process.stderr.write('未确认，已取消（未写入）。\n');
       return 3;
     }
-    const outcome = applyAuthorization(root, document);
+    const outcome = applyAuthorization(root, document, {
+  sampleAck: args.flags['--sample-ack'] === true
+});
     if (!outcome.ok) {
       process.stderr.write(`写入失败：\n${outcome.errors.map((item) => `  - ${item}`).join('\n')}\n`);
       return 2;

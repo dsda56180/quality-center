@@ -321,9 +321,10 @@
     "verify:projects": "node scripts/check-projects.cjs",
     "verify:freshness": "node scripts/check-scan-freshness.cjs",
     "verify:authorization": "node scripts/check-authorization.cjs",
-    "verify:all": "npm run compile && npm run verify:panel && npm run verify:duplicates && npm run verify:scope && npm run verify:runstate && npm run verify:report && npm run verify:families && npm run verify:projects && npm run verify:freshness && npm run verify:upgrade && npm run verify:authorization && npm run verify:prompt",
+    "verify:all": "npm run compile && npm run verify:panel && npm run verify:duplicates && npm run verify:scope && npm run verify:runstate && npm run verify:report && npm run verify:families && npm run verify:projects && npm run verify:freshness && npm run verify:upgrade && npm run verify:e2e && npm run verify:authorization && npm run verify:prompt",
     "pack": "node scripts/pack.mjs",
-    "deploy": "node scripts/deploy.mjs"
+    "deploy": "node scripts/deploy.mjs",
+    "verify:e2e": "node scripts/verify-e2e.mjs"
   },
   "devDependencies": {
     "@types/node": "^20.11.0",

@@ -17,6 +17,7 @@ import {
   validateAuthorization,
   writeAuthorization
 } from './authorization';
+import { readCompatEvidence } from './compatibility';
 import { ensureRun, readRunState } from './runState';
 import { buildSampleDiffs, sampleDiffMarkdown, writeSampleDiffFiles, type FamilySample } from './sampleDiff';
 import { defaultPolicyDocument } from './upgradePolicy';
@@ -316,13 +317,50 @@ export function previewAuthorization(root: string, raw: unknown, options: { now?
  * 人确认后落盘：严格校验 + 风险卡存在性 + 写穿 + 指纹。
  * 任一步失败即抛错，调用方必须把错误原样展示给人，不允许“部分成功继续跑”。
  */
-export function applyAuthorization(root: string, raw: unknown, options: { now?: Date } = {}): ApplyAuthorizationResult {
+export function applyAuthorization(
+  root: string,
+  raw: unknown,
+  options: { now?: Date; sampleAck?: boolean } = {}
+): ApplyAuthorizationResult {
   const cards = readRiskCards(root);
   const preview = previewAuthorization(root, raw, options);
   if (!preview.ok || !preview.value) {
     return { ok: false, errors: preview.errors, warnings: preview.warnings, writtenFiles: [] };
   }
   const value = preview.value;
+  if (value.static?.sampleDiffRequired && !options.sampleAck && !value.static.sampleDiffAckAt) {
+    return {
+      ok: false,
+      errors: ['授权要求样本 diff 确认：请先审阅样本，再显式加 --sample-ack（或由面板确认样本页）'],
+      warnings: preview.warnings,
+      writtenFiles: []
+    };
+  }
+  const evidenceErrors: string[] = [];
+  for (const grant of value.upgrade.crossLine.packages) {
+    if (!grant.evidenceId) {
+      evidenceErrors.push(
+        `${grant.packageName}@${grant.to} 缺少 evidenceId：先运行 quality-center upgrade compat ${grant.packageName}@${grant.to} --evidence "依赖树差异/API 清单/冒烟结果" 生成证据`
+      );
+      continue;
+    }
+    const evidence = readCompatEvidence(root, grant.evidenceId);
+    if (!evidence) {
+      evidenceErrors.push(`${grant.evidenceId} 证据文件不存在或损坏`);
+    } else if (evidence.packageName !== grant.packageName || evidence.to !== grant.to) {
+      evidenceErrors.push(
+        `${grant.evidenceId} 对应 ${evidence.packageName}@${evidence.to}，与授权 ${grant.packageName}@${grant.to} 不一致`
+      );
+    }
+  }
+  if (evidenceErrors.length > 0) {
+    return {
+      ok: false,
+      errors: evidenceErrors,
+      warnings: preview.warnings,
+      writtenFiles: []
+    };
+  }
   // 一授权一 run：先做冲突预检，避免写穿一半才拒绝
   const existingRunId = value.oneRunOnly ? readRunState(root)?.runId : undefined;
   if (value.oneRunOnly && value.runId && existingRunId && value.runId !== existingRunId) {
@@ -356,7 +394,7 @@ export function applyAuthorization(root: string, raw: unknown, options: { now?: 
     ...value,
     runId,
     static:
-      value.static && value.static.sampleDiffRequired && recordedSamples.length > 0
+      value.static && value.static.sampleDiffRequired && options.sampleAck
         ? { ...value.static, sampleDiffAckAt: (options.now ?? new Date()).toISOString() }
         : value.static,
     binding: { ...value.binding, policyFingerprint: policyFingerprint(root) }

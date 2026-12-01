@@ -5,6 +5,9 @@
  * 这里不预测 Maven 解析，直接在落盘后用 dependency:tree 验证解析结果；不等就回滚。
  */
 import * as childProcess from 'child_process';
+import * as crypto from 'crypto';
+import * as fs from 'fs';
+import * as path from 'path';
 
 /** 已知必须同版推进的 companion；未列出的跨线包只校验自身。 */
 const COMPANIONS: Record<string, string[]> = {
@@ -125,4 +128,69 @@ export function verifyCompanionVersions(
       : undefined,
     output: output.slice(-2000)
   };
+}
+
+export interface CompatEvidence {
+  schemaVersion: '1';
+  evidenceId: string;
+  packageName: string;
+  to: string;
+  companions: string[];
+  evidence: string;
+  attestedBy: string;
+  generatedAt: string;
+  method: 'manual-attestation';
+}
+
+function compatDir(root: string): string {
+  return path.join(root, '.quality-center', 'compat');
+}
+
+/** 授权前写兼容性证据；id 由包、目标版本与证据内容哈希，改内容即换 id。 */
+export function writeCompatEvidence(
+  root: string,
+  packageName: string,
+  to: string,
+  evidence: string,
+  attestedBy: string
+): { ok: boolean; error?: string; value?: CompatEvidence; file?: string } {
+  if (!packageName || !to) {
+    return { ok: false, error: 'packageName 与 to 必填' };
+  }
+  if (!evidence || evidence.trim().length < 20) {
+    return { ok: false, error: '兼容证据太短：至少写依赖树差异、受影响 API 或冒烟结果之一' };
+  }
+  const companions = companionsFor(packageName);
+  const seed = `${packageName}@${to}|${companions.join(',')}|${evidence.trim()}|${attestedBy}`;
+  const evidenceId = `cmp-${crypto.createHash('sha256').update(seed).digest('hex').slice(0, 16)}`;
+  const value: CompatEvidence = {
+    schemaVersion: '1',
+    evidenceId,
+    packageName,
+    to,
+    companions,
+    evidence: evidence.trim(),
+    attestedBy,
+    generatedAt: new Date().toISOString(),
+    method: 'manual-attestation'
+  };
+  fs.mkdirSync(compatDir(root), { recursive: true });
+  const file = path.join(compatDir(root), `${evidenceId}.json`);
+  fs.writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
+  return { ok: true, value, file };
+}
+
+export function readCompatEvidence(root: string, evidenceId: string): CompatEvidence | undefined {
+  if (!/^cmp-[0-9a-f]{16}$/.test(evidenceId)) {
+    return undefined;
+  }
+  const file = path.join(compatDir(root), `${evidenceId}.json`);
+  if (!fs.existsSync(file)) {
+    return undefined;
+  }
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8')) as CompatEvidence;
+  } catch {
+    return undefined;
+  }
 }
