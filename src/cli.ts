@@ -966,7 +966,7 @@ async function authorizeCommand(args: Args): Promise<number> {
       process.stderr.write(`授权被拒绝（未写入任何文件）：\n${preview.errors.map((item) => `  - ${item}`).join('\n')}\n`);
       return 1;
     }
-    process.stdout.write(`${authorizationSummary(preview.value!)}\n`);
+    process.stdout.write(`${authorizationSummary(preview.value!, preview.samples ?? [])}\n`);
     const confirm = (await rl.question('确认执行请输入 GRANT：')).trim();
     if (confirm !== 'GRANT') {
       process.stderr.write('未确认，已取消（未写入）。\n');

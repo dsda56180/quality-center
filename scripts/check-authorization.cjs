@@ -304,6 +304,12 @@ fs.writeFileSync(
   })
 );
 const queueApi = require(path.join(__dirname, '..', 'out', 'workQueue.js'));
+const sampleApi = require(path.join(__dirname, '..', 'out', 'sampleDiff.js'));
+const samples = sampleApi.buildSampleDiffs(sprintRoot, ['expose-internal']);
+assert.strictEqual(samples.length, 1, '接受的族必须生成样本');
+assert.strictEqual(samples[0].items.length, 2, '样本最多 3 条，按实际数量截断');
+const sampleFiles = sampleApi.writeSampleDiffFiles(sprintRoot, samples);
+assert(fs.existsSync(path.join(sprintRoot, sampleFiles[0])), '样本 diff 必须落盘');
 const queue = queueApi.buildWorkQueue(sprintRoot);
 assert(queue && queue.items.length === 2, '授权族必须生成 2 条静态项');
 assert.strictEqual(queue.batches.length, 1, '同族应合成 1 个批次');

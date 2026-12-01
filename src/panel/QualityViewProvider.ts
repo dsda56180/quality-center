@@ -2668,7 +2668,11 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       `跨大版本：${crossLinePackages.map((item) => `${item.packageName}@${item.to}`).join('、') || '无'}`,
       `dependencyManagement：${dmSkipped.length} 项`,
       `规则族：接受 ${familiesAccepted.length} / 人工 ${familiesManual.length}`,
-      '写入文件：authorization.json、upgrade-policy.json、release-policy.json、rule-family-decisions.json'
+      ...(preview.samples ?? []).slice(0, 6).map((sample) => {
+        const first = sample.items[0];
+        return `样本 ${sample.familyId}：${first ? `${first.file ?? '?'}:${first.line ?? '?'} ${first.rule}` : '无问题'}`;
+      }),
+      '写入文件：authorization.json、upgrade-policy.json、release-policy.json、rule-family-decisions.json、sample-diff/'
     ];
     const confirmed = await vscode.window.showWarningMessage(
       summary.join('\n') + '\n\n确认写入并开始本轮？',

@@ -66,6 +66,8 @@ export interface AuthorizationV1 {
     families: StaticFamilyGrant;
     maxBatch?: number;
     sampleDiffRequired?: boolean;
+    /** 人查看样本 diff 后确认的时间；applyAuthorization 生成样本时写入 */
+    sampleDiffAckAt?: string;
   };
   release?: {
     maxManualItems?: number;
@@ -448,7 +450,23 @@ export function validateAuthorization(
           sampleDiffRequired = raw.static.sampleDiffRequired;
         }
       }
-      staticGrant = { families: validateFamilies(raw.static.families, errors, warnings), maxBatch, sampleDiffRequired };
+      let sampleDiffAckAt: string | undefined;
+      if (raw.static.sampleDiffAckAt !== undefined) {
+        if (
+          typeof raw.static.sampleDiffAckAt !== 'string' ||
+          !Number.isFinite(Date.parse(raw.static.sampleDiffAckAt))
+        ) {
+          errors.push('static.sampleDiffAckAt 必须是 ISO 时间');
+        } else {
+          sampleDiffAckAt = raw.static.sampleDiffAckAt;
+        }
+      }
+      staticGrant = {
+        families: validateFamilies(raw.static.families, errors, warnings),
+        maxBatch,
+        sampleDiffRequired,
+        sampleDiffAckAt
+      };
     }
   }
 

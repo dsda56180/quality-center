@@ -18,6 +18,7 @@ import {
   writeAuthorization
 } from './authorization';
 import { ensureRun, readRunState } from './runState';
+import { buildSampleDiffs, sampleDiffMarkdown, writeSampleDiffFiles, type FamilySample } from './sampleDiff';
 import { defaultPolicyDocument } from './upgradePolicy';
 import { readReleasePolicy } from './releasePolicy';
 import { applyRuleFamilyDecision } from './ruleFamilyState';
@@ -109,6 +110,7 @@ export interface ApplyAuthorizationResult {
   errors: string[];
   warnings: string[];
   writtenFiles: string[];
+  samples?: FamilySample[];
 }
 
 function upgradePolicyWrite(root: string, value: AuthorizationV1, written: string[]): void {
@@ -259,6 +261,7 @@ export interface PreviewAuthorizationResult {
   value?: AuthorizationV1;
   errors: string[];
   warnings: string[];
+  samples?: FamilySample[];
 }
 
 /** 只校验不写：CLI 必须先展示摘要、确认后才调用 applyAuthorization */
@@ -305,7 +308,8 @@ export function previewAuthorization(root: string, raw: unknown, options: { now?
   if (preflight.length) {
     return { ok: false, errors: preflight, warnings: validation.warnings };
   }
-  return { ok: true, value, errors: [], warnings: validation.warnings };
+  const samples = buildSampleDiffs(root, value.static?.families.accepted ?? []);
+  return { ok: true, value, errors: [], warnings: validation.warnings, samples };
 }
 
 /**
@@ -330,7 +334,9 @@ export function applyAuthorization(root: string, raw: unknown, options: { now?: 
     };
   }
   const written: string[] = [];
+  const recordedSamples = preview.samples ?? [];
   try {
+    written.push(...writeSampleDiffFiles(root, recordedSamples));
     upgradePolicyWrite(root, value, written);
     releasePolicyWrite(root, value, written);
     familiesWrite(root, value, written);
@@ -349,6 +355,10 @@ export function applyAuthorization(root: string, raw: unknown, options: { now?: 
   const stamped: AuthorizationV1 = {
     ...value,
     runId,
+    static:
+      value.static && value.static.sampleDiffRequired && recordedSamples.length > 0
+        ? { ...value.static, sampleDiffAckAt: (options.now ?? new Date()).toISOString() }
+        : value.static,
     binding: { ...value.binding, policyFingerprint: policyFingerprint(root) }
   };
   writeAuthorization(root, stamped);
@@ -370,7 +380,7 @@ export function applyAuthorization(root: string, raw: unknown, options: { now?: 
     fingerprint: stamped.binding.policyFingerprint
   });
   written.push('.quality-center/authorization-events.jsonl');
-  return { ok: true, value: stamped, errors: [], warnings: preview.warnings, writtenFiles: written };
+  return { ok: true, value: stamped, errors: [], warnings: preview.warnings, writtenFiles: written, samples: recordedSamples };
 }
 
 /** 撤销：只改授权状态；已接受风险不会自动撤回，必须显式 revoke（避免审计静默消失） */
@@ -391,7 +401,7 @@ export function revokeAuthorization(root: string, by: string): { ok: boolean; er
   return { ok: true, value: next };
 }
 
-export function authorizationSummary(value: AuthorizationV1): string {
+export function authorizationSummary(value: AuthorizationV1, samples: FamilySample[] = []): string {
   const crossLine = value.upgrade.crossLine.packages.map((item) => `${item.packageName}@${item.to}`).join(', ') || '无';
   const dm = value.upgrade.dependencyManagement.packages.map((item) => item.packageName).join(', ') || '无';
   const families =
@@ -402,7 +412,7 @@ export function authorizationSummary(value: AuthorizationV1): string {
     ]
       .filter(Boolean)
       .join(' / ') || '无';
-  return [
+  const lines = [
     `授权 ${value.authorizationId}（${value.grantedBy}，到期 ${value.expiresAt}）`,
     `终态策略：${value.terminalPolicy}；范围：${value.scopes.join(', ')}`,
     `跨大版本：${crossLine}`,
@@ -410,5 +420,9 @@ export function authorizationSummary(value: AuthorizationV1): string {
     `规则族：${families}`,
     `人工阈值：${value.release?.maxManualItems ?? 0}；测试要求：${value.release?.requireTests ?? true}`,
     `密钥：${value.secrets?.rotationConfirmedBy ? '已确认轮换' : '仅报告'}；P0 预接受：${value.risks?.accepted.length ?? 0}`
-  ].join('\n');
+  ];
+  if (samples.length > 0) {
+    lines.push('', sampleDiffMarkdown(samples));
+  }
+  return lines.join('\n');
 }
