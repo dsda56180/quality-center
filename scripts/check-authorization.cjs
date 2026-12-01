@@ -290,6 +290,34 @@ assert.strictEqual(applied.ok, true, applied.errors.join('; '));
 const boundAuth = JSON.parse(fs.readFileSync(path.join(sprintRoot, '.quality-center', 'authorization.json'), 'utf8'));
 assert.ok(boundAuth.runId, '授权写入时必须绑定 runId，保证一授权一 run');
 
+// T34：授权 → 工作队列 → 批次写回；只有 verified 且带证据才扣账
+boundAuth.static.families.accepted = ['expose-internal'];
+fs.writeFileSync(path.join(sprintRoot, '.quality-center', 'authorization.json'), JSON.stringify(boundAuth));
+fs.writeFileSync(
+  path.join(sprintRoot, '.quality-center', 'issues.json'),
+  JSON.stringify({
+    generatedAt: new Date().toISOString(),
+    issues: [
+      { source: 'spotbugs', severity: 'medium', file: path.join(sprintRoot, 'src/A.java'), line: 10, rule: 'EI_EXPOSE_REP', message: 'may expose internal representation' },
+      { source: 'spotbugs', severity: 'medium', file: path.join(sprintRoot, 'src/B.java'), line: 20, rule: 'EI_EXPOSE_REP2', message: 'stores external mutable object' }
+    ]
+  })
+);
+const queueApi = require(path.join(__dirname, '..', 'out', 'workQueue.js'));
+const queue = queueApi.buildWorkQueue(sprintRoot);
+assert(queue && queue.items.length === 2, '授权族必须生成 2 条静态项');
+assert.strictEqual(queue.batches.length, 1, '同族应合成 1 个批次');
+const queueFile = queueApi.writeWorkQueue(sprintRoot, queue);
+assert(fs.existsSync(queueFile), '队列要落盘');
+const noEvidence = queueApi.recordBatchResult(sprintRoot, queue.batches[0].batchId, { status: 'verified' });
+assert.strictEqual(noEvidence.ok, false, 'verified 不带证据必须拒绝');
+const done = queueApi.recordBatchResult(sprintRoot, queue.batches[0].batchId, {
+  status: 'verified',
+  evidence: ['mvn package 通过', '定向复扫 0 条']
+});
+assert.strictEqual(done.ok, true, done.error);
+assert.strictEqual(queueApi.queueSummary(done.queue).remainingBatches, 0, 'verified 后队列必须清空');
+
 const policy = JSON.parse(fs.readFileSync(path.join(sprintRoot, '.quality-center', 'upgrade-policy.json'), 'utf8'));
 assert.strictEqual(policy.runTests, false, '授权写穿 runTests');
 assert.strictEqual(policy.allowDependencyManagement, false, '全局 DM 开关必须保持 false');

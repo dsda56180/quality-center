@@ -45,6 +45,7 @@ import {
   loadAuthorization
 } from './authorization';
 import { applyRuleFamilyDecision, type RuleFamilyDecisionStatus } from './ruleFamilyState';
+import { ensureWorkQueue, nextBatch, queueSummary, recordBatchResult, type BatchResultInput } from './workQueue';
 import {
   beginRun,
   beginTool,
@@ -450,6 +451,50 @@ const TOOLS: ToolDef[] = [
     inputSchema: {
       type: 'object',
       properties: { path: PATH_PROP }
+    }
+  },
+  {
+    name: 'quality_work_queue',
+    description:
+      '读取/生成一次性授权的工作队列：把已授权静态族与 DM 项拆成有 batchId 的批次。只返回下一批与计数，不读全量明细；没有 active 授权时返回 absent。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: PATH_PROP,
+        refresh: { type: 'boolean', description: 'true 时按当前扫描/授权重建队列（默认复用已有队列）' }
+      }
+    }
+  },
+  {
+    name: 'quality_batch_result',
+    description:
+      '写回授权批次执行结果：status=verified 必须带 evidence（构建/复扫/文件清单），verified 后才从队列扣账。failed 表示该批失败，不能开下一批。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: PATH_PROP,
+        batchId: { type: 'string', description: 'quality_work_queue 返回的 batchId' },
+        status: { type: 'string', enum: ['verified', 'failed', 'fixed'] },
+        evidence: {
+          type: 'array',
+          items: { type: 'string' },
+          description: '验证证据：构建通过、定向复扫结果、改动文件清单等'
+        },
+        items: {
+          type: 'array',
+          description: '可选：逐项结果 { id, status, evidence }',
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string' },
+              status: { type: 'string', enum: ['queued', 'running', 'fixed', 'verified', 'failed', 'skipped'] },
+              evidence: { type: 'array', items: { type: 'string' } }
+            },
+            required: ['id']
+          }
+        }
+      },
+      required: ['batchId', 'status']
     }
   },
   {
@@ -1174,6 +1219,75 @@ async function callTool(name: string, params: Record<string, unknown>): Promise<
         secretsConfirmed: Boolean(value.secrets?.rotationConfirmedBy),
         acceptedRisks: value.risks?.accepted.map((item) => item.riskId) ?? [],
         nextStep: '只在清单范围内自动执行；清单外一律写入等待授权/终态报告，不得用参数绕过'
+      });
+    }
+    case 'quality_work_queue': {
+      const authorization = loadAuthorization(root);
+      if (!authorization.exists || !isAuthorizationActive(authorization)) {
+        return asText({
+          exists: false,
+          status: authorization.exists ? authorization.status : 'absent',
+          nextStep: '没有 active 授权：不需要工作队列；跨线/DM/族仍走人工确认或终态报告'
+        });
+      }
+      const queue = ensureWorkQueue(root);
+      if (!queue) {
+        return asText({ exists: false, status: 'no-authorized-work', nextStep: '授权范围内没有可入队的静态族/DM 项' });
+      }
+      const batch = nextBatch(queue);
+      return asText({
+        exists: true,
+        authorizationId: queue.authorizationId,
+        runId: queue.runId,
+        summary: queueSummary(queue),
+        batch: batch
+          ? {
+              batchId: batch.batchId,
+              kind: batch.kind,
+              label: batch.label,
+              size: batch.size,
+              sampleDiffId: batch.sampleDiffId,
+              itemIds: batch.itemIds,
+              items: queue.items
+                .filter((item) => batch.itemIds.includes(item.id))
+                .slice(0, 10)
+                .map((item) => ({
+                  id: item.id,
+                  file: item.file,
+                  line: item.line,
+                  rule: item.rule,
+                  packageName: item.packageName,
+                  message: item.message
+                }))
+            }
+          : undefined,
+        nextStep: batch
+          ? '按 batchId 执行这一批；完成后调 quality_batch_result 写回证据，不要一次领多批'
+          : '队列已清空，可以 quality_finalize'
+      });
+    }
+    case 'quality_batch_result': {
+      const batchId = typeof params.batchId === 'string' ? params.batchId.trim() : '';
+      const status = params.status as BatchResultInput['status'];
+      if (!batchId || !['verified', 'failed', 'fixed'].includes(status)) {
+        return asText({ error: 'batchId 与 status（verified/failed/fixed）必填' }, true);
+      }
+      const evidence = Array.isArray(params.evidence)
+        ? params.evidence.filter((item): item is string => typeof item === 'string')
+        : [];
+      const items = Array.isArray(params.items)
+        ? (params.items as NonNullable<BatchResultInput['items']>)
+        : undefined;
+      const result = recordBatchResult(root, batchId, { status, evidence, items });
+      if (!result.ok) {
+        return asText({ error: result.error, batchId }, true);
+      }
+      return asText({
+        ok: true,
+        batchId,
+        status,
+        summary: queueSummary(result.queue!),
+        nextStep: status === 'verified' ? '本批已扣账；继续 quality_work_queue 取下一批' : '本批失败：先定位，不要开下一批'
       });
     }
     case 'quality_rule_family': {

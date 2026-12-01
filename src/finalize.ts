@@ -25,6 +25,7 @@ import {
   loadAuthorization
 } from './authorization';
 import { readReleasePolicy, type ReleasePolicy } from './releasePolicy';
+import { ensureWorkQueue, queueSummary } from './workQueue';
 
 export type RiskLevel = 'P0' | 'P1' | 'P2';
 export type RiskAcceptanceStatus = 'pending' | 'accepted' | 'rejected';
@@ -517,6 +518,22 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
     };
   }
   const scopes = state?.scopes ?? [];
+  // 授权是预算，队列是执行。active 授权下队列没清空，不允许用 finalize 把“没干”记成“终态”。
+  const authNow = loadAuthorization(root);
+  if (authNow.exists && isAuthorizationActive(authNow)) {
+    const queue = ensureWorkQueue(root);
+    if (queue) {
+      const queueStats = queueSummary(queue);
+      if (queueStats.remainingBatches > 0) {
+        return {
+          ok: false,
+          reason:
+            `授权工作队列还有 ${queueStats.remainingBatches} 个批次 / ${queueStats.remaining} 项未验证：` +
+            '先按 quality_work_queue 的 batchId 执行并写回证据，队列清空后再 finalize。'
+        };
+      }
+    }
+  }
   const wantsStatic = scopes.includes('all') || scopes.includes('static');
   const staticCount = Math.max(
     0,

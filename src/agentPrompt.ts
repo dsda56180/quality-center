@@ -104,7 +104,8 @@ function readAuthorizationSection(root: string): string[] {
     `- dependencyManagement：${dm}；全局 allowDependencyManagement 仍为 false。`,
     `- 规则族：${families}；未列出的族不得由你自批，写进终态报告。`,
     `- 密钥：${value.secrets?.rotationConfirmedBy ? `已由 ${value.secrets.rotationConfirmedBy} 确认轮换` : '仅报告，不得声称已清理'}；P0 预接受 ${value.risks?.accepted.length ?? 0} 项。`,
-    `- 清单外不得通过 quality_upgrade_apply.allowCrossLine、quality_upgrade_authorize 或 quality_rule_family 扩权；${value.terminalPolicy === 'report-and-finish' ? '未授权项写入 carryover 后收尾，不要逐项中断提问。' : '到未授权项时停在 needs-confirm。'}`
+    `- 清单外不得通过 quality_upgrade_apply.allowCrossLine、quality_upgrade_authorize 或 quality_rule_family 扩权；${value.terminalPolicy === 'report-and-finish' ? '未授权项写入 carryover 后收尾，不要逐项中断提问。' : '到未授权项时停在 needs-confirm。'}`,
+    '- 授权范围的实际执行顺序由 quality_work_queue 决定：先取一个 batchId，完成后 quality_batch_result 写回证据；verified 才扣账，队列清空才 quality_finalize。'
   ];
 }
 

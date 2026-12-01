@@ -21,6 +21,7 @@ import {
   UpgradePlanFile
 } from './upgradePlanFile';
 import { readUpgradeIndex } from './upgradeEvents';
+import { ensureWorkQueue, failedBatch, nextBatch, queueSummary } from './workQueue';
 
 const QC = 'node .quality-center/bin/qc.cjs';
 
@@ -55,6 +56,7 @@ export type NextActionKind =
   | 'install'
   | 'integrate'
   | 'confirm'
+  | 'execute-batch'
   | 'finalize';
 
 export interface NextBlocker {
@@ -80,6 +82,17 @@ export interface NextActionPayload {
   action: NextActionKind;
   command: string;
   why: string;
+  /** 授权批次：next 一次只推一个，AI 执行完必须写回证据 */
+  batch?: {
+    batchId: string;
+    kind: string;
+    label: string;
+    size: number;
+    sampleDiffId?: string;
+    itemIds: string[];
+    items: { id: string; file?: string; line?: number; rule?: string; packageName?: string; message?: string }[];
+    summary: ReturnType<typeof queueSummary>;
+  };
   /** 下一步是否还必须执行；false 只用于确实无可执行项，仍必须 finalize */
   mustContinue: boolean;
   /** 本轮未收尾前不允许把回答当成完成 */
@@ -597,6 +610,79 @@ function computeNextAction(root: string): NextActionPayload {
         scan,
         policy
       };
+    }
+    const queue = ensureWorkQueue(root);
+    if (queue) {
+      const broken = failedBatch(queue);
+      if (broken) {
+        return {
+          ...base,
+          state: 'blocked',
+          title: `授权批次 ${broken.batchId} 失败：${broken.label}`,
+          action: 'explain',
+          command: `${QC} explain . --json`,
+          why: '批次失败不能开下一批；先按证据定位，修不动则回滚该批并把剩余项转人工',
+          plan: planInfo,
+          batch: {
+            batchId: broken.batchId,
+            kind: broken.kind,
+            label: broken.label,
+            size: broken.size,
+            sampleDiffId: broken.sampleDiffId,
+            itemIds: broken.itemIds,
+            items: queue.items
+              .filter((item) => broken.itemIds.includes(item.id))
+              .map((item) => ({
+                id: item.id,
+                file: item.file,
+                line: item.line,
+                rule: item.rule,
+                packageName: item.packageName,
+                message: item.message
+              })),
+            summary: queueSummary(queue)
+          },
+          pom: status.pom,
+          scan,
+          policy
+        };
+      }
+      const batch = nextBatch(queue);
+      if (batch) {
+        const queueStats = queueSummary(queue);
+        return {
+          ...base,
+          state: 'partial',
+          title: `授权批次 ${batch.batchId} 待执行：${batch.label}`,
+          action: 'execute-batch',
+          command: `${QC} queue . --json`,
+          why: '授权只给了执行预算；一次只做一个批次，完成后用 quality_batch_result 写回构建/复扫/文件证据，verified 后才扣账',
+          progress: `批次 ${queueStats.remainingBatches} 个待处理，项 ${queueStats.remaining} 条`,
+          plan: planInfo,
+          batch: {
+            batchId: batch.batchId,
+            kind: batch.kind,
+            label: batch.label,
+            size: batch.size,
+            sampleDiffId: batch.sampleDiffId,
+            itemIds: batch.itemIds,
+            items: queue.items
+              .filter((item) => batch.itemIds.includes(item.id))
+              .map((item) => ({
+                id: item.id,
+                file: item.file,
+                line: item.line,
+                rule: item.rule,
+                packageName: item.packageName,
+                message: item.message
+              })),
+            summary: queueStats
+          },
+          pom: status.pom,
+          scan,
+          policy
+        };
+      }
     }
     return {
       ...base,

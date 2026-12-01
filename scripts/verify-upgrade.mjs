@@ -489,6 +489,10 @@ async function main() {
     names.includes('quality_finalize') && names.includes('quality_fix_rollback')
   );
   check('MCP 工具包含 quality_rule_family', names.includes('quality_rule_family'));
+  check(
+    'MCP 工具包含工作队列读写',
+    names.includes('quality_work_queue') && names.includes('quality_batch_result')
+  );
 
   const baselineDigest = {
     generatedAt: new Date().toISOString(),

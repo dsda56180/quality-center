@@ -239,6 +239,9 @@ AI 已经能读 pom、跑 mvn、改文件；插件不再和模型比“会不会
 | `quality_upgrade_check` | pending / partial / applied / stale / drift，CI 与 AI 收尾都用它；`stale` 表示计划生成后 pom 被改过且 0 项落盘，直接重新生成计划即可 |
 | `quality_upgrade_revert` | 回到计划前快照；pom 被手工改过时拒绝 |
 | `quality_finalize` | 插件口径收尾：基线/最终计数、按来源变化、首次可见、计划进度、构建/测试与阻塞，写 `final-report.json / .md` |
+| `quality_authorization` | 只读查看一次性授权（状态/终态策略/跨线/DM/族/风险）；MCP 不提供写授权工具 |
+| `quality_work_queue` | 读取/生成一次性授权的工作队列；把已授权静态族与 DM 项拆成 `batchId`，`next` 一次只推一个批次 |
+| `quality_batch_result` | 批次执行后写回结果；`verified` 必须带构建/复扫/文件证据，只有 verified 才从队列扣账 |
 | `quality_rule_family` | 对静态规则族登记整族决定（`accepted` / `rejected` / `manual`）；只接受当前规则表内的 `familyId`，未知 ID（含 backlog 规则名）返回 `isError` + `validFamilyIds` 且不落盘 |
 | `quality_phase` | AI 显式推进阶段（`static_fix` 等），面板与事件日志据此显示当前阶段 |
 
@@ -267,6 +270,8 @@ node <扩展目录>/out/cli.js fix <项目> --write           # 写回文件，�
 node <扩展目录>/out/cli.js tools status --json          # 工具是否就绪
 node <扩展目录>/out/cli.js tools install mvn            # 缺失工具自动安装
 node <扩展目录>/out/cli.js report --md                  # 复用已有结果
+node <扩展目录>/out/cli.js queue <项目> --json           # 一次性授权的工作队列与下一批 batchId
+node <扩展目录>/out/cli.js batch-result <项目> --batch <id> --status verified --evidence "mvn package 通过|定向复扫 0 条"
 ```
 
 ### 升级计划与编辑器接入

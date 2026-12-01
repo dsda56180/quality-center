@@ -867,7 +867,8 @@ A 落地时必须带两个修正，否则授权会被绕过或过度放大：
 - T32：干净 sms 已跑通“一次授权 → framework/independent/cross-line 自动落盘 → 终态报告并消费授权”；终态 `blocked`（跨线 companion 不兼容 + 静态项未修），授权链本身无死锁。小 fixture 未单独建，状态 **部分完成**。
 - T32 实测修复：授权首次使用时绑定 runId（`applyUpgradePlan`），已授权 DM 计入 eligible 而不是 awaiting（`finalize`）。
 - T33：`pickFixedVersion` 已保证“同线有修复优先同线”，本次补断言固化；跨线 companion（`poi-ooxml` 需同步 `poi`）仍按逐包候选，属后续增强。
-- T39（先行部分）：`authorize` 写入时即创建/绑定 `runId`，并做“已绑定其他 run”预检；`authorization.granted` 事件记录 `runId`。剩余事件类型（batch-start/batch-result）随 T34 落地。
+- T34（已实现）：`src/workQueue.ts` + `quality_work_queue` / `quality_batch_result` + CLI `queue` / `batch-result`；干净 sms 授权现场拆成 9 批 / 194 项（175 静态 + 19 DM），`next` 返回 `execute-batch` 与 batchId；`finalize` 在队列未清空时拒绝。批次写回必须带证据，verified 才扣账。
+- T39（先行实现）：`authorize` 写入时即创建/绑定 `runId`，并做“已绑定其他 run”预检；`authorization.granted` 事件记录 `runId`。batch-start/batch-result 事件仍待补。
 - 重修设计：见 16.13–16.15；T29/T32/T33 分别并入 T36/T37/T35，新增 T34–T39。
 - 现场核对：旧干净 sms 的 `eligible` 由 190 降至 189，跨版本 1 项进入 `awaiting-authorization`，死锁根因已消除。
 
@@ -934,7 +935,7 @@ A 落地时必须带两个修正，否则授权会被绕过或过度放大：
 4. **静态批量先看样本。** 样本 diff 在授权阶段生成并留痕；执行按 `maxBatch` 分批，失败回滚该批，不无限重试。
 5. **计划跟不上授权就自动 rebase。** 授权写穿后计划必须重建，`next` 直接给 `execute-batch` 或 `replan`，不返回“有 eligible 但不知做什么”。
 
-#### 16.13.3 工作队列（T34）
+#### 16.13.3 工作队列（T34，已实现 2026-12-01）
 
 新增 `.quality-center/work-queue.json`：
 

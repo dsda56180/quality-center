@@ -45,6 +45,7 @@ import { buildAgentFacts, buildAgentPrompt, type AgentScope } from './agentPromp
 import { beginRun, beginTool, endTool, finishRun, readRunState, setRunActor } from './runState';
 import { authorizationSummary, applyAuthorization, previewAuthorization, revokeAuthorization } from './authorize';
 import { loadAuthorization } from './authorization';
+import { ensureWorkQueue, readWorkQueue, recordBatchResult, workQueueMarkdown } from './workQueue';
 
 const HELP = `质量中心（quality-center）命令行 —— 给 AI agent 与 CI 用的无界面接口
 
@@ -65,6 +66,9 @@ const HELP = `质量中心（quality-center）命令行 —— 给 AI agent 与 
   quality-center upgrade revert [目录]   回滚到计划生成前的 pom 快照
   quality-center upgrade log [目录]      查看升级事件流与计划汇总（--plan / --limit / --json）
   quality-center authorize [目录]       人类授权：读取清单、确认后写穿策略（仅 TTY；--show/--revoke）
+  quality-center queue [目录] [--json]   查看/生成一次性授权的工作队列与下一批
+  quality-center batch-result [目录] --batch <id> --status verified|failed (--evidence <文本>)
+                                         批次执行完写回证据；verified 必须带证据
   quality-center integrate [目录]        写入策略/启动器/Skill 与各编辑器适配器
   quality-center mcp                     以 MCP(stdio) 服务端运行，供 agent 直接调用
   quality-center help | version
@@ -129,7 +133,7 @@ interface Args {
 function parseArgs(argv: string[]): Args {
   const flags: Record<string, string | true> = {};
   const positional: string[] = [];
-  const takesValue = new Set(['--only', '--fail-on', '--out', '--path', '--plan', '--hash', '--group', '--detail', '--top', '--log', '--mute', '--sarif', '--failure', '--scope', '--rebase', '--file', '--by']);
+  const takesValue = new Set(['--only', '--fail-on', '--out', '--path', '--plan', '--hash', '--group', '--detail', '--top', '--log', '--mute', '--sarif', '--failure', '--scope', '--rebase', '--file', '--by', '--batch', '--status', '--evidence']);
   for (let i = 0; i < argv.length; i += 1) {
     const item = argv[i];
     if (item.startsWith('--')) {
@@ -815,6 +819,54 @@ async function explainCommand(args: Args): Promise<number> {
   return explanation.ok ? 0 : 1;
 }
 
+async function queueCommand(args: Args): Promise<number> {
+  const root = targetRoot(args);
+  if (!fs.existsSync(root)) {
+    progress(`目录不存在：${root}`);
+    return 2;
+  }
+  const queue = ensureWorkQueue(root);
+  if (!queue) {
+    progress('没有 active 授权；先用 quality-center authorize 生成授权，或授权已消费');
+    return 3;
+  }
+  if (args.flags['--json'] === true) {
+    process.stdout.write(`${JSON.stringify(queue, null, 2)}\n`);
+    return 0;
+  }
+  process.stdout.write(`${workQueueMarkdown(queue)}\n`);
+  return 0;
+}
+
+async function batchResultCommand(args: Args): Promise<number> {
+  const root = targetRoot(args);
+  if (!fs.existsSync(root)) {
+    progress(`目录不存在：${root}`);
+    return 2;
+  }
+  const batchId = typeof args.flags['--batch'] === 'string' ? String(args.flags['--batch']) : '';
+  const status = typeof args.flags['--status'] === 'string' ? String(args.flags['--status']) : '';
+  const rawEvidence = typeof args.flags['--evidence'] === 'string' ? String(args.flags['--evidence']) : '';
+  if (!batchId || !['verified', 'failed', 'fixed'].includes(status)) {
+    progress('用法：quality-center batch-result . --batch <id> --status verified|failed|fixed [--evidence <文本，多条用 | 分隔>]');
+    return 3;
+  }
+  const result = recordBatchResult(root, batchId, {
+    status: status as 'verified' | 'failed' | 'fixed',
+    evidence: rawEvidence ? rawEvidence.split('|').map((item) => item.trim()).filter(Boolean) : []
+  });
+  if (!result.ok) {
+    progress(`写回失败：${result.error}`);
+    return 2;
+  }
+  if (args.flags['--json'] === true) {
+    process.stdout.write(`${JSON.stringify(result.queue, null, 2)}\n`);
+  } else {
+    process.stdout.write(`批次 ${batchId} 已记为 ${status}\n`);
+  }
+  return 0;
+}
+
 async function statusCommand(args: Args): Promise<number> {
   const root = targetRoot(args);
   if (!fs.existsSync(root)) {
@@ -940,6 +992,10 @@ async function dispatch(args: ReturnType<typeof parseArgs>): Promise<number> {
       return statusCommand(args);
     case 'next':
       return nextCommand(args);
+    case 'queue':
+      return queueCommand(args);
+    case 'batch-result':
+      return batchResultCommand(args);
     case 'explain':
       return explainCommand(args);
     case 'prompt':
