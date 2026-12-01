@@ -226,3 +226,16 @@ POI 处置：按推荐永久排除该跨线，`pom.xml` 的 `poi.version` 从 5.
 | 平台 | Windows 通过 `mvn.cmd` + shell 启动；Linux/macOS 直接 `mvn` |
 
 结论：`--resolver maven` 路径完全不调用 curl，认证私服、镜像与离线模式由 Maven 自身解析器处理。默认仍保留 metadata 快路径，避免每个计划都启动多次 Maven。
+
+### T49/T50 范围覆盖修正（2026-12-01）
+
+| 项 | 结果 |
+| --- | --- |
+| 旧问题 | r5 `run-state.scopes` 为空，旧 `finalize` 回退成 `all` 并硬编码 `authorized=true`；static 294 项全部显示 `not-run`，code 87 项也被当作未进阶段 |
+| 新字段 | `scopeCoverage` 增加 `authorizationLevel`、`executableOpen`、`awaitingCount`、`manualCount`；static 额外给 `authorizedFamilies/totalFamilies` |
+| 新口径 | `authorization.scopes` 为唯一范围来源；只有 `executableOpen>0` 才要求阶段或阻断；未授权项记 `awaiting-authorization`；code 87 项记 `manual` |
+| r5 重算 | upgrade partial / 可执行 0 / 待授权 44；static partial 1/12 / 可执行 0 / 待授权 143 / 人工 151；code manual 87；secrets blocked 8 |
+| 终态 | 仍 `completed` + `conditional`，但报告明确 `completed` 只代表本轮收尾，不代表全范围或发布就绪 |
+| 断言 | 新增“范围覆盖以 authorization.scopes 为准”和“授权摘要暴露部分覆盖”两项；`verify:upgrade` 200 通过 0 失败 |
+
+结论：r5 的 `eligibleRemaining=0` 仍是授权内 upgrade + `serial-version` 的真实结果；报告不再把 `completed` 暗示成全范围或发布就绪，也不再把这些项整段误报成 `not-run`。

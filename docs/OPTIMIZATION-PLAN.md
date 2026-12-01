@@ -1115,3 +1115,41 @@ A 落地时必须带两个修正，否则授权会被绕过或过度放大：
 2. 每个任务必须先补可离线运行的断言，再接真实 sms。
 3. T46 失败时只修导致 `eligible` 不清零的根因，不通过手工改 pom 或提高 `allowPartial` 绕过。
 4. `unavailable-fix` 是真实结论，不是失败：报告要保留 advisory 版本、仓库最高可用版本与建议动作。
+
+### 16.20 范围覆盖账本修正（T49/T50，2026-12-01）
+
+**问题**：r5 报告的 `status=completed`、`eligibleRemaining=0` 是真的，但 `scopeCoverage` 同时写着 code 87 项、static 294 项 `not-run`，容易被理解成“全范围已完成”。根因不在执行，而在范围账本：
+
+1. `finalize` 用 `run-state.scopes` 判断范围，r5 的 run-state 没有写 scopes；空数组被旧代码回退成 `all`。
+2. `scopeCoverage.authorized` 被硬编码为 `true`，即使授权 `all` 只接受了 `serial-version` 一个静态族。
+3. 静态硬门禁用“静态项总数 > 0”，无法区分“授权内还没修”和“未授权、只能等下一轮”的项，导致一边误判一边放过。
+4. `phaseEntered=false` 被直接映射成 `not-run`，但 code 87 项其实是人工判断，不是“没进阶段的可执行项”。
+
+**修正后的模型**：
+
+| 维度 | 事实来源 | 含义 |
+| --- | --- | --- |
+| `authorized` | `authorization.scopes` | 范围是否在授权清单内；`run-state.scopes` 只作兜底 |
+| `authorizationLevel` | 授权清单 | `full` 全量、`partial` 只覆盖部分族/DM、`scope-only` 只有范围没有执行清单、`none` 未授权 |
+| `executableOpen` | 账本 | 当前授权下还能自动执行、但尚未完成的项；只有它 >0 才要求进入阶段或阻断收尾 |
+| `awaitingCount` | 账本 | 未进授权清单，下一轮才能执行的项；记条件，不阻断本轮 |
+| `manualCount` | 账本 | 人工判断/拒绝项；影响 ready，不影响 completed |
+| `status` | 以上字段 | `covered/not-run/in-progress/awaiting-authorization/manual/blocked` |
+
+**门禁规则**：`completed` 仍表示“本轮 run 已收尾”，不表示发布就绪；`releaseReady` 继续独立。只有 `executableOpen > 0` 且未进入阶段，才是真正的 `not-run` 阻断/条件。未授权项不得把 `completed` 拉黑，但必须在 `awaiting-authorization` 与报告中保留。
+
+**r5 重算结果**（只读重算，原报告已还原）：
+
+- upgrade：授权级别 partial，可执行 0，待授权 44；
+- static：授权级别 partial，规则族 1/12，可执行 0，待授权 143，人工 151，`phaseEntered=true`（由已验证批次反推）；
+- code：87 项全部为人工，不再是 not-run；
+- secrets：8 项 blocked；
+- 终态仍为 `completed` + `conditional`，但不再暗示 code/static 全范围已完成。
+
+**为什么不选另外两种方案**：
+
+- 继续用“静态项总数 > 0”硬门禁：未授权静态项会让任何 `all` 授权永远无法收尾，等于把授权外工作变成阻断。
+- 只改 `authorized` 展示、不改门禁：报告会说“部分授权”，但 `executableOpen` 仍可能被漏掉，账本和门禁不同源。
+- 当前方案把“范围、授权级别、可执行/待授权/人工、阶段”拆开，才可能同时做到“授权内清零”和“未授权项如实保留”。
+
+**仍存在的边界**：code/static 的实际批量执行器还没有覆盖全部授权族；`ready` 仍要求 `manual=0`，r5 的 394 项人工不是本轮能自动消除的。下一步应先按 `executableOpen>0` 的族补执行队列，而不是直接把 `all` 当成全族全 DM。

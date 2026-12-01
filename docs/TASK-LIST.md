@@ -2,8 +2,8 @@
 
 > 快照：2026-12-01
 > 当前插件版本：0.32.16
-> 当前 main：文档提交见 `git log`；代码基线见 T47 之后的提交
-> 验证基线：`npm run verify:all` 通过；`verify:upgrade` 198 通过 0 失败；`verify:e2e` ready/incompatible/no-auth 三场景通过
+> 当前 main：文档提交见 `git log`；代码基线 `701fb3a`（T49/T50 范围覆盖）
+> 验证基线：`npm run verify:all` 通过；`verify:upgrade` 200 通过 0 失败；`verify:e2e` ready/incompatible/no-auth 三场景通过
 > 设计源：`docs/OPTIMIZATION-PLAN.md` 第 16 节；现状源：`docs/PROJECT-STATUS.md`；证据源：`docs/E2E-VERIFICATION-20261201.md`
 
 本文件把 T24–T39 的历史任务与 T40–T48 的新优化合并成一张可执行清单。只记录任务、依赖、验收和状态；设计理由不在此重复。
@@ -52,6 +52,9 @@
 | T46 | 严格覆盖范围复测：干净 sms + 宽授权，禁止手工改 pom，要求 `eligible=0` 后 strict finalize | P0 | T42/T43/T44 | `status` 允许 blocked/conditional，但 `eligibleRemaining=0`；授权 `consumed`；无 `allowPartial` | done `9398433`（r5 现场） |
 | T47 | Maven Resolver 适配器替换 `curl`：认证仓库、镜像、离线缓存 | P3 | T42 | 不依赖外部 `curl`；私服认证与镜像配置生效；离线可复现 | done（opt-in，见代码提交） |
 | T48 | 文档同步：设计、现状、E2E、任务清单一致性 | P0 | 当前 | 四份文档同一提交哈希、同一计数口径 | done（本文件） |
+| T49 | 范围覆盖账本：以 `authorization.scopes` 为准，拆分可执行/待授权/人工，修正 static/code 误判 | P0 | T43/T44 | `scopeCoverage` 有 `authorizationLevel/executableOpen/awaitingCount/manualCount`；空 `run-state.scopes` 不再回退掩盖授权；未授权静态项不误判 `not-run` | done `701fb3a` |
+| T50 | 授权覆盖摘要：`all` 不等于全族全 DM，授权摘要展示静态族/DM/跨线覆盖 | P0 | T49 | `quality-center authorize --show`/摘要能看到“静态族 1/12、DM N、跨线 M，未列项待授权” | done `701fb3a` |
+| T51 | 验证与收口：198→200 断言、r5 只读重算、四文档一致性 | P0 | T49/T50 | `verify:all` 全绿；r5 覆盖重算不改原报告；文档记录 completed≠releaseReady | done（本文件） |
 
 ## 4. 执行顺序
 
@@ -96,6 +99,17 @@ T47 用 Maven Resolver 替换 `curl`，支持认证仓库/镜像/离线缓存；
 
 状态：**done（opt-in）**。`--resolver maven` 走 `mvn dependency:get`，使用 Maven settings 的镜像/认证/本地仓库，`--offline-repo` 映射 `mvn -o`；不依赖 curl。默认仍用 metadata 以保持计划生成速度，接线人可在授权前显式切换。
 
+### 第 5 波：范围覆盖修正（P0）
+
+1. T49：`finalize` 不再用 `run-state.scopes` 空值回退 `all`；范围覆盖以 `authorization.scopes` 为准。
+2. T50：`scopeCoverage` 从“已进阶段/未处理”扩展为“授权级别 + 可执行/待授权/人工”，并把未授权静态族从 `not-run` 改成 `awaiting-authorization`。
+3. T51：补断言、在 r5 上只读重算、修订四份文档并提交推送。
+
+完成标志：报告能同时说清“本轮收尾完成”“授权内可执行=0”“还有多少未授权/人工/阻断”；不再把 code/static 未覆盖误写成已覆盖或全部未进入阶段。
+
+状态：**done**（`701fb3a`）；`verify:all` 全绿，`verify:upgrade` 200 通过；r5 只读重算已记录在 E2E。
+
+
 ## 5. 本轮已验证的结论
 
 - **r5 严格复测已达成一次到底**：干净 worktree、宽授权、23 个依赖 + 46 个静态项、CLI `package` 构建成功；没有手工改 pom、没有手工降级版本、没有传 `allowPartial`，终态 `completed`、`eligibleRemaining=0`、授权 `consumed`。
@@ -111,3 +125,6 @@ T47 用 Maven Resolver 替换 `curl`，支持认证仓库/镜像/离线缓存；
 | 2026-12-01 | T41/T42/T45 完成：候选来源字段、持久仓库缓存与 `doctor repos`；`verify:upgrade` 197 通过 |
 | 2026-12-01 | T46 完成：r5 干净 sms 严格复测通过；`eligibleRemaining=0`、授权 `consumed`、无 `allowPartial` |
 | 2026-12-01 | T47 完成（opt-in）：`--resolver maven` 走 Maven Resolver，支持认证/镜像/`--offline-repo`；`verify:upgrade` 198 通过 |
+| 2026-12-01 | T49/T50 完成：范围覆盖以授权为准，拆分 `authorizationLevel/executableOpen/awaitingCount/manualCount`；未授权族不再误判 `not-run`；授权摘要显示静态族/DM/跨线覆盖 |
+| 2026-12-01 | T51 完成：`verify:upgrade` 200 通过；r5 只读重算确认 static 1/12、可执行 0；文档记录 `completed` 不等于 `releaseReady` |
+
