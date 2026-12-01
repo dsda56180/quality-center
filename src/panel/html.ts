@@ -809,10 +809,10 @@ export function getHtml(nonce: string): string {
     margin: 0; padding: 0; border: 0; background: transparent;
   }
   .wz-plan-focus .wz-primary-row { margin-top: 7px; }
-  .wz-stale-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  .wz-stale-actions { display: flex; flex-wrap: wrap; gap: 5px; }
   .wz-stale-action {
-    width: 100%; min-width: 0; min-height: 27px; padding: 5px 4px;
-    font-size: 11px; line-height: 1.3; white-space: nowrap;
+    width: auto; max-width: 100%; min-width: 0; min-height: 22px; padding: 3px 8px;
+    font-size: 10px; line-height: 1.3; white-space: nowrap; text-align: center;
   }
   .wz-primary {
     display: block; width: 100%; padding: 7px 10px; font-size: 12px; font-weight: 600;
@@ -2572,11 +2572,11 @@ export function getHtml(nonce: string): string {
     if (planStale && n.action === 'plan') {
       primary = '<div class="wz-stale-actions">' +
         staleBtn(
-          'rebasePlan', '更新计划（保目标）', true,
+          'rebasePlan', '更新计划', true,
           '按当前 pom 重算基线，保留原计划目标版本；只写计划文件，不改 pom'
         ) +
         staleBtn(
-          'createPlan', '重新生成（重推导）', false,
+          'createPlan', '重新生成', false,
           '按当前扫描与策略重新推导目标版本；只写计划文件，不改 pom，也不回滚已有变更'
         ) +
         staleBtn(
