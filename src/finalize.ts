@@ -121,7 +121,13 @@ export interface FinalizeResult {
     manual: number;
     acceptedRisk: number;
   };
-  /** 工作队列五态：queued/running/verificationPending/needsReplan/failedBatch */
+  /** 授权审计：终态报告引用事件序号，避免只看最后一个状态 */
+  authorizationAudit?: {
+    file: string;
+    eventCount: number;
+    lastEventAt?: string;
+    lastEvent?: string;
+  };
   batchLedger?: {
     queued: number;
     running: number;
@@ -1059,6 +1065,28 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
     readiness.nextActions.push('P0=0、构建通过、测试覆盖达标、无人工条件；可以进入发布评审');
   }
 
+  const authEventsFile = path.join(root, '.quality-center', 'authorization-events.jsonl');
+  let authorizationAudit: FinalizeResult['authorizationAudit'];
+  if (fs.existsSync(authEventsFile)) {
+    const events = fs
+      .readFileSync(authEventsFile, 'utf8')
+      .split(/\r?\n/)
+      .filter((line) => line.trim().length > 0)
+      .flatMap((line) => {
+        try {
+          return [JSON.parse(line) as Record<string, unknown>];
+        } catch {
+          return [];
+        }
+      });
+    const last = events[events.length - 1];
+    authorizationAudit = {
+      file: '.quality-center/authorization-events.jsonl',
+      eventCount: events.length,
+      lastEventAt: typeof last?.at === 'string' ? String(last.at) : undefined,
+      lastEvent: typeof last?.event === 'string' ? String(last.event) : undefined
+    };
+  }
   const result: FinalizeResult = {
     ok: readiness.level !== 'blocked',
     status: readiness.level === 'blocked' ? 'blocked' : 'completed',
@@ -1082,6 +1110,7 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
       acceptedRisk
     },
     batchLedger,
+    authorizationAudit,
     ruleFamilies,
     ruleFamilyBacklog,
     completion,
@@ -1186,6 +1215,11 @@ function renderMarkdown(result: FinalizeResult): string {
     if (result.batchLedger) {
       lines.push(
         `- 批次五态：排队 ${result.batchLedger.queued}；执行中 ${result.batchLedger.running}；待验证 ${result.batchLedger.verificationPending}；待重建计划 ${result.batchLedger.needsReplan}；失败批 ${result.batchLedger.failedBatch}`
+      );
+    }
+    if (result.authorizationAudit) {
+      lines.push(
+        `- 授权审计：${result.authorizationAudit.eventCount} 条事件，最后一条 ${result.authorizationAudit.lastEvent ?? '未知'} @ ${result.authorizationAudit.lastEventAt ?? '未知'}`
       );
     }
     if (result.completion.items.length > 0) {

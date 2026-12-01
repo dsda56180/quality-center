@@ -340,6 +340,7 @@ const authEvents = fs
   .map((line) => JSON.parse(line));
 assert(authEvents.some((event) => event.event === 'authorization.batch-start'), '事件流必须有 batch-start');
 assert(authEvents.some((event) => event.event === 'authorization.batch-result'), '事件流必须有 batch-result');
+assert(authEvents.some((event) => event.event === 'authorization.bound' && event.runId), '授权写入即绑定 runId 必须有 bound 事件');
 
 const policy = JSON.parse(fs.readFileSync(path.join(sprintRoot, '.quality-center', 'upgrade-policy.json'), 'utf8'));
 assert.strictEqual(policy.runTests, false, '授权写穿 runTests');

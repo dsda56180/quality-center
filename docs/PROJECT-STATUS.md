@@ -329,3 +329,4 @@ SpotBugs 结构：
 | 2026-12-01 | `0.32.16` / T38 部分 / `4f280bb` | `next` 检测“DM 已授权但旧计划仍 skipped”，优先返回 `action=plan` 与 `upgrade plan --rebase --replace`，不再直接进队列或收尾 | 临时现场 19 项 DM 正确转 plan；`verify:all` 187 通过 |
 | 2026-12-01 | `0.32.16` / 试点验收 | `finalize` 新增 `allowPartial`：队列未清空默认拒绝，显式开启才允许写 `blocked` 终态并消费授权；干净 sms 实跑 serial-version 46 项成功、unicode-case 11 项判定误报失败，POI 回退 3.17 | serial 批复扫 46→0、构建成功；终态 `blocked`、`runClosed=true`、授权 `consumed`；`verify:all` 187 通过 |
 | 2026-12-01 | `0.32.16` / 批次审计补齐 | 新增 `batch-results.jsonl` 持久历史；`next` 推批写 `batch-start`，写回写 `batch-result`，收尾消费写 `consumed`；`counts.fixed` 取历史已验证项；新增 `batchLedger` 五态 | 干净 sms 重算 `fixed=46`、`batchLedger queued=7/failed=1`；`verify:authorization` 新增事件与历史断言通过 |
+| 2026-12-01 | `0.32.16` / T38 自动 rebase + T39 bound | `createUpgradePlan` 把授权 DM 加入 allowlist；`next` 对已授权但旧计划跳过的 DM 直接 rebase 并返回 apply；授权写入追加 `bound` 事件，终态报告新增 `authorizationAudit` | 临时现场 9→24 候选，19 个 DM 进入计划；`verify:all` 187 通过 |

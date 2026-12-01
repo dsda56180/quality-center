@@ -1028,7 +1028,7 @@ A 落地时必须带两个修正，否则授权会被绕过或过度放大：
 | T36 | 静态样本 diff 与分批 | `src/ruleFamilyState.ts`、`src/authorize.ts`、面板样本页 | T25 | 无样本不得批量；单批 ≤ maxBatch；失败批回滚并转人工 | P0 |
 | T37 | 双夹具端到端 | `fixtures/`、`scripts/verify-e2e.mjs` | T34–T36 | ready / incompatible / no-auth 三场景断言通过 | P0 |
 | T38 | 账本状态机与自动 rebase | `src/finalize.ts`、`src/nextAction.ts`、`src/upgradePlanFile.ts` | T34 | 授权后计划过期自动 replan；五项账本同源；ready/conditional/blocked 口径固定。**基本完成：`allowPartial`、`batchLedger` 五态、`fixed` 取历史、授权 DM 提升候选并自动 rebase 已做** | P1 |
-| T39 | 授权绑定与审计 | `src/authorize.ts`、`src/authorization.ts`、`src/upgradeEvents.ts` | T24 | 授权即绑定 runId；四类事件可追溯；终态报告引用事件。**部分完成：runId 绑定、batch-start/batch-result/consumed 已做；bound 独立事件与序号引用未做** | P1 |
+| T39 | 授权绑定与审计 | `src/authorize.ts`、`src/authorization.ts`、`src/upgradeEvents.ts` | T24 | 授权即绑定 runId；四类事件可追溯；终态报告引用事件。**基本完成：runId 绑定 + `bound/batch-start/batch-result/consumed` 四类事件 + 报告 `authorizationAudit` 事件计数已做** | P1 |
 
 执行顺序：T34 → T35 → T36 → T37 →（T38 ∥ T39）。
 
@@ -1055,4 +1055,4 @@ A 落地时必须带两个修正，否则授权会被绕过或过度放大：
 | 队列未清时无法写终态 | `finalize` 只拒绝，没有“如实记 blocked”的出口 | `allowPartial` 显式允许 partial 收尾并消费授权，默认仍拒绝 | 已实现 |
 | 终态没有批次分账 | `counts` 只有可执行/人工/阻断 | 新增 `batchLedger` 五态：queued/running/verificationPending/needsReplan/failedBatch | 已实现 |
 
-仍未完成：T37 三夹具与 `verify:e2e`；T39 `bound` 独立事件与终态报告引用事件序号；T35 授权前 `quality upgrade compat` 证据产物；T36 独立 `--sample-ack` 硬拒绝。T38 的自动 rebase 已落地：`createUpgradePlan` 把授权 DM 加入 allowlist，`next` 检测到旧计划仍跳过已授权 DM 时直接 rebase 并返回 apply。
+仍未完成：T37 三夹具与 `verify:e2e`；T35 授权前 `quality upgrade compat` 证据产物；T36 独立 `--sample-ack` 硬拒绝。T38 自动 rebase 已落地：`createUpgradePlan` 把授权 DM 加入 allowlist，`next` 检测到旧计划仍跳过已授权 DM 时直接 rebase 并返回 apply。T39 四类事件与 `authorizationAudit` 已落地。

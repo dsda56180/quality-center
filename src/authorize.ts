@@ -379,6 +379,15 @@ export function applyAuthorization(root: string, raw: unknown, options: { now?: 
     risks: stamped.risks?.accepted.length ?? 0,
     fingerprint: stamped.binding.policyFingerprint
   });
+  if (stamped.runId) {
+    appendEvent(root, {
+      event: 'authorization.bound',
+      authorizationId: stamped.authorizationId,
+      runId: stamped.runId,
+      oneRunOnly: stamped.oneRunOnly,
+      grantedBy: stamped.grantedBy
+    });
+  }
   written.push('.quality-center/authorization-events.jsonl');
   return { ok: true, value: stamped, errors: [], warnings: preview.warnings, writtenFiles: written, samples: recordedSamples };
 }
