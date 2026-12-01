@@ -48,7 +48,7 @@ function majorMinor(version: string): [number, number] {
   return match ? [Number(match[1]), Number(match[2])] : [0, 0];
 }
 
-function compareVersions(a: string, b: string): number {
+export function compareVersions(a: string, b: string): number {
   const pa = a.split(/[.\-]/).map((part) => Number.parseInt(part, 10) || 0);
   const pb = b.split(/[.\-]/).map((part) => Number.parseInt(part, 10) || 0);
   for (let i = 0; i < Math.max(pa.length, pb.length); i += 1) {

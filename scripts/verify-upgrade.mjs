@@ -16,12 +16,24 @@ import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { createRequire } from 'node:module';
 
+const require = createRequire(import.meta.url);
+const availability = require('../out/repoAvailability.js');
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CLI = path.join(ROOT, 'out', 'cli.js');
 
 let passed = 0;
 const failures = [];
+
+check(
+  '仓库预检：advisory 最高版本不存在时降级到已发布修复版本',
+  availability.choosePublishedTarget('5.36.1', ['5.36.0', '5.35.0'], ['5.36.0', '5.35.0']) === '5.36.0'
+);
+check(
+  '仓库预检：advisory 修复版本全部未发布时不允许挑低版本冒充',
+  availability.choosePublishedTarget('33.7.2', ['33.7.2'], ['33.5.0-jre']) === undefined
+);
 
 function check(name, condition, detail = '') {
   if (condition) {

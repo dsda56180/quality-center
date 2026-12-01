@@ -1066,3 +1066,35 @@ A 落地时必须带两个修正，否则授权会被绕过或过度放大：
 | `--sample-ack` 硬门禁；面板确认样本后自动带 `sampleAck` | 面板仍是摘要 modal，未逐族展开样本；后续加样本页与逐族展开 |
 | 自动 rebase 把授权 DM 提升候选 | rebase 会保留原 skipped 的无关项，`skipped` 数量仍偏大；后续按授权清单清理已失效 skip 原因 |
 | `batchLedger` 五态、`batch-results.jsonl` | `verificationPending` 依赖 item.status=fixed，当前批次执行协议未强制先写 `fixed`；后续 batch-result 支持逐项状态 |
+
+### 16.18 fixedVersion 不可解析的根因与仓库预检（2026-12-01）
+
+**现象**：干净 sms 覆盖范围复测中，`amqp-client 5.36.1`、`guava 33.7.2` 被写成升级目标，但私有仓库和 Maven Central 都返回 404；计划每次重新生成都会再次提出这两个候选，终态始终留 4 个 `eligible`。
+
+**根因**：`fixedVersion` 是漏洞库的“修复版本声明”，不是“当前仓库已发布的版本”。链路里有三个独立事实被混成同一个：
+
+1. Trivy/NVD 记录的是 advisory 认为的 first fixed version；该版本可能尚未发布，或只存在于别的生态坐标。
+2. 企业私服/Nexus 的同步有延迟；上游已发布不代表当前 `settings.xml` 指向的仓库能解析。
+3. `pickFixedVersion` 只按版本线取“最高修复版本”，没有查询 `maven-metadata.xml`；因此“最高声明的修复版”被当成“最高可落盘版本”。
+
+**不能靠人工修死版本号**：手工把 5.36.1 改成 5.33.0 会让计划哈希漂移、下一轮 plan 再次提出 5.36.1，形成“升级 → 重扫 → 又出现不可解析候选”的棘轮。
+
+**已实现：计划阶段仓库预检**
+
+- `src/repoAvailability.ts`：读取项目 `pom.xml` 里的 `<repository><url>`，合并公共仓库兜底，抓取 `maven-metadata.xml`，按版本排序。
+- `resolveAvailableTarget`：只在 advisory 修复版本集合里挑“仓库真实存在”的最高版本；可在同一修复集合内降级（例如 `5.36.1` 不存在但 `5.36.0` 存在且仍属修复集合）。
+- 全部声明版本都不存在时，不生成候选，写入 `skipped`，`decision=manual`，原因带“漏洞库修复版本未发布/未同步；仓库最高可用 X；转人工确认或等待镜像同步”。
+- `plan.json` 新增 `repositoryCheck: { checked, downgraded, unavailable }`，让计划本身可审计“哪些候选是降级选版、哪些被转人工”。
+- 离线/元数据全部拉取失败时返回 `checked=false`，保持候选，不误杀；这是“未知”，不是“不可用”。
+
+**为什么这能从根上解决**
+
+- `eligible` 只包含“已确认可解析”的候选，不可解析项进入 `manual`，不再制造永远清不掉的假可执行项。
+- 降级只在 advisory 修复集合内发生，不允许挑一个未声明的低版本冒充修复。
+- 手工改 pom 不再需要；计划重生成时仍会得到同一个“已发布修复版本”，消除棘轮。
+
+**仍存在的边界**
+
+- advisory 完全没有任何已发布修复版本时，漏洞无法自动修，只能转人工/接受风险；这是真实结论，不应伪装成 `eligible`。
+- 私服元数据可能缓存陈旧；后续给 `repoAvailability` 加 TTL 与“强制刷新”选项，并在 `quality_center doctor` 暴露仓库可达性。
+- 当前用 `curl` 拉元数据；后续可换成 Maven Resolver，支持认证仓库、镜像与离线缓存，避免依赖外部命令。

@@ -25,6 +25,7 @@ import { crossLineGranted, isAuthorizationActive, loadAuthorization, bindAuthori
 import { readRunState } from './runState';
 import { verifyCompanionVersions } from './compatibility';
 import { isManagedFrameworkProperty } from './explain';
+import { resolveAvailableTarget } from './repoAvailability';
 import {
   appendUpgradeEvent,
   refreshUpgradeIndex,
@@ -131,6 +132,12 @@ export interface UpgradePlanFile {
   /** 分组汇总，按推荐推进顺序排列 */
   groups: { name: PlanGroup; label: string; cveCount: number; candidates: string[] }[];
   skipped: PlanSkipped[];
+  /** 计划阶段对修复版本做仓库可解析性预检的结果 */
+  repositoryCheck?: {
+    checked: number;
+    downgraded: string[];
+    unavailable: string[];
+  };
   /** total / eligible / blocked 同源计数；旧计划没有该字段时由 checkUpgradePlan 现算 */
   counts?: PlanCounts;
   gates: { name: string; command: string[]; expectation: string }[];
@@ -618,8 +625,38 @@ export function createUpgradePlan(
     return true;
   });
 
+  const repositoryCheck: NonNullable<UpgradePlanFile['repositoryCheck']> = {
+    checked: 0,
+    downgraded: [],
+    unavailable: []
+  };
+  const availableCandidates = compatibleCandidates.filter((candidate: UpgradeCandidate) => {
+    // fixedVersion 是“漏洞已修复的版本”，不是“仓库一定存在的版本”。
+    // 计划阶段先查 maven-metadata.xml：不可解析的目标直接转人工，避免生成永远落不了盘的 eligible。
+    const resolved = resolveAvailableTarget(root, candidate.packageName, candidate.to, candidate.alternatives ?? []);
+    if (!resolved.ok) {
+      repositoryCheck.unavailable.push(candidate.packageName);
+      skipped.push({
+        packageName: candidate.packageName,
+        reason: resolved.reason ?? `修复版本 ${candidate.to} 在仓库不可解析`,
+        decision: 'manual',
+        ...issueSummary(candidate.packageName)
+      });
+      return false;
+    }
+    if (resolved.checked) {
+      repositoryCheck.checked += 1;
+    }
+    if (resolved.checked && resolved.to && resolved.to !== candidate.to) {
+      repositoryCheck.downgraded.push(`${candidate.packageName}:${candidate.to}->${resolved.to}`);
+      candidate.to = resolved.to;
+      candidate.note = `${candidate.note ?? ''}${candidate.note ? '；' : ''}漏洞库版本不可解析，已降级到仓库存在的 ${resolved.to}`;
+    }
+    return true;
+  });
+
   let text = original;
-  compatibleCandidates.forEach((candidate: UpgradeCandidate) => {
+  availableCandidates.forEach((candidate: UpgradeCandidate) => {
     if (forbidden.has(candidate.packageName)) {
       blockedByPolicy.push(candidate.packageName);
       skipped.push({
@@ -717,6 +754,7 @@ export function createUpgradePlan(
     candidates,
     groups,
     skipped,
+    repositoryCheck,
     counts,
     gates: [
       {
