@@ -543,6 +543,10 @@ export function createUpgradePlan(
     refreshRepo?: boolean;
     /** 仓库元数据缓存 TTL，默认 24 小时 */
     repoCacheTtlMs?: number;
+    /** 版本探测方式：metadata（默认，HTTP 元数据）或 maven（Maven Resolver） */
+    repoResolver?: 'metadata' | 'maven';
+    /** Maven Resolver 模式只读本地仓库 */
+    offlineRepo?: boolean;
   }
 ): CreatePlanResult {
   const eventSource = options?.source ?? 'unknown';
@@ -648,7 +652,9 @@ export function createUpgradePlan(
     const preserved = options?.preserveTargets?.[candidate.packageName] === candidate.to;
     const resolved = resolveAvailableTarget(root, candidate.packageName, candidate.to, candidate.alternatives ?? [], {
       refresh: options?.refreshRepo,
-      ttlMs: options?.repoCacheTtlMs
+      ttlMs: options?.repoCacheTtlMs,
+      resolver: options?.repoResolver,
+      offline: options?.offlineRepo
     });
     if (!resolved.ok) {
       repositoryCheck.unavailable.push(candidate.packageName);
@@ -854,7 +860,13 @@ export function createUpgradePlan(
 export function rebaseUpgradePlan(
   root: string,
   sourcePlanId: string,
-  options?: { source?: UpgradeEventSource; refreshRepo?: boolean; repoCacheTtlMs?: number }
+  options?: {
+    source?: UpgradeEventSource;
+    refreshRepo?: boolean;
+    repoCacheTtlMs?: number;
+    repoResolver?: 'metadata' | 'maven';
+    offlineRepo?: boolean;
+  }
 ): CreatePlanResult {
   const sourcePlan = readUpgradePlan(root, sourcePlanId);
   const preserveTargets: Record<string, string> = {};
@@ -867,7 +879,9 @@ export function rebaseUpgradePlan(
     source: options?.source ?? 'unknown',
     preserveTargets,
     refreshRepo: options?.refreshRepo,
-    repoCacheTtlMs: options?.repoCacheTtlMs
+    repoCacheTtlMs: options?.repoCacheTtlMs,
+    repoResolver: options?.repoResolver,
+    offlineRepo: options?.offlineRepo
   });
   if (!result.planPath) {
     return result;

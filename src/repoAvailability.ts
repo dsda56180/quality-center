@@ -14,6 +14,7 @@ import * as childProcess from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import { compareVersions } from './suggest';
+import { firstExistingWithMaven } from './mavenResolver';
 
 const DEFAULT_TTL_MS = 24 * 60 * 60 * 1000;
 const CACHE_SCHEMA_VERSION = 1;
@@ -43,6 +44,10 @@ export interface RepoAvailabilityOptions {
   ttlMs?: number;
   /** 便于离线测试注入当前时间 */
   nowMs?: number;
+  /** 版本探测方式：metadata（HTTP 元数据，默认）或 maven（Maven Resolver） */
+  resolver?: 'metadata' | 'maven';
+  /** Maven Resolver 模式下使用 `mvn -o`，只读本地仓库 */
+  offline?: boolean;
 }
 
 export function repositoryUrls(root: string): string[] {
@@ -251,14 +256,17 @@ export interface ResolvedUpgradeTarget {
   available: string[];
 }
 
-export function choosePublishedTarget(requested: string, alternatives: string[], published: string[]): string | undefined {
-  const advisory = [...new Set(
+function advisoryVersions(requested: string, alternatives: string[]): string[] {
+  return [...new Set(
     [requested, ...alternatives]
       .flatMap((value) => value.split(','))
       .map((value) => value.trim())
       .filter(Boolean)
   )].sort((a, b) => compareVersions(b, a));
-  return advisory.find((version) => published.includes(version));
+}
+
+export function choosePublishedTarget(requested: string, alternatives: string[], published: string[]): string | undefined {
+  return advisoryVersions(requested, alternatives).find((version) => published.includes(version));
 }
 
 /**
@@ -272,6 +280,29 @@ export function resolveAvailableTarget(
   alternatives: string[],
   options: RepoAvailabilityOptions = {}
 ): ResolvedUpgradeTarget {
+  if (options.resolver === 'maven') {
+    const advisory = advisoryVersions(requested, alternatives);
+    const probed = firstExistingWithMaven(root, packageName, advisory, {
+      offline: options.offline,
+      ttlMs: options.ttlMs,
+      nowMs: options.nowMs
+    });
+    if (probed.version) {
+      return { ok: true, to: probed.version, checked: true, available: [probed.version] };
+    }
+    if (!probed.missingAll) {
+      // 认证失败/离线/超时：不能判死，保留原目标并标记未核实。
+      return { ok: true, to: requested, checked: false, available: [], reason: 'Maven Resolver 无法确认，按未核实保留' };
+    }
+    return {
+      ok: false,
+      checked: true,
+      available: [],
+      reason:
+        `漏洞库修复版本 ${advisory.join(', ')} 在 Maven Resolver 下均不存在。` +
+        '不自动升级，转人工确认可用修复版本或等待镜像同步'
+    };
+  }
   const availability = availableVersions(root, packageName, options);
   if (!availability.checked) {
     return { ok: true, to: requested, checked: false, available: [], reason: availability.error };
@@ -280,12 +311,7 @@ export function resolveAvailableTarget(
   if (chosen) {
     return { ok: true, to: chosen, checked: true, available: availability.versions };
   }
-  const advisory = [...new Set(
-    [requested, ...alternatives]
-      .flatMap((value) => value.split(','))
-      .map((value) => value.trim())
-      .filter(Boolean)
-  )].sort((a, b) => compareVersions(b, a));
+  const advisory = advisoryVersions(requested, alternatives);
   const highest = availability.versions.slice().sort((a, b) => compareVersions(b, a))[0];
   return {
     ok: false,

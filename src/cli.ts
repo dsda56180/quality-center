@@ -65,7 +65,7 @@ const HELP = `质量中心（quality-center）命令行 —— 给 AI agent 与 
   quality-center tools install <id>      自动安装 mvn / gitleaks / trivy
   quality-center doctor repos [目录]     查看仓库可达性、元数据缓存新鲜度与无法自动升级的包（--json 给 CI）
   quality-center report [--json|--md]    复用 .quality-center/issues.json 输出结果
-  quality-center upgrade plan [目录]     生成升级计划（plan.json + pom.diff），不改 pom；--reuse 复用同 hash 的计划，--replace 覆盖进行中计划，--refresh-repo 强制刷新仓库元数据
+  quality-center upgrade plan [目录]     生成升级计划（plan.json + pom.diff），不改 pom；--reuse 复用同 hash 的计划，--replace 覆盖进行中计划，--refresh-repo 强制刷新仓库元数据，--resolver maven 用 Maven Resolver
   quality-center upgrade compat <pkg@ver> 授权前生成兼容证据（--evidence 依赖树/API/冒烟；--check 用临时 pom 跑 dependency:tree）
   quality-center upgrade apply [目录]    按计划落盘（默认只预览，--write 才写；--group/--only 分批）
   quality-center upgrade check [目录]    校验当前 pom 是否与计划一致（CI 门禁）
@@ -566,6 +566,8 @@ async function upgradeCommand(args: Args): Promise<number> {
   const planId = typeof args.flags['--plan'] === 'string' ? String(args.flags['--plan']) : undefined;
 
   if (action === 'plan') {
+    const repoResolver = args.flags['--resolver'] === 'maven' ? 'maven' : undefined;
+    const offlineRepo = args.flags['--offline-repo'] === true;
     const issuesFile = path.join(root, '.quality-center', 'issues.json');
     if (!fs.existsSync(issuesFile)) {
       progress('还没有扫描结果：先执行 scan（或 scan --only trivy），再生成升级计划');
@@ -579,7 +581,9 @@ async function upgradeCommand(args: Args): Promise<number> {
       }
       const rebased = rebaseUpgradePlan(root, sourcePlanId, {
         source: 'cli',
-        refreshRepo: args.flags['--refresh-repo'] === true
+        refreshRepo: args.flags['--refresh-repo'] === true,
+        repoResolver,
+        offlineRepo
       });
       if (args.flags['--json'] === true) {
         process.stdout.write(`${JSON.stringify(rebased.plan, null, 2)}\n`);
@@ -611,7 +615,9 @@ async function upgradeCommand(args: Args): Promise<number> {
       planId,
       reuse: args.flags['--reuse'] === true,
       source: 'cli',
-      refreshRepo: args.flags['--refresh-repo'] === true
+      refreshRepo: args.flags['--refresh-repo'] === true,
+      repoResolver,
+      offlineRepo
     });
     if (result.plan.candidates.length === 0) {
       const detail = result.plan.skipped.length

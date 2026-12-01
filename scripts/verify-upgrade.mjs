@@ -21,6 +21,7 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const availability = require('../out/repoAvailability.js');
 const accounting = require('../out/planAccounting.js');
+const mavenResolver = require('../out/mavenResolver.js');
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const CLI = path.join(ROOT, 'out', 'cli.js');
 
@@ -60,6 +61,17 @@ check(
     { packageName: 'a:b', decision: 'manual', reason: '业务判断' }
   ]).length === 1
 );
+{
+  const args = mavenResolver.mavenArtifactArgs('com.google.guava:guava', '33.7.2', true);
+  check(
+    'Maven Resolver 适配器：离线走 mvn -o，不调用 curl',
+    args.includes('dependency:get') &&
+      args.includes('-Dartifact=com.google.guava:guava:33.7.2') &&
+      args.includes('-Dtransitive=false') &&
+      args.includes('-o') &&
+      !args.includes('curl')
+  );
+}
 check(
   '仓库缓存：TTL 内的元数据不重新拉取',
   availability.cacheFresh(new Date(Date.now() - 60_000).toISOString(), 24 * 60 * 60 * 1000) === true

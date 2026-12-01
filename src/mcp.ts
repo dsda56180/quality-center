@@ -340,6 +340,15 @@ const TOOLS: ToolDef[] = [
           type: 'boolean',
           description: '忽略 `.quality-center/repo-cache.json` 的 TTL，强制刷新 maven-metadata；默认 false'
         },
+        resolver: {
+          type: 'string',
+          enum: ['metadata', 'maven'],
+          description: '版本探测方式：metadata（默认，HTTP 元数据）或 maven（Maven Resolver，支持认证/镜像/离线）'
+        },
+        offlineRepo: {
+          type: 'boolean',
+          description: 'resolver=maven 时使用 `mvn -o`，只读本地仓库；默认 false'
+        },
         replace: {
           type: 'boolean',
           description:
@@ -883,7 +892,9 @@ async function callTool(name: string, params: Record<string, unknown>): Promise<
         planId: customId,
         reuse: params.reuse !== false,
         source: 'mcp',
-        refreshRepo: params.refreshRepo === true
+        refreshRepo: params.refreshRepo === true,
+        repoResolver: params.resolver === 'maven' ? 'maven' : undefined,
+        offlineRepo: params.offlineRepo === true
       });
       if (result.plan.candidates.length === 0) {
         return asText({
