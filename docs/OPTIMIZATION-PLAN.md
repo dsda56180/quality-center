@@ -870,6 +870,7 @@ A 落地时必须带两个修正，否则授权会被绕过或过度放大：
 - T34（已实现）：`src/workQueue.ts` + `quality_work_queue` / `quality_batch_result` + CLI `queue` / `batch-result`；干净 sms 授权现场拆成 9 批 / 194 项（175 静态 + 19 DM），`next` 返回 `execute-batch` 与 batchId；`finalize` 在队列未清空时拒绝。批次写回必须带证据，verified 才扣账。
 - T35（部分实现）：`src/compatibility.ts` 定义 poi/jackson/log4j companion；授权跨线落盘后立即跑 `dependency:tree` 复核实际版本，不等则恢复落盘前 pom、不写步骤并返回 `companion-mismatch`。现场验证 `poi-ooxml 5.4.0 + poi 3.17` 被拦下且 pom 哈希恢复。授权前证据产物（`quality upgrade compat` + `evidenceId`）尚未做。
 - T36（部分实现）：`src/sampleDiff.ts` 生成每族最多 3 条真实样本并写 `sample-diff/<family>.json`；授权 CLI/面板摘要展示样本，`applyAuthorization` 记录 `sampleDiffAckAt`；执行按 `maxBatch` 切批已由 T34 队列承载。尚未做独立的 `--sample-ack` 拒绝门禁（当前以“确认摘要即 ack”）。
+- T38（部分实现）：`next` 在“DM 已授权但旧计划仍 skipped”时优先返回 `action=plan` 与 `upgrade plan --rebase --replace`，不再直接进队列或收尾；账本五项拆分与自动执行 rebase 仍待做。
 - T39（先行实现）：`authorize` 写入时即创建/绑定 `runId`，并做“已绑定其他 run”预检；`authorization.granted` 事件记录 `runId`。batch-start/batch-result 事件仍待补。
 - 重修设计：见 16.13–16.15；T29/T32/T33 分别并入 T36/T37/T35，新增 T34–T39。
 - 现场核对：旧干净 sms 的 `eligible` 由 190 降至 189，跨版本 1 项进入 `awaiting-authorization`，死锁根因已消除。

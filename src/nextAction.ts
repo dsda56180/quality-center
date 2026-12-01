@@ -9,7 +9,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { explainBuildFailure, detectManagedPropertyOverrides, readBuildState } from './explain';
 import { loadPolicy } from './upgradePolicy';
-import { crossLineGranted, isAuthorizationActive, loadAuthorization } from './authorization';
+import { crossLineGranted, dependencyManagementGranted, isAuthorizationActive, loadAuthorization } from './authorization';
 import { projectStatus } from './status';
 import {
   checkUpgradePlan,
@@ -605,6 +605,32 @@ function computeNextAction(root: string): NextActionPayload {
         action: 'rescan',
         command: `${QC} scan . --json --only trivy --delta`,
         why: '构建通过只证明代码可编译；还要确认计划里的目标 CVE 在扫描结果里消失',
+        plan: planInfo,
+        pom: status.pom,
+        scan,
+        policy
+      };
+    }
+    const activeAuth = loadAuthorization(root);
+    const authValue = isAuthorizationActive(activeAuth) ? activeAuth.value : undefined;
+    const dmToReplan =
+      authValue && plan.skipped
+        ? plan.skipped.filter(
+            (item) =>
+              item.decision === 'policy-denied' &&
+              dependencyManagementGranted(authValue, item.packageName) &&
+              !steps.some((step) => step.packages.includes(item.packageName))
+          )
+        : [];
+    if (dmToReplan.length > 0) {
+      return {
+        ...base,
+        state: 'pending',
+        title: `DM 已授权但旧计划仍跳过：${dmToReplan.length} 项需要 rebase`,
+        action: 'plan',
+        command: `${QC} upgrade plan . --rebase ${plan.planId} --replace`,
+        why: '授权写穿后计划必须重建，否则这些项永远进不了 apply；rebase 保留原目标版本，只重算当前 pom',
+        progress: `DM 待入计划 ${dmToReplan.length} 项`,
         plan: planInfo,
         pom: status.pom,
         scan,
