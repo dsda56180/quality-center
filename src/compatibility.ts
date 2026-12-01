@@ -139,7 +139,106 @@ export interface CompatEvidence {
   evidence: string;
   attestedBy: string;
   generatedAt: string;
-  method: 'manual-attestation';
+  method: 'manual-attestation' | 'machine-check';
+  machineCheck?: CompanionCheck;
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** 在临时 pom 里强制目标版本（依赖存在则改/补 version，否则进 dependencyManagement）。 */
+export function forceDependencyVersion(pom: string, packageName: string, to: string): string {
+  const [groupId, artifactId] = packageName.split(':');
+  const artifact = escapeRegExp(artifactId ?? '');
+  let changed = false;
+  const dependencyPattern = /<dependency>\s*([\s\S]*?)<\/dependency>/g;
+  const rewritten = pom.replace(dependencyPattern, (block, body: string) => {
+    if (!new RegExp(`<artifactId>\\s*${artifact}\\s*</artifactId>`).test(body)) {
+      return block;
+    }
+    if (!new RegExp(`<groupId>\\s*${escapeRegExp(groupId ?? '')}\\s*</groupId>`).test(body)) {
+      return block;
+    }
+    changed = true;
+    if (/<version>\s*[^<]+\s*<\/version>/.test(body)) {
+      return `<dependency>${body.replace(/<version>\s*[^<]+\s*<\/version>/, `<version>${to}</version>`)}</dependency>`;
+    }
+    return `<dependency>${body.replace(/(<artifactId>\s*[^<]+\s*<\/artifactId>)/, `$1\n      <version>${to}</version>`)}</dependency>`;
+  });
+  if (changed) {
+    return rewritten;
+  }
+  const managed = `<dependency>\n      <groupId>${groupId}</groupId>\n      <artifactId>${artifactId}</artifactId>\n      <version>${to}</version>\n    </dependency>`;
+  if (/<dependencies>/.test(rewritten)) {
+    return rewritten.replace(/<dependencies>/, (open) => `${open}\n    ${managed}`);
+  }
+  return rewritten.replace(/<\/project>/, `  <dependencies>\n    ${managed}\n  </dependencies>\n</project>`);
+}
+
+/** 授权前机器复核：把目标版本写进临时 pom，再跑 dependency:tree，避免只靠人工口述。 */
+export function probeCompanionVersions(
+  root: string,
+  packageName: string,
+  to: string,
+  options: { timeoutMs?: number } = {}
+): CompanionCheck {
+  const pomFile = path.join(root, 'pom.xml');
+  const absoluteRoot = path.resolve(root);
+  if (!fs.existsSync(pomFile)) {
+    return { ok: false, checked: [], error: '没有找到 pom.xml，无法机器复核' };
+  }
+  fs.mkdirSync(path.join(absoluteRoot, '.quality-center'), { recursive: true });
+  const tempRoot = fs.mkdtempSync(path.join(absoluteRoot, '.quality-center', 'compat-probe-'));
+  try {
+    const targets = expandCompanionTargets([{ packageName, to }]);
+    let pom = fs.readFileSync(pomFile, 'utf8');
+    for (const target of targets) {
+      pom = forceDependencyVersion(pom, target.packageName, target.to);
+    }
+    fs.writeFileSync(path.join(tempRoot, 'pom.xml'), pom, 'utf8');
+    const includes = targets.map((item) => item.packageName).join(',');
+    let output = '';
+    try {
+      output = childProcess.execFileSync(
+        'mvn',
+        ['-B', '-f', path.join(tempRoot, 'pom.xml'), 'dependency:tree', `-Dincludes=${includes}`],
+        {
+          cwd: tempRoot,
+          encoding: 'utf8',
+          timeout: options.timeoutMs ?? 180_000,
+          shell: true,
+          windowsHide: true,
+          maxBuffer: 10 * 1024 * 1024
+        }
+      );
+    } catch (error) {
+      const stdout = (error as { stdout?: string }).stdout ?? '';
+      return {
+        ok: false,
+        checked: [],
+        error: `临时 pom dependency:tree 执行失败：${error instanceof Error ? error.message : String(error)}`,
+        output: stdout.slice(-2000)
+      };
+    }
+    const checked = targets.map((item) => {
+      const actual = resolvedVersion(output, item.packageName);
+      return { packageName: item.packageName, expected: item.to, actual, ok: Boolean(actual) && actual === item.to };
+    });
+    const mismatch = checked.filter((item) => !item.ok);
+    return {
+      ok: mismatch.length === 0,
+      checked,
+      error: mismatch.length
+        ? `临时 pom 解析版本不符：${mismatch
+            .map((item) => `${item.packageName} 期望 ${item.expected}，实际 ${item.actual ?? '未解析到'}`)
+            .join('；')}`
+        : undefined,
+      output: output.slice(-2000)
+    };
+  } finally {
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  }
 }
 
 function compatDir(root: string): string {
@@ -152,7 +251,8 @@ export function writeCompatEvidence(
   packageName: string,
   to: string,
   evidence: string,
-  attestedBy: string
+  attestedBy: string,
+  options: { machineCheck?: CompanionCheck } = {}
 ): { ok: boolean; error?: string; value?: CompatEvidence; file?: string } {
   if (!packageName || !to) {
     return { ok: false, error: 'packageName 与 to 必填' };
@@ -160,8 +260,11 @@ export function writeCompatEvidence(
   if (!evidence || evidence.trim().length < 20) {
     return { ok: false, error: '兼容证据太短：至少写依赖树差异、受影响 API 或冒烟结果之一' };
   }
+  if (options.machineCheck && !options.machineCheck.ok) {
+    return { ok: false, error: `机器复核未通过：${options.machineCheck.error ?? 'companion 版本不符'}` };
+  }
   const companions = companionsFor(packageName);
-  const seed = `${packageName}@${to}|${companions.join(',')}|${evidence.trim()}|${attestedBy}`;
+  const seed = `${packageName}@${to}|${companions.join(',')}|${evidence.trim()}|${attestedBy}|${options.machineCheck ? JSON.stringify(options.machineCheck.checked) : ''}`;
   const evidenceId = `cmp-${crypto.createHash('sha256').update(seed).digest('hex').slice(0, 16)}`;
   const value: CompatEvidence = {
     schemaVersion: '1',
@@ -172,7 +275,8 @@ export function writeCompatEvidence(
     evidence: evidence.trim(),
     attestedBy,
     generatedAt: new Date().toISOString(),
-    method: 'manual-attestation'
+    method: options.machineCheck ? 'machine-check' : 'manual-attestation',
+    ...(options.machineCheck ? { machineCheck: options.machineCheck } : {})
   };
   fs.mkdirSync(compatDir(root), { recursive: true });
   const file = path.join(compatDir(root), `${evidenceId}.json`);

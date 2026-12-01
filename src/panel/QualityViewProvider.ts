@@ -2689,16 +2689,29 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       void vscode.window.showErrorMessage(`授权未写入：\n${preview.errors.join('\n')}`);
       return;
     }
+    const samplePage = path.join(root, '.quality-center', 'sample-diff', '授权样本预览.md');
+    const sampleLines = ['# 授权样本预览', '', `授权 ${document.authorizationId}`, ''];
+    for (const sample of preview.samples ?? []) {
+      sampleLines.push(`## ${sample.familyId}（${sample.items.length} 条样本）`, '');
+      sample.items.forEach((item, index) => {
+        sampleLines.push(
+          `${index + 1}. ${item.file ?? '?'}:${item.line ?? '?'} [${item.rule}]`,
+          `   - ${item.message ?? ''}`,
+          ''
+        );
+      });
+    }
+    await vscode.workspace.fs.createDirectory(vscode.Uri.file(path.dirname(samplePage)));
+    await vscode.workspace.fs.writeFile(vscode.Uri.file(samplePage), Buffer.from(sampleLines.join('\n'), 'utf8'));
+    const sampleDoc = await vscode.workspace.openTextDocument(samplePage);
+    await vscode.window.showTextDocument(sampleDoc, { preview: true });
     const summary = [
       `授权 ${document.authorizationId}（${document.grantedBy}）`,
       `终态：${terminalPick.label}`,
       `跨大版本：${crossLinePackages.map((item) => `${item.packageName}@${item.to}`).join('、') || '无'}`,
       `dependencyManagement：${dmSkipped.length} 项`,
       `规则族：接受 ${familiesAccepted.length} / 人工 ${familiesManual.length}`,
-      ...(preview.samples ?? []).slice(0, 6).map((sample) => {
-        const first = sample.items[0];
-        return `样本 ${sample.familyId}：${first ? `${first.file ?? '?'}:${first.line ?? '?'} ${first.rule}` : '无问题'}`;
-      }),
+      `样本页：${(preview.samples ?? []).reduce((sum, sample) => sum + sample.items.length, 0)} 条，已逐族打开 ${path.relative(root, samplePage)}`,
       '写入文件：authorization.json、upgrade-policy.json、release-policy.json、rule-family-decisions.json、sample-diff/'
     ];
     const confirmed = await vscode.window.showWarningMessage(

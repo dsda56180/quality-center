@@ -45,6 +45,7 @@ import { buildAgentFacts, buildAgentPrompt, type AgentScope } from './agentPromp
 import { beginRun, beginTool, endTool, finishRun, readRunState, setRunActor } from './runState';
 import { authorizationSummary, applyAuthorization, previewAuthorization, revokeAuthorization } from './authorize';
 import { writeCompatEvidence } from './compatibility';
+import { probeCompanionVersions } from './compatibility';
 import { loadAuthorization } from './authorization';
 import { ensureWorkQueue, readWorkQueue, recordBatchResult, workQueueMarkdown } from './workQueue';
 
@@ -62,7 +63,7 @@ const HELP = `质量中心（quality-center）命令行 —— 给 AI agent 与 
   quality-center tools install <id>      自动安装 mvn / gitleaks / trivy
   quality-center report [--json|--md]    复用 .quality-center/issues.json 输出结果
   quality-center upgrade plan [目录]     生成升级计划（plan.json + pom.diff），不改 pom；--reuse 复用同 hash 的计划，--replace 覆盖进行中计划
-  quality-center upgrade compat <pkg@ver> 授权前生成兼容证据（--evidence 依赖树/API/冒烟；授权 crossLine 引用 evidenceId）
+  quality-center upgrade compat <pkg@ver> 授权前生成兼容证据（--evidence 依赖树/API/冒烟；--check 用临时 pom 跑 dependency:tree）
   quality-center upgrade apply [目录]    按计划落盘（默认只预览，--write 才写；--group/--only 分批）
   quality-center upgrade check [目录]    校验当前 pom 是否与计划一致（CI 门禁）
   quality-center upgrade revert [目录]   回滚到计划生成前的 pom 快照
@@ -550,7 +551,7 @@ async function upgradeCommand(args: Args): Promise<number> {
   }
 
   if (action === 'compat') {
-    const spec = typeof args.positionals[1] === 'string' ? String(args.positionals[1]).trim() : '';
+    const spec = typeof args.positionals[2] === 'string' ? String(args.positionals[2]).trim() : '';
     const at = spec.lastIndexOf('@');
     if (at <= 0 || at === spec.length - 1) {
       progress('用法：upgrade compat <group:artifact>@<版本> --evidence "依赖树差异/受影响 API/冒烟结果"');
@@ -560,7 +561,8 @@ async function upgradeCommand(args: Args): Promise<number> {
     const to = spec.slice(at + 1);
     const evidence = typeof args.flags['--evidence'] === 'string' ? String(args.flags['--evidence']) : '';
     const by = typeof args.flags['--by'] === 'string' ? String(args.flags['--by']) : 'cli';
-    const result = writeCompatEvidence(root, packageName, to, evidence, by);
+    const machineCheck = args.flags['--check'] === true ? probeCompanionVersions(root, packageName, to) : undefined;
+    const result = writeCompatEvidence(root, packageName, to, evidence, by, { machineCheck });
     if (!result.ok) {
       progress(result.error ?? '兼容证据写入失败');
       return 2;
