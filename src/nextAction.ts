@@ -481,6 +481,8 @@ function computeNextAction(root: string): NextActionPayload {
     };
   }
 
+  const planAuthorization = loadAuthorization(root);
+  const planAuthValue = isAuthorizationActive(planAuthorization) ? planAuthorization.value : undefined;
   const planInfo = {
     planId: plan.planId,
     state: check.state,
@@ -491,8 +493,10 @@ function computeNextAction(root: string): NextActionPayload {
     diffSummary: check.diffSummary,
     history: planHistory,
     directCount: plan.candidates.filter((item) => item.mode !== 'manage').length,
-    /** cross-line 候选：可落盘但需要人确认，不计入“阻塞”，在进度里单独标注 */
-    pendingConfirm: plan.candidates.filter((item) => item.group === 'cross-line').length,
+    /** cross-line 候选：未在授权清单内才需要人确认；已授权的不再提示 */
+    pendingConfirm: plan.candidates.filter(
+      (item) => item.group === 'cross-line' && (!planAuthValue || !crossLineGranted(planAuthValue, item.packageName, item.to))
+    ).length,
     nextGroup: check.nextGroup,
     nextLabel: check.nextGroup ? PLAN_GROUP_LABEL[check.nextGroup] : undefined,
     blocked: check.blocked ?? [],

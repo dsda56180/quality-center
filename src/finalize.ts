@@ -19,6 +19,7 @@ import { readRuleFamilyDecisions } from './ruleFamilyState';
 import {
   consumeAuthorization,
   crossLineGranted,
+  dependencyManagementGranted,
   familyGrantFor,
   isAuthorizationActive,
   loadAuthorization
@@ -684,9 +685,15 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
   const reportOnlyTotal = (remaining?.reportOnly ?? []).reduce((sum, item) => sum + item.count, 0);
   const fixed = delta?.removed ?? Math.max(0, Number(baseline?.total ?? current.total) - current.total);
   const policyOpenCount = Math.max(remaining ? remaining.policyDenied.length : blocked.length, planBlocked);
-  // 有授权文件时，DM 未列清单属于“等授权”，不再算硬阻塞；无授权保持 0.32.13 的 blocked 口径
-  const policyAwaiting = authValue ? policyOpenCount : 0;
+  const policyGranted = authValue
+    ? (remaining?.policyDenied ?? []).filter((item) => dependencyManagementGranted(authValue, item.packageName)).length
+    : 0;
+  const policyAwaiting = authValue
+    ? Math.max(0, (remaining?.policyDenied.length ?? planBlocked) - policyGranted)
+    : 0;
+  // 有授权文件时，未列清单的 DM 算等待授权；已列清单但旧计划仍标记 skipped 的，算可执行（需重新 plan）
   const blockedPolicy = authValue ? 0 : policyOpenCount;
+  const policyEligible = authValue ? policyGranted : 0;
   const acceptedRisk = risks.filter((item) => item.acceptance.status === 'accepted').length;
   const familyDecisions = readRuleFamilyDecisions(root);
   const ruleFamilies = buildRuleFamilies(currentRaw.issues as Issue[], familyDecisions);
@@ -718,7 +725,7 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
   const familyAwaiting = familyBuckets
     .filter((item) => item.status === 'awaiting-authorization')
     .reduce((sum, item) => sum + item.family.count, 0);
-  const ledgerEligible = planPending + familyEligible;
+  const ledgerEligible = planPending + familyEligible + policyEligible;
   const awaitingAuthorization = crossLineAwaiting + familyAwaiting + policyAwaiting;
   const declaredExcess = Math.max(0, (declaredEligible ?? 0) - ledgerEligible);
   // 账本口径：计划可执行 + 未决定规则族 + AI 额外声明的可执行项；三者相加与最终分母一致
@@ -860,6 +867,15 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
       count: blockedPolicy,
       status: 'blocked',
       reason: '间接依赖未授权（未配置授权清单）'
+    });
+  }
+  if (policyEligible > 0) {
+    completionItems.push({
+      kind: 'policy',
+      id: 'dependency-management-granted',
+      count: policyEligible,
+      status: 'eligible',
+      reason: '授权已写穿，但当前计划仍把 DM 项标记为 skipped；重新生成计划后落盘'
     });
   }
   if (policyAwaiting > 0) {

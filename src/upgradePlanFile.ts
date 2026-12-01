@@ -21,7 +21,8 @@ import {
   UpgradeMode
 } from './upgrader';
 import { buildCommandArgs, inferFrameworkVersion, isDependencyManagementAllowed, loadPolicy } from './upgradePolicy';
-import { crossLineGranted, isAuthorizationActive, loadAuthorization } from './authorization';
+import { crossLineGranted, isAuthorizationActive, loadAuthorization, bindAuthorizationRun } from './authorization';
+import { readRunState } from './runState';
 import { isManagedFrameworkProperty } from './explain';
 import {
   appendUpgradeEvent,
@@ -1123,6 +1124,15 @@ function applyUpgradePlanCore(
   }
 
   const authorization = loadAuthorization(root);
+  if (authorization.exists && isAuthorizationActive(authorization) && authorization.value) {
+    const runId = readRunState(root)?.runId;
+    if (runId) {
+      const bound = bindAuthorizationRun(root, authorization.value, runId);
+      if (!bound.ok) {
+        return fail(bound.error ?? '授权已绑定其他 run，不能复用', { code: 'authorization-bound' });
+      }
+    }
+  }
   const crossLineItems = selected.filter((item) => item.crossLine);
   const crossLinePkgs = crossLineItems.map((item) => item.packageName);
   const crossLineDenied = crossLineItems.filter((item) => {
