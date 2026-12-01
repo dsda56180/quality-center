@@ -142,3 +142,25 @@ POI 处置：按推荐永久排除该跨线，`pom.xml` 的 `poi.version` 从 5.
 - `quality-center upgrade compat <dir> group:artifact@ver --check --evidence ...` 把目标包及 companion 强制写入临时 pom，再跑 `dependency:tree`；证据 `method=machine-check` 并保存 `checked`。夹具 `poi-ooxml@5.4.0` 复核通过，`cmp-df6dba6cae5aaf2c`。
 - 面板授权前把每族 3 条样本写成 `.quality-center/sample-diff/授权样本预览.md` 并逐族打开，不再只显示 6 行摘要；确认后 `sampleAck=true`。
 
+### 覆盖范围复测 r4（2026-12-01）
+
+`nfdh-sms-backend-e2e-20261201-r4`，基线 `9d4abfe`，授权覆盖 framework + independent + 19 个初始 DM + `serial-version`，跨线不授权。
+
+| 阶段 | 结果 |
+| --- | --- |
+| 初始扫描 / 计划 | 805 项；9 candidates / 20 skipped |
+| rebase | 28 candidates，旧 skipped 20 → 1 |
+| 依赖落盘 | framework 3 + independent/DM 20，共 23 |
+| 构建 | 首次失败：`amqp 5.36.1`、`guava 33.7.2` 仓库不存在；手工改为 5.33.x/33.5.0 后 `package` 通过 |
+| 静态 | serial 46 项，构建通过，复扫 46→0 |
+| 最终扫描 | 733 项 |
+| 终态 | `blocked`、`runClosed=true`、授权 `consumed`、`fixed=69`、`eligible=4`、`awaiting=186`、`manual=392` |
+| 事件/账本 | 4 条事件；批次五态全 0 |
+
+结论：这次覆盖范围执行验证了 23 个依赖 + 46 个静态项，但**没有达到 `eligible=0`**。直接原因是漏洞库 `fixedVersion` 指向仓库未发布版本；已由 T40 仓库预检修复：`amqp 5.36.1` 自动降级到仓库存在的 `5.36.0`，`guava 33.7.2` 转 manual，不再生成假候选。严格复测 T46 仍为 blocked。
+
+另外修复了两个流程缺陷：
+
+- 授权绑定 run 后，CLI 每条命令都会关 run，导致后续 `scan → apply` 报“授权已绑定另一个 run”；`7488aa9` 改为授权 active 时保持同一 run，直到 finalize。
+- `finalize` 重跑时把已 `consumed` 授权当成不存在，清单外项误算 eligible；`87203a8` 保留授权快照并正确分账。
+

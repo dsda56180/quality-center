@@ -2,13 +2,14 @@
 
 > 快照日期：2026-12-01
 > 插件版本：0.32.16
-> 主分支提交：`edc41ac`（0.32.16 + T34–T39 + 干净 sms r2 复测）
-> 用途：本文件是“系统当前状况”的唯一归档入口；**唯一设计方案文档是 `docs/OPTIMIZATION-PLAN.md`**（本文件只记录现状，不复述设计）。后续每次优化、发版、验证结论变化，都在文末“变更记录”追加条目，不覆盖历史快照。
+> 主分支提交：`6b3efd6`（0.32.16 + T24–T40 + 干净 sms 覆盖范围复测）
+> 用途：本文件是“系统当前状况”的唯一归档入口；**唯一设计方案文档是 `docs/OPTIMIZATION-PLAN.md`**（本文件只记录现状，不复述设计）；**合并任务清单是 `docs/TASK-LIST.md`**。后续每次优化、发版、验证结论变化，都在文末“变更记录”追加条目，不覆盖历史快照。
 
 ## 1. 结论摘要
 
 - **0.32.13 现状**：批次 4（T14–T18）与面板系列（0.32.1–0.32.13）已落地，`npm run verify:all` **186 通过 0 失败**；Trae CN 已安装 0.32.13；Open VSX 仍是 0.28.21、无 `v0.32.x` Release，分发未闭环。
 - **授权批次（2026-12-01）**：T24–T28、T30、T31、T25 面板入口、T33 断言已落地并推送；`verify:authorization` 覆盖 schema/指纹/一授权一 run/写穿/非 TTY 拒绝/环境分类/同线优先。干净 sms 已跑通“一次授权 → 清单内自动落盘 → 终态报告并消费授权”；终态 `blocked`（跨线 companion 不兼容 + 静态项未修）。T29 的“样本 diff”前置、T32 小 fixture 仍未完成。
+- **覆盖范围复测（2026-12-01）**：在全新 sms r4 上授权 framework+independent+19 DM+serial，实际完成 23 个依赖候选与 46 个静态项，`fixed=69`、`package` 构建通过；但终态仍有 4 个 `eligible`，没有达到一次到底。根因已定位为 `fixedVersion` ≠ 仓库已发布版本，T40 仓库预检已落地（`amqp 5.36.1` 降级到存在的 `5.36.0`，`guava 33.7.2` 转 manual）；严格复测 T46 仍为 blocked。
 - **一次到底未达成**：干净 sms 实测落盘 8/9 后停在 cross-line，`finalize` 仍 190 可执行 / 431 人工 / 8 密钥；设计已定稿为“一次性授权清单”，见 `docs/OPTIMIZATION-PLAN.md` 第 16 节（批次 6，T24–T33，代码未开工）。
 - 插件已经具备“计划 → 执行 → 构建 → 收尾 → 报告”的主流程，并在 0.28.14–0.28.21 补上了策略选择、上一轮复盘、carryover、静态阶段硬门禁。
 - 0.29.0 之前存在三个结构性缺口：**没有完成契约**（AI 不知道何时可以真正停）、**没有风险披露门禁**（高风险改动只给一句备注）、**没有发布就绪度**（用户只看到“还剩多少条”，不知道能不能上线）。
@@ -333,3 +334,7 @@ SpotBugs 结构：
 | 2026-12-01 | `0.32.16` / T35/T36/T37 | `upgrade compat` 生成 `cmp-*` 证据，授权 cross-line 强制 `evidenceId`；`--sample-ack` 硬拒绝，面板确认样本后自动 ack；新增 `fixtures/e2e-ready` 与 `verify:e2e` 三场景并接入 `verify:all` | `verify:e2e` ready/incompatible/no-auth 通过；`verify:all` 187 + e2e 通过 |
 | 2026-12-01 | `0.32.16` / 收口 / `edc41ac` | 批次结果存在未 verified 项时整批降级 `failed`；rebase 清理已成候选的旧 `skipped`；新增干净 sms r2 全链复测 | 干净 sms：805 → 计划 9/20 → 授权 1 族 → 1 批 46 项 → 构建 OK → 复扫 0 → 批量写回 → `blocked`/`consumed`；`fixed=46`、事件 5 条、账本全 0 |
 | 2026-12-01 | `0.32.16` / 收口 / `f70c328` | `upgrade compat --check` 用临时 pom 强制目标版本并跑 `dependency:tree`，证据标记 `machine-check`；面板授权样本改为逐族 Markdown 页；修正 compat CLI 根目录/坐标参数位 | 夹具 `poi-ooxml@5.4.0` 机器复核通过并写入 `cmp-df6dba6cae5aaf2c`；`verify:all` 187 + e2e 通过 |
+| 2026-12-01 | `0.32.16` / 终态修复 / `87203a8` | 重跑 finalize 保留已消费授权快照；清单外规则族/DM 正确分账 | 旧 `eligible=151` 修正为 `eligible=8 / awaiting=163 / manual=393`；重跑断言通过 |
+| 2026-12-01 | `0.32.16` / run 连续性 / `7488aa9` | 授权绑定 run 后 CLI 不再逐命令关 run，直到 finalize 消费授权 | 干净 sms 中 `queue → scan → batch-result` 保持同一 runId |
+| 2026-12-01 | `0.32.16` / T40 / `6b3efd6` | `src/repoAvailability.ts` 计划阶段查 maven-metadata；advisory 修复集合内降级；不可用转 manual；plan JSON 记 `repositoryCheck` | `amqp 5.36.1→5.36.0`；`guava 33.7.2` 转 manual；`verify:all` 189 + e2e 通过 |
+| 2026-12-01 | 文档 / TASK-LIST | 新建 `docs/TASK-LIST.md`，合并 T24–T40 与 T41–T48；同步设计/现状/E2E 指针 | 四份文档同一任务口径；T46 保持 blocked |

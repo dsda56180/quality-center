@@ -1098,3 +1098,20 @@ A 落地时必须带两个修正，否则授权会被绕过或过度放大：
 - advisory 完全没有任何已发布修复版本时，漏洞无法自动修，只能转人工/接受风险；这是真实结论，不应伪装成 `eligible`。
 - 私服元数据可能缓存陈旧；后续给 `repoAvailability` 加 TTL 与“强制刷新”选项，并在 `quality_center doctor` 暴露仓库可达性。
 - 当前用 `curl` 拉元数据；后续可换成 Maven Resolver，支持认证仓库、镜像与离线缓存，避免依赖外部命令。
+
+### 16.19 任务清单与执行顺序（2026-12-01）
+
+合并版任务清单见 `docs/TASK-LIST.md`，本文件只保留设计约束。
+
+- **已完成**：T40 计划阶段仓库可解析性预检（`src/repoAvailability.ts`、`repositoryCheck`）。
+- **P0 第 1 波**：T43 `unavailable-fix` 账本、T44 授权后新候选分类；先保证 `eligible` 只包含“已授权且可执行”的项。
+- **P1/P2 第 2 波**：T42 元数据持久缓存与 `--refresh-repo`、T41 候选来源字段、T45 `doctor repos`。
+- **P0 第 3 波**：T46 严格覆盖范围复测。要求干净 sms、宽授权、不手工改 pom、不手工降版本、不传 `allowPartial`，终态 `eligibleRemaining=0`；允许 `blocked/conditional` 作为项目结论，但不允许把未执行项记成完成。
+- **P3 第 4 波**：T47 Maven Resolver 适配器。
+
+执行原则：
+
+1. 账本正确性优先于 UI/诊断；先修 `eligible` 口径，再谈一次到底。
+2. 每个任务必须先补可离线运行的断言，再接真实 sms。
+3. T46 失败时只修导致 `eligible` 不清零的根因，不通过手工改 pom 或提高 `allowPartial` 绕过。
+4. `unavailable-fix` 是真实结论，不是失败：报告要保留 advisory 版本、仓库最高可用版本与建议动作。
