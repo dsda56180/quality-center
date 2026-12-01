@@ -1041,6 +1041,28 @@ async function main() {
       staticScope?.status === 'awaiting-authorization',
     JSON.stringify({ status: coverageResult.status, static: staticScope, readiness: coverageResult.readiness })
   );
+  const serialAuth = {
+    ...coverageAuth,
+    static: {
+      families: { accepted: ['serial-version'], rejected: [], manual: [] },
+      maxBatch: 50,
+      sampleDiffRequired: false
+    }
+  };
+  fs.writeFileSync(
+    path.join(coverageDir, '.quality-center', 'authorization.json'),
+    JSON.stringify(serialAuth, null, 2),
+    'utf8'
+  );
+  const notRunResult = finalizeApi.finalizeRun(coverageDir, { allowPartial: true });
+  const notRunStatic = (notRunResult.scopeCoverage ?? []).find((item) => item.scope === 'static');
+  check(
+    '已授权静态项未进阶段仍是 not-run，finalize 阻断',
+    notRunResult.status === 'blocked' &&
+      notRunStatic?.executableOpen === 2 &&
+      notRunStatic?.status === 'not-run',
+    JSON.stringify({ status: notRunResult.status, static: notRunStatic, readiness: notRunResult.readiness })
+  );
 
   fs.rmSync(coverageDir, { recursive: true, force: true });
   fs.rmSync(familyDir, { recursive: true, force: true });
