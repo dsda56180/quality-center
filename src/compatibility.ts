@@ -1,0 +1,128 @@
+/**
+ * 跨大版本兼容：companion 包与落盘后的实际解析版本复核。
+ *
+ * 单包升级经常“POM 里写对了，树里还是旧版”：poi-ooxml 5.x 但 poi 仍被父依赖锁在 3.x。
+ * 这里不预测 Maven 解析，直接在落盘后用 dependency:tree 验证解析结果；不等就回滚。
+ */
+import * as childProcess from 'child_process';
+
+/** 已知必须同版推进的 companion；未列出的跨线包只校验自身。 */
+const COMPANIONS: Record<string, string[]> = {
+  'org.apache.poi:poi-ooxml': ['org.apache.poi:poi'],
+  'org.apache.poi:poi-ooxml-lite': ['org.apache.poi:poi', 'org.apache.poi:poi-ooxml'],
+  'org.apache.poi:poi': ['org.apache.poi:poi-ooxml'],
+  'com.fasterxml.jackson.core:jackson-databind': [
+    'com.fasterxml.jackson.core:jackson-core',
+    'com.fasterxml.jackson.core:jackson-annotations'
+  ],
+  'org.apache.logging.log4j:log4j-core': ['org.apache.logging.log4j:log4j-api'],
+  'org.apache.logging.log4j:log4j-api': ['org.apache.logging.log4j:log4j-core']
+};
+
+export interface CompanionTarget {
+  packageName: string;
+  to: string;
+}
+
+export function companionsFor(packageName: string): string[] {
+  return COMPANIONS[packageName] ?? [];
+}
+
+export function expandCompanionTargets(items: CompanionTarget[]): CompanionTarget[] {
+  const out = new Map<string, CompanionTarget>();
+  for (const item of items) {
+    out.set(item.packageName, item);
+    for (const companion of companionsFor(item.packageName)) {
+      if (!out.has(companion)) {
+        out.set(companion, { packageName: companion, to: item.to });
+      }
+    }
+  }
+  return [...out.values()];
+}
+
+function normalize(line: string): string {
+  return line
+    .replace(/\u001b\[[0-9;]*m/g, '')
+    .replace(/^\[[A-Z]+\]\s*/, '')
+    .replace(/^[\s|+\-\\]*/, '')
+    .trim();
+}
+
+/** 从 dependency:tree 行里取 g:a 的版本；行格式 g:a:type:version:scope */
+export function resolvedVersion(treeOutput: string, packageName: string): string | undefined {
+  const target = packageName.split(':');
+  for (const line of treeOutput.split(/\r?\n/)) {
+    const text = normalize(line);
+    const parts = text.split(':');
+    if (parts.length < 5) {
+      continue;
+    }
+    if (parts[0].trim() === target[0] && parts[1].trim() === target[1]) {
+      return parts[3]?.trim() || undefined;
+    }
+  }
+  return undefined;
+}
+
+export interface CompanionCheck {
+  ok: boolean;
+  checked: { packageName: string; expected: string; actual?: string; ok: boolean }[];
+  error?: string;
+  output?: string;
+}
+
+/**
+ * 落盘后复核：只对传入的跨线候选及其 companion 做依赖树查询。
+ * mvn 不可用/命令失败时返回 ok=false（不能拿“没查”当通过）。
+ */
+export function verifyCompanionVersions(
+  root: string,
+  items: CompanionTarget[],
+  options: { timeoutMs?: number } = {}
+): CompanionCheck {
+  if (items.length === 0) {
+    return { ok: true, checked: [] };
+  }
+  const targets = expandCompanionTargets(items);
+  const includes = targets.map((item) => item.packageName).join(',');
+  let output = '';
+  try {
+    output = childProcess.execFileSync('mvn', ['-B', 'dependency:tree', `-Dincludes=${includes}`], {
+      cwd: root,
+      encoding: 'utf8',
+      timeout: options.timeoutMs ?? 180_000,
+      shell: true,
+      windowsHide: true,
+      maxBuffer: 10 * 1024 * 1024
+    });
+  } catch (error) {
+    const stdout = (error as { stdout?: string }).stdout ?? '';
+    return {
+      ok: false,
+      checked: [],
+      error: `dependency:tree 执行失败：${error instanceof Error ? error.message : String(error)}`,
+      output: stdout.slice(-2000)
+    };
+  }
+  const checked = targets.map((item) => {
+    const actual = resolvedVersion(output, item.packageName);
+    return {
+      packageName: item.packageName,
+      expected: item.to,
+      actual,
+      ok: Boolean(actual) && actual === item.to
+    };
+  });
+  const mismatch = checked.filter((item) => !item.ok);
+  return {
+    ok: mismatch.length === 0,
+    checked,
+    error: mismatch.length
+      ? `跨线落盘后解析版本不符：${mismatch
+          .map((item) => `${item.packageName} 期望 ${item.expected}，实际 ${item.actual ?? '未解析到'}`)
+          .join('；')}`
+      : undefined,
+    output: output.slice(-2000)
+  };
+}

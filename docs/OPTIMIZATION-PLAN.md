@@ -868,6 +868,7 @@ A 落地时必须带两个修正，否则授权会被绕过或过度放大：
 - T32 实测修复：授权首次使用时绑定 runId（`applyUpgradePlan`），已授权 DM 计入 eligible 而不是 awaiting（`finalize`）。
 - T33：`pickFixedVersion` 已保证“同线有修复优先同线”，本次补断言固化；跨线 companion（`poi-ooxml` 需同步 `poi`）仍按逐包候选，属后续增强。
 - T34（已实现）：`src/workQueue.ts` + `quality_work_queue` / `quality_batch_result` + CLI `queue` / `batch-result`；干净 sms 授权现场拆成 9 批 / 194 项（175 静态 + 19 DM），`next` 返回 `execute-batch` 与 batchId；`finalize` 在队列未清空时拒绝。批次写回必须带证据，verified 才扣账。
+- T35（部分实现）：`src/compatibility.ts` 定义 poi/jackson/log4j companion；授权跨线落盘后立即跑 `dependency:tree` 复核实际版本，不等则恢复落盘前 pom、不写步骤并返回 `companion-mismatch`。现场验证 `poi-ooxml 5.4.0 + poi 3.17` 被拦下且 pom 哈希恢复。授权前证据产物（`quality upgrade compat` + `evidenceId`）尚未做。
 - T39（先行实现）：`authorize` 写入时即创建/绑定 `runId`，并做“已绑定其他 run”预检；`authorization.granted` 事件记录 `runId`。batch-start/batch-result 事件仍待补。
 - 重修设计：见 16.13–16.15；T29/T32/T33 分别并入 T36/T37/T35，新增 T34–T39。
 - 现场核对：旧干净 sms 的 `eligible` 由 190 降至 189，跨版本 1 项进入 `awaiting-authorization`，死锁根因已消除。
@@ -974,7 +975,7 @@ A 落地时必须带两个修正，否则授权会被绕过或过度放大：
 - AI 每批完成后写 `batch-result.json`（改动文件、构建结果、定向复扫结果）；插件只认证据，不认口头“修好了”。
 - 升级项同样进队列：`framework/independent/cross-line` 组各成批，DM 授权后由 rebase 生成候选再入队。
 
-#### 16.13.4 跨线兼容包与证据门禁（T35）
+#### 16.13.4 跨线兼容包与证据门禁（T35，部分实现）
 
 - **companion 规则**：`poi-ooxml` 必须同步 `poi`、`poi-ooxml-lite`；`jackson-databind` 同步 `core/annotations`；`spring-boot-starter-*` 走 BOM 同版；规则表放 `src/compatibility.ts`，未知 companion 一律拒绝。
 - **候选变 bundle**：计划里一个 cross-line 项包含多条 pom 改动，整组原子落盘；任一条解析失败整组回滚，不允许“升一半”。

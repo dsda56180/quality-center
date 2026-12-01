@@ -284,6 +284,7 @@ node <扩展目录>/out/cli.js upgrade plan <项目> --rebase <planId>   # 0 落
 node <扩展目录>/out/cli.js upgrade apply <项目> --plan <id>         # 预览 diff，不动 pom
 node <扩展目录>/out/cli.js upgrade apply <项目> --plan <id> --hash <pomHash> --group framework --write
 node <扩展目录>/out/cli.js upgrade apply <项目> --plan <id> --hash <hashAfter> --only a:b,c:d --write
+# 授权跨线落盘后会自动跑 dependency:tree 复核 companion；实际版本不符则恢复 pom、不写步骤
 node <扩展目录>/out/cli.js upgrade check <项目> --plan <id>         # pending / partial / applied / stale / drift
 node <扩展目录>/out/cli.js upgrade revert <项目> --plan <id>        # 回到计划前快照
 node <扩展目录>/out/cli.js upgrade log <项目>                       # 事件流 + 计划汇总（--plan / --limit / --json）

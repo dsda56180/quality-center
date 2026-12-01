@@ -23,6 +23,7 @@ import {
 import { buildCommandArgs, inferFrameworkVersion, isDependencyManagementAllowed, loadPolicy } from './upgradePolicy';
 import { crossLineGranted, isAuthorizationActive, loadAuthorization, bindAuthorizationRun } from './authorization';
 import { readRunState } from './runState';
+import { verifyCompanionVersions } from './compatibility';
 import { isManagedFrameworkProperty } from './explain';
 import {
   appendUpgradeEvent,
@@ -1192,6 +1193,21 @@ function applyUpgradePlanCore(
     const tmp = `${pomFile}.quality-center.tmp`;
     fs.writeFileSync(tmp, text, 'utf8');
     fs.renameSync(tmp, pomFile);
+    // 跨线落盘后立刻复核实际解析版本：POM 写对不代表 companion 跟着升
+    if (crossLineItems.length > 0 && authorization.exists) {
+      const check = verifyCompanionVersions(
+        root,
+        crossLineItems.map((item) => ({ packageName: item.packageName, to: item.to }))
+      );
+      if (!check.ok) {
+        fs.writeFileSync(tmp, original, 'utf8');
+        fs.renameSync(tmp, pomFile);
+        return fail(
+          `${check.error ?? '跨线 companion 复核失败'}；已恢复落盘前的 pom，未写入步骤记录`,
+          { code: 'companion-mismatch', crossLine: crossLinePkgs }
+        );
+      }
+    }
 
     const nextSteps = [
       ...steps,

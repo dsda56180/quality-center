@@ -369,6 +369,16 @@ fs.writeFileSync(path.join(envRoot, '.quality-center', 'test-env.json'), JSON.st
 assert.strictEqual(explainBuildFailure(envRoot, envLog).kind, 'environment', '声明后命中基础设施签名才归环境');
 fs.writeFileSync(path.join(envRoot, '.quality-center', 'test-env.json'), JSON.stringify({ required: false }));
 assert.strictEqual(explainBuildFailure(envRoot, envLog).kind, 'unknown', 'required=false 不得归环境');
+// T35：跨线 companion 规则与 dependency:tree 版本解析
+const compat = require(path.join(__dirname, '..', 'out', 'compatibility.js'));
+assert.deepStrictEqual(compat.companionsFor('org.apache.poi:poi-ooxml'), ['org.apache.poi:poi']);
+const expanded = compat.expandCompanionTargets([{ packageName: 'org.apache.poi:poi-ooxml', to: '5.4.0' }]);
+assert.strictEqual(expanded.length, 2, 'poi-ooxml 必须展开 poi companion');
+const tree = `[INFO] +- org.apache.poi:poi:jar:3.17:compile
+[INFO] \\- org.apache.poi:poi-ooxml:jar:5.4.0:compile`;
+assert.strictEqual(compat.resolvedVersion(tree, 'org.apache.poi:poi'), '3.17');
+assert.strictEqual(compat.resolvedVersion(tree, 'org.apache.poi:poi-ooxml'), '5.4.0');
+
 fs.rmSync(envRoot, { recursive: true, force: true });
 
 // T33：同线有修复版本时必须优先同线，只有没有同线修复才允许跨线候选
