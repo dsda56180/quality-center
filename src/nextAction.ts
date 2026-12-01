@@ -18,6 +18,7 @@ import {
   PlanGroup,
   readPlanSteps,
   readUpgradePlan,
+  rebaseUpgradePlan,
   UpgradePlanFile
 } from './upgradePlanFile';
 import { readUpgradeIndex } from './upgradeEvents';
@@ -623,6 +624,32 @@ function computeNextAction(root: string): NextActionPayload {
           )
         : [];
     if (dmToReplan.length > 0) {
+      const rebased = rebaseUpgradePlan(root, plan.planId, { source: 'cli' });
+      if (rebased.planPath) {
+        return {
+          ...base,
+          state: 'pending',
+          title: `DM 已授权，已自动 rebase 为 ${rebased.plan.planId}`,
+          action: 'apply',
+          command: `${QC} upgrade apply . --write`,
+          why: '授权写穿后计划必须重建；已自动把授权 DM 从 skipped 提升为候选，先按新计划落盘',
+          progress: `新计划候选 ${rebased.plan.candidates.length} 项，已落盘 0`,
+          plan: {
+            ...planInfo,
+            planId: rebased.plan.planId,
+            state: 'pending',
+            appliedCount: 0,
+            total: rebased.plan.candidates.length,
+            eligible: rebased.plan.candidates.length,
+            blockedCount: 0,
+            nextGroup: rebased.plan.groups[0]?.name,
+            nextLabel: rebased.plan.groups[0] ? PLAN_GROUP_LABEL[rebased.plan.groups[0].name] : undefined
+          },
+          pom: status.pom,
+          scan,
+          policy
+        };
+      }
       return {
         ...base,
         state: 'pending',

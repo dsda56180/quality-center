@@ -561,12 +561,18 @@ export function createUpgradePlan(
     }
   }
   const loaded = loadPolicy(root, original);
+  const authNow = loadAuthorization(root);
+  const authorizedDm = isAuthorizationActive(authNow)
+    ? authNow.value.upgrade.dependencyManagement.packages.map((item) => item.packageName)
+    : [];
   const context: UpgradeContext = {
     frameworkTarget: loaded.frameworkTarget,
     currentJavaVersion: loaded.javaVersion,
     targetJavaVersion: loaded.targetJavaVersion,
     allowDependencyManagement: loaded.policy.allowDependencyManagement,
-    dependencyManagementAllowlist: loaded.policy.dependencyManagementAllowlist
+    dependencyManagementAllowlist: [
+      ...new Set([...loaded.policy.dependencyManagementAllowlist, ...authorizedDm])
+    ]
   };
   const raw = planUpgrades(root, issues, context);
   const plannedCandidates = raw.candidates.map((candidate: UpgradeCandidate) => {
