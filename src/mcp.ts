@@ -336,6 +336,10 @@ const TOOLS: ToolDef[] = [
         },
         detail: { type: 'string', enum: ['summary', 'full'], description: 'full 才返回全部候选与完整补丁预览' },
         reuse: { type: 'boolean', description: 'pomHash 与 issuesHash 都没变时复用已有计划，默认 true' },
+        refreshRepo: {
+          type: 'boolean',
+          description: '忽略 `.quality-center/repo-cache.json` 的 TTL，强制刷新 maven-metadata；默认 false'
+        },
         replace: {
           type: 'boolean',
           description:
@@ -878,7 +882,8 @@ async function callTool(name: string, params: Record<string, unknown>): Promise<
       const result = createUpgradePlan(root, issues, {
         planId: customId,
         reuse: params.reuse !== false,
-        source: 'mcp'
+        source: 'mcp',
+        refreshRepo: params.refreshRepo === true
       });
       if (result.plan.candidates.length === 0) {
         return asText({

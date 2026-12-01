@@ -32,9 +32,11 @@ import {
   checkUpgradePlan,
   createUpgradePlan,
   readIssues,
+  readUpgradePlan,
   rebaseUpgradePlan,
   revertUpgradePlan
 } from './upgradePlanFile';
+import { repoCacheDetail, repoCacheStats, repositoryUrls } from './repoAvailability';
 import { readUpgradeEvents, readUpgradeIndex, refreshUpgradeIndex } from './upgradeEvents';
 import { digestScan } from './scanDigest';
 import { projectStatus } from './status';
@@ -61,8 +63,9 @@ const HELP = `质量中心（quality-center）命令行 —— 给 AI agent 与 
   quality-center fix [目录] [--write]    应用确定性修复（默认只预览）
   quality-center tools status [--json]   查看外部工具安装状态
   quality-center tools install <id>      自动安装 mvn / gitleaks / trivy
+  quality-center doctor repos [目录]     查看仓库可达性、元数据缓存新鲜度与无法自动升级的包（--json 给 CI）
   quality-center report [--json|--md]    复用 .quality-center/issues.json 输出结果
-  quality-center upgrade plan [目录]     生成升级计划（plan.json + pom.diff），不改 pom；--reuse 复用同 hash 的计划，--replace 覆盖进行中计划
+  quality-center upgrade plan [目录]     生成升级计划（plan.json + pom.diff），不改 pom；--reuse 复用同 hash 的计划，--replace 覆盖进行中计划，--refresh-repo 强制刷新仓库元数据
   quality-center upgrade compat <pkg@ver> 授权前生成兼容证据（--evidence 依赖树/API/冒烟；--check 用临时 pom 跑 dependency:tree）
   quality-center upgrade apply [目录]    按计划落盘（默认只预览，--write 才写；--group/--only 分批）
   quality-center upgrade check [目录]    校验当前 pom 是否与计划一致（CI 门禁）
@@ -403,6 +406,103 @@ async function fixCommand(args: Args): Promise<number> {
   return 0;
 }
 
+async function doctorCommand(args: Args): Promise<number> {
+  const action = args.positionals[0] ?? '';
+  if (action !== 'repos') {
+    progress(`未知子命令：doctor ${action || '(空)'}（可选 repos）`);
+    return 3;
+  }
+  const root = args.positionals[1] ? path.resolve(args.positionals[1]) : args.root;
+  if (!fs.existsSync(root)) {
+    progress(`目录不存在：${root}`);
+    return 2;
+  }
+  const repos = repositoryUrls(root);
+  const cache = repoCacheStats(root);
+  const detail = repoCacheDetail(root);
+  const repoStatus = (url: string) => {
+    const entries = detail.filter((item) => item.url.startsWith(`${url}/`));
+    const unreachableEntries = entries.filter((item) => item.unreachable);
+    const staleEntries = entries.filter((item) => !item.fresh);
+    const latest = entries
+      .map((item) => item.fetchedAt)
+      .sort()
+      .at(-1);
+    return {
+      url,
+      cached: entries.length > 0,
+      entries: entries.length,
+      versions: entries.reduce((sum, item) => sum + item.versions, 0),
+      fetchedAt: latest,
+      fresh: entries.length > 0 && staleEntries.length === 0,
+      unreachable: unreachableEntries.length > 0,
+      status:
+        entries.length === 0
+          ? 'unknown'
+          : unreachableEntries.length > 0
+            ? 'unreachable'
+            : staleEntries.length > 0
+              ? 'stale'
+              : 'fresh'
+    };
+  };
+  const plan = (() => {
+    try {
+      const check = checkUpgradePlan(root);
+      return readUpgradePlan(root, check.planId);
+    } catch {
+      return undefined;
+    }
+  })();
+  const unavailable = plan?.skipped.filter((item) => item.decision === 'unavailable-fix') ?? [];
+  const repositoryCheck = plan?.repositoryCheck;
+  const unreachable = detail.filter((item) => item.unreachable);
+  const payload = {
+    root,
+    cache,
+    repositories: repos.map((url) => repoStatus(url)),
+    planId: plan?.planId,
+    repositoryCheck: repositoryCheck ?? null,
+    unavailableFixes: unavailable.map((item) => ({
+      packageName: item.packageName,
+      fixedVersion: item.fixedVersion,
+      reason: item.reason
+    })),
+    ok: unreachable.length === 0 && unavailable.length === 0
+  };
+  if (args.flags['--json'] === true) {
+    process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`);
+  } else {
+    process.stdout.write(
+      `仓库 ${repos.length} 个；缓存 ${cache.entries} 条（新鲜 ${cache.fresh}）\n` +
+        `缓存文件：${path.relative(root, cache.file)}\n`
+    );
+    for (const repo of payload.repositories) {
+      const at = repo.fetchedAt ? ` @ ${repo.fetchedAt}` : '';
+      process.stdout.write(
+        `- ${repo.url}  ${repo.status}${repo.versions ? `（${repo.versions} 个版本）` : ''}${at}\n`
+      );
+    }
+    if (plan) {
+      process.stdout.write(`计划 ${plan.planId}：仓库预检 checked=${repositoryCheck?.checked ?? 0}`);
+      if (repositoryCheck?.downgraded.length) {
+        process.stdout.write(`，降级 ${repositoryCheck.downgraded.join(', ')}`);
+      }
+      process.stdout.write('\n');
+    } else {
+      process.stdout.write('计划：尚无升级计划，未读取 repositoryCheck\n');
+    }
+    if (unavailable.length > 0) {
+      process.stdout.write(`无法自动升级 ${unavailable.length} 项：\n`);
+      for (const item of unavailable) {
+        process.stdout.write(`  - ${item.packageName}：${item.reason}\n`);
+      }
+    }
+    process.stdout.write(payload.ok ? '结论：仓库与账本无明显问题\n' : '结论：存在不可达仓库或不可自动升级项\n');
+  }
+  return payload.ok ? 0 : 1;
+}
+
 async function toolsCommand(args: Args): Promise<number> {
   const action = args.positionals[0] ?? 'status';
   if (action === 'status') {
@@ -477,7 +577,10 @@ async function upgradeCommand(args: Args): Promise<number> {
         progress('--rebase 需要一个 planId');
         return 3;
       }
-      const rebased = rebaseUpgradePlan(root, sourcePlanId, { source: 'cli' });
+      const rebased = rebaseUpgradePlan(root, sourcePlanId, {
+        source: 'cli',
+        refreshRepo: args.flags['--refresh-repo'] === true
+      });
       if (args.flags['--json'] === true) {
         process.stdout.write(`${JSON.stringify(rebased.plan, null, 2)}\n`);
         return 0;
@@ -504,7 +607,12 @@ async function upgradeCommand(args: Args): Promise<number> {
       }
     }
     const issues = readIssues(root);
-    const result = createUpgradePlan(root, issues, { planId, reuse: args.flags['--reuse'] === true, source: 'cli' });
+    const result = createUpgradePlan(root, issues, {
+      planId,
+      reuse: args.flags['--reuse'] === true,
+      source: 'cli',
+      refreshRepo: args.flags['--refresh-repo'] === true
+    });
     if (result.plan.candidates.length === 0) {
       const detail = result.plan.skipped.length
         ? result.plan.skipped
@@ -531,9 +639,17 @@ async function upgradeCommand(args: Args): Promise<number> {
       lines.push(`分组 ${group.name}（${group.label}）：${group.candidates.length} 项，涉及 ${group.cveCount} 条漏洞`);
     });
     result.plan.candidates.forEach((item) => {
+      const sourceMark =
+        item.toSource === 'repo-lower'
+          ? '  ⬇ 仓库降级'
+          : item.toSource === 'preserved'
+            ? '  ↺ rebase 保留'
+            : item.versionStatus === 'unverified'
+              ? '  ? 版本未核实'
+              : '';
       lines.push(
         `  [${item.id}] ${item.packageName} ${item.from} → ${item.to}（${item.mode}，${item.group}，涉及 ${item.cveCount} 条漏洞）` +
-          `${item.crossLine ? '  ⚠ 跨大版本，需人工确认' : ''}`
+          `${item.crossLine ? '  ⚠ 跨大版本，需人工确认' : ''}${sourceMark}`
       );
     });
     if (result.plan.skipped.length > 0) {
@@ -1037,6 +1153,8 @@ async function dispatch(args: ReturnType<typeof parseArgs>): Promise<number> {
       return fixCommand(args);
     case 'tools':
       return toolsCommand(args);
+    case 'doctor':
+      return doctorCommand(args);
     case 'report':
       return reportCommand(args);
     case 'upgrade':

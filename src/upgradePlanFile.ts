@@ -63,6 +63,10 @@ export interface PlanCandidate {
   affects?: string[];
   /** 跨大版本（如 poi 4.x → 5.x）：必须人工确认，不能当同线补丁处理 */
   crossLine: boolean;
+  /** 目标版本来源：advisory 原版 / 仓库降级 / rebase 保留 */
+  toSource?: 'advisory' | 'repo-lower' | 'preserved';
+  /** 目标版本可解析状态：published 表示仓库元数据确认存在 */
+  versionStatus?: 'published' | 'unverified';
   /** 推进顺序所属分组 */
   group: PlanGroup;
 }
@@ -535,6 +539,10 @@ export function createUpgradePlan(
     source?: UpgradeEventSource;
     /** rebase 时保留原计划的目标版本：只重算当前版本，不重新推导 to */
     preserveTargets?: Record<string, string>;
+    /** 忽略仓库元数据缓存，强制重新拉取 */
+    refreshRepo?: boolean;
+    /** 仓库元数据缓存 TTL，默认 24 小时 */
+    repoCacheTtlMs?: number;
   }
 ): CreatePlanResult {
   const eventSource = options?.source ?? 'unknown';
@@ -630,10 +638,18 @@ export function createUpgradePlan(
     downgraded: [],
     unavailable: []
   };
+  const versionSources = new Map<
+    string,
+    { toSource: NonNullable<PlanCandidate['toSource']>; versionStatus: NonNullable<PlanCandidate['versionStatus']> }
+  >();
   const availableCandidates = compatibleCandidates.filter((candidate: UpgradeCandidate) => {
     // fixedVersion 是“漏洞已修复的版本”，不是“仓库一定存在的版本”。
     // 计划阶段先查 maven-metadata.xml：不可解析的目标直接转人工，避免生成永远落不了盘的 eligible。
-    const resolved = resolveAvailableTarget(root, candidate.packageName, candidate.to, candidate.alternatives ?? []);
+    const preserved = options?.preserveTargets?.[candidate.packageName] === candidate.to;
+    const resolved = resolveAvailableTarget(root, candidate.packageName, candidate.to, candidate.alternatives ?? [], {
+      refresh: options?.refreshRepo,
+      ttlMs: options?.repoCacheTtlMs
+    });
     if (!resolved.ok) {
       repositoryCheck.unavailable.push(candidate.packageName);
       skipped.push({
@@ -652,6 +668,15 @@ export function createUpgradePlan(
       candidate.to = resolved.to;
       candidate.note = `${candidate.note ?? ''}${candidate.note ? '；' : ''}漏洞库版本不可解析，已降级到仓库存在的 ${resolved.to}`;
     }
+    versionSources.set(candidate.packageName, {
+      toSource:
+        resolved.checked && resolved.to !== candidate.to
+          ? 'repo-lower'
+          : preserved
+            ? 'preserved'
+            : 'advisory',
+      versionStatus: resolved.checked ? 'published' : 'unverified'
+    });
     return true;
   });
 
@@ -701,6 +726,8 @@ export function createUpgradePlan(
       property: candidate.property,
       affects: candidate.affects,
       crossLine,
+      toSource: versionSources.get(candidate.packageName)?.toSource,
+      versionStatus: versionSources.get(candidate.packageName)?.versionStatus,
       group: groupOf(candidate, crossLine)
     });
   });
@@ -827,7 +854,7 @@ export function createUpgradePlan(
 export function rebaseUpgradePlan(
   root: string,
   sourcePlanId: string,
-  options?: { source?: UpgradeEventSource }
+  options?: { source?: UpgradeEventSource; refreshRepo?: boolean; repoCacheTtlMs?: number }
 ): CreatePlanResult {
   const sourcePlan = readUpgradePlan(root, sourcePlanId);
   const preserveTargets: Record<string, string> = {};
@@ -838,7 +865,9 @@ export function rebaseUpgradePlan(
   const result = createUpgradePlan(root, issues, {
     planId: `${newPlanId()}-reb`,
     source: options?.source ?? 'unknown',
-    preserveTargets
+    preserveTargets,
+    refreshRepo: options?.refreshRepo,
+    repoCacheTtlMs: options?.repoCacheTtlMs
   });
   if (!result.planPath) {
     return result;

@@ -60,6 +60,31 @@ check(
     { packageName: 'a:b', decision: 'manual', reason: '业务判断' }
   ]).length === 1
 );
+check(
+  '仓库缓存：TTL 内的元数据不重新拉取',
+  availability.cacheFresh(new Date(Date.now() - 60_000).toISOString(), 24 * 60 * 60 * 1000) === true
+);
+check(
+  '仓库缓存：超过 TTL 的元数据必须失效',
+  availability.cacheFresh(new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString(), 24 * 60 * 60 * 1000) === false
+);
+{
+  const cacheRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'qc-repo-cache-'));
+  const group = 'com.qc.cachetest';
+  const artifact = 'offline-only';
+  const url = `https://maven.aliyun.com/repository/public/${group.replace(/\./g, '/')}/${artifact}/maven-metadata.xml`;
+  fs.mkdirSync(path.join(cacheRoot, '.quality-center'), { recursive: true });
+  fs.writeFileSync(
+    path.join(cacheRoot, '.quality-center', 'repo-cache.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      entries: { [url]: { versions: ['9.9.9'], fetchedAt: new Date().toISOString() } }
+    }),
+    'utf8'
+  );
+  const cached = availability.availableVersions(cacheRoot, `${group}:${artifact}`);
+  check('仓库缓存：命中持久缓存时 checked=true 且不访问网络', cached.checked === true && cached.versions.includes('9.9.9'));
+}
 
 function check(name, condition, detail = '') {
   if (condition) {
@@ -221,6 +246,27 @@ async function main() {
     Array.isArray(plan.candidates) &&
       plan.candidates.some((item) => item.groupId === 'org.springframework.boot' && item.mode === 'parent')
   );
+  check(
+    '候选带目标版本来源与可解析状态',
+    Array.isArray(plan.candidates) &&
+      plan.candidates.every(
+        (item) =>
+          ['advisory', 'repo-lower', 'preserved'].includes(item.toSource) &&
+          ['published', 'unverified'].includes(item.versionStatus)
+      ),
+    JSON.stringify(plan.candidates?.map((item) => ({ pkg: item.packageName, src: item.toSource, st: item.versionStatus })))
+  );
+  const doctorRun = run(['doctor', 'repos', dir, '--json']);
+  const doctor = doctorRun.code === 0 || doctorRun.code === 1 ? JSON.parse(doctorRun.out) : {};
+  check(
+    'doctor repos 输出仓库、缓存与不可用修复清单',
+    Array.isArray(doctor.repositories) &&
+      doctor.repositories.length > 0 &&
+      typeof doctor.cache?.entries === 'number' &&
+      Array.isArray(doctor.unavailableFixes),
+    `${doctorRun.out}${doctorRun.err}`.trim()
+  );
+
   const reuseRun = run(['upgrade', 'plan', dir, '--reuse', '--json']);
   check('plan --reuse 复用同 hash 的计划', JSON.parse(reuseRun.out).planId === plan.planId);
 

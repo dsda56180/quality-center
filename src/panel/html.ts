@@ -73,6 +73,8 @@ export interface SnapshotNext {
       groupLabel: string;
       cveCount: number;
       crossLine: boolean;
+      toSource?: 'advisory' | 'repo-lower' | 'preserved';
+      versionStatus?: 'published' | 'unverified';
     }[];
   };
   blockers: { code: string; message: string; suggestion: string }[];
@@ -900,6 +902,7 @@ export function getHtml(nonce: string): string {
   .wz-plan-row .pkg { flex: 1 1 140px; min-width: 0; word-break: break-all; }
   .wz-plan-row .ver { flex: none; color: var(--vscode-foreground); }
   .wz-plan-row .cve { flex: none; color: var(--vscode-editorWarning-foreground, #d29922); }
+  .wz-plan-row .src { flex: none; color: var(--vscode-descriptionForeground); }
   .wz-plan-row.done { opacity: .65; }
   .wz-plan-note { margin-top: 4px; font-size: 10px; color: var(--vscode-descriptionForeground); }
   .wz-fixplan { margin-top: 8px; padding-top: 6px; border-top: 1px dashed var(--vscode-panel-border); }
@@ -1903,10 +1906,18 @@ export function getHtml(nonce: string): string {
             esc(g.label) + ' · ' + g.applied + '/' + g.total + ' · ' + items.length + ' 项' +
             (g.state === 'done' ? ' · 已完成' : '') + '</div>';
           items.forEach(function (c) {
+            var srcLabel = c.toSource === 'repo-lower'
+              ? '仓库降级'
+              : c.toSource === 'preserved'
+                ? 'rebase 保留'
+                : c.versionStatus === 'unverified'
+                  ? '版本未核实'
+                  : '';
             planRows += '<div class="wz-plan-row' + (g.state === 'done' ? ' done' : '') + '">' +
               '<span class="pkg">' + esc(c.packageName) + '</span>' +
               '<span class="ver">' + esc(c.from || '?') + ' → ' + esc(c.to) + '</span>' +
               (c.cveCount ? '<span class="cve">' + c.cveCount + ' 漏洞</span>' : '') +
+              (srcLabel ? '<span class="src">' + esc(srcLabel) + '</span>' : '') +
               '</div>';
           });
         });
