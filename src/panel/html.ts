@@ -809,10 +809,10 @@ export function getHtml(nonce: string): string {
     margin: 0; padding: 0; border: 0; background: transparent;
   }
   .wz-plan-focus .wz-primary-row { margin-top: 7px; }
-  .wz-stale-actions { display: flex; flex-wrap: wrap; gap: 5px; }
-  .wz-stale-action {
-    width: auto; max-width: 100%; min-width: 0; min-height: 22px; padding: 3px 8px;
-    font-size: 10px; line-height: 1.3; white-space: nowrap; text-align: center;
+  .wz-stale-actions { display: flex; flex-wrap: nowrap; gap: 4px; align-items: center; }
+  .wz-stale-actions .wz-stale-action {
+    flex: 0 0 auto; width: auto; max-width: 100%; min-height: 18px; padding: 1px 6px;
+    font-size: 10px; line-height: 1.4; white-space: nowrap; text-align: center;
   }
   .wz-primary {
     display: block; width: 100%; padding: 7px 10px; font-size: 12px; font-weight: 600;

@@ -214,8 +214,10 @@ const checks = {
     h.includes('按当前 pom 重算基线，保留原计划目标版本') &&
     h.includes("type: 'rebasePlan'") && provider.includes('rebasePlanOnly'),
   staleActionsCompact: h.includes('wz-stale-actions') &&
-    h.includes('display: flex; flex-wrap: wrap; gap: 5px;') &&
-    h.includes('min-height: 22px') && h.includes('font-size: 10px') &&
+    h.includes('display: flex; flex-wrap: nowrap; gap: 4px;') &&
+    h.includes('.wz-stale-actions .wz-stale-action') &&
+    h.includes('flex: 0 0 auto') &&
+    h.includes('min-height: 18px') && h.includes('font-size: 10px') &&
     h.includes("'rebasePlan', '更新计划'") &&
     h.includes("'createPlan', '重新生成'") &&
     h.includes("'analyzePlan', 'AI 分析'") &&
