@@ -12,6 +12,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { PLAN_GROUP_LABEL, PLAN_GROUP_ORDER, readUpgradePlan, UpgradePlanFile } from './upgradePlanFile';
 import { inferFrameworkVersion, loadPolicy } from './upgradePolicy';
+import { isAuthorizationActive, loadAuthorization } from './authorization';
 import type { Severity } from './model';
 
 export type AgentScope = 'all' | 'upgrade' | 'consolidation' | 'code' | 'secrets' | 'static';
@@ -67,6 +68,45 @@ const SEVERITY_LABEL: Record<Severity, string> = {
   low: '低危',
   info: '提示'
 };
+
+/**
+ * 授权边界：只读事实 + “清单外不得自行扩权”的硬约束。
+ * 无授权文件时保持旧行为（逐项停），但明确禁止 AI 创建授权。
+ */
+function readAuthorizationSection(root: string): string[] {
+  const loaded = loadAuthorization(root);
+  if (!loaded.exists) {
+    return [
+      '',
+      '一次性授权：未配置（.quality-center/authorization.json 不存在）。跨大版本/规则族/依赖管理仍逐项停下等用户确认；你不得创建、修改或伪造授权文件，也不得用 MCP 工具替用户扩权。'
+    ];
+  }
+  if (!isAuthorizationActive(loaded) || !loaded.value) {
+    return [
+      '',
+      `一次性授权：已存在但失效（${loaded.status}${loaded.fingerprintMismatch ? '，策略指纹已变' : ''}）。跨大版本/DM/规则族一律回到人工确认；不得用参数绕过或自行重建授权。`
+    ];
+  }
+  const value = loaded.value;
+  const crossLine = value.upgrade.crossLine.packages.map((item) => `${item.packageName}@${item.to}`).join('、') || '无';
+  const dm = value.upgrade.dependencyManagement.packages.map((item) => item.packageName).join('、') || '无';
+  const families = [
+    value.static?.families.accepted.length ? `接受 ${value.static.families.accepted.join('、')}` : '',
+    value.static?.families.rejected.length ? `拒绝 ${value.static.families.rejected.join('、')}` : '',
+    value.static?.families.manual.length ? `人工 ${value.static.families.manual.join('、')}` : ''
+  ]
+    .filter(Boolean)
+    .join('；') || '未授权任何族';
+  return [
+    '',
+    `一次性授权：${value.authorizationId}（${value.grantedBy}，到期 ${value.expiresAt}，终态 ${value.terminalPolicy}）。`,
+    `- 跨大版本（精确包名+目标版本）：${crossLine}；仅这些可 apply，清单外一律拒绝。`,
+    `- dependencyManagement：${dm}；全局 allowDependencyManagement 仍为 false。`,
+    `- 规则族：${families}；未列出的族不得由你自批，写进终态报告。`,
+    `- 密钥：${value.secrets?.rotationConfirmedBy ? `已由 ${value.secrets.rotationConfirmedBy} 确认轮换` : '仅报告，不得声称已清理'}；P0 预接受 ${value.risks?.accepted.length ?? 0} 项。`,
+    `- 清单外不得通过 quality_upgrade_apply.allowCrossLine、quality_upgrade_authorize 或 quality_rule_family 扩权；${value.terminalPolicy === 'report-and-finish' ? '未授权项写入 carryover 后收尾，不要逐项中断提问。' : '到未授权项时停在 needs-confirm。'}`
+  ];
+}
 
 function severityBoundary(minSeverity?: Severity): string {
   if (!minSeverity || minSeverity === 'info') {
@@ -374,6 +414,7 @@ function buildCombinedAgentPrompt(root: string, scopes: Exclude<AgentScope, 'all
     '范围边界：'
   ];
   lines.push(...readPreviousRoundSection(root));
+  lines.push(...readAuthorizationSection(root));
   if (scopes.includes('static')) {
     lines.push(
       '静态阶段门禁：进入静态修复前先 quality_phase(static_fix)；没有该声明就 finalize 会被拒绝。不能因为需要逐项确认而整段跳过。'
@@ -415,6 +456,7 @@ function buildScopedAgentPrompt(root: string, scope: Exclude<AgentScope, 'all'>,
     ''
   ];
   lines.push(...readPreviousRoundSection(root));
+  lines.push(...readAuthorizationSection(root));
 
   if (scope === 'upgrade') {
     const facts = readPromptFacts(root, options);
@@ -512,6 +554,7 @@ export function buildAgentPrompt(root: string, options: AgentPromptOptions = {})
 
   const facts = readPromptFacts(root, options);
   lines.push(...readPreviousRoundSection(root));
+  lines.push(...readAuthorizationSection(root));
   const wantsStatic = scopes.includes('all') || scopes.includes('static');
   if (wantsStatic) {
     lines.push(

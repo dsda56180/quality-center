@@ -444,6 +444,15 @@ const TOOLS: ToolDef[] = [
     }
   },
   {
+    name: 'quality_authorization',
+    description:
+      '只读查看 .quality-center/authorization.json：状态、终态策略、跨大版本/DM/规则族授权项、风险预接受。MCP 不提供任何写授权工具；授权只能由人在面板或 TTY CLI 完成。',
+    inputSchema: {
+      type: 'object',
+      properties: { path: PATH_PROP }
+    }
+  },
+  {
     name: 'quality_rule_family',
     description:
       '记录用户对静态规则族的整族决定：accepted（同意按族批量处理）、rejected（整族不做）、manual（转人工）。写入 .quality-center/rule-family-decisions.json；finalize 会读取，未决定不会被当成已完成。每次只记一族，不要逐条规则追问。',
@@ -1126,6 +1135,46 @@ async function callTool(name: string, params: Record<string, unknown>): Promise<
         { phase }
       );
       return asText({ ok: true, phase, runId: state?.runId, nextStep: '继续执行该阶段动作，不要只改状态不干活' });
+    }
+    case 'quality_authorization': {
+      const authorization = loadAuthorization(root);
+      if (!authorization.exists) {
+        return asText({
+          exists: false,
+          status: 'absent',
+          nextStep: '需要一次到底时，由人在面板“授权并开始”或 TTY 运行 quality-center authorize 生成授权；AI 不得自行创建'
+        });
+      }
+      if (!isAuthorizationActive(authorization) || !authorization.value) {
+        return asText({
+          exists: true,
+          status: authorization.status,
+          errors: authorization.errors,
+          fingerprintMismatch: authorization.fingerprintMismatch,
+          nextStep: '授权已失效：跨大版本/DM/规则族必须回到人工确认；请人重新授权或撤销'
+        });
+      }
+      const value = authorization.value;
+      return asText({
+        exists: true,
+        status: authorization.status,
+        authorizationId: value.authorizationId,
+        grantedBy: value.grantedBy,
+        expiresAt: value.expiresAt,
+        terminalPolicy: value.terminalPolicy,
+        scopes: value.scopes,
+        crossLine: value.upgrade.crossLine.packages.map((item) => ({
+          packageName: item.packageName,
+          to: item.to,
+          riskId: item.riskId
+        })),
+        dependencyManagement: value.upgrade.dependencyManagement.packages.map((item) => item.packageName),
+        families: value.static?.families,
+        release: value.release,
+        secretsConfirmed: Boolean(value.secrets?.rotationConfirmedBy),
+        acceptedRisks: value.risks?.accepted.map((item) => item.riskId) ?? [],
+        nextStep: '只在清单范围内自动执行；清单外一律写入等待授权/终态报告，不得用参数绕过'
+      });
     }
     case 'quality_rule_family': {
       const familyId = typeof params.familyId === 'string' ? params.familyId.trim() : '';
