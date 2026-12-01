@@ -2,7 +2,7 @@
 
 > 快照日期：2026-12-01
 > 插件版本：0.32.16
-> 主分支提交：`c3872f3`（0.32.16 + T34 队列 + T35 跨线复核 + T36 样本 diff）
+> 主分支提交：`4f280bb`（0.32.16 + T34 队列 + T35 跨线复核 + T36 样本 + T38 部分）
 > 用途：本文件是“系统当前状况”的唯一归档入口；**唯一设计方案文档是 `docs/OPTIMIZATION-PLAN.md`**（本文件只记录现状，不复述设计）。后续每次优化、发版、验证结论变化，都在文末“变更记录”追加条目，不覆盖历史快照。
 
 ## 1. 结论摘要
@@ -326,3 +326,4 @@ SpotBugs 结构：
 | 2026-12-01 | `0.32.16` / T34 / `061e88f` | 新增 `src/workQueue.ts`：静态族（仅 batch-auto/batch-confirm/group-auto-manual）与已授权 DM 拆批；CLI `queue` / `batch-result`，MCP `quality_work_queue` / `quality_batch_result`；`next` 返回 `execute-batch`；`finalize` 在队列未清空时拒绝；复扫重建按 itemId 保留进度 | 干净 sms 194 项拆 9 批；首批发 verified 后剩余 148；`verify:all` 187 通过 |
 | 2026-12-01 | `0.32.16` / T35 / `47a7102` | 新增 `src/compatibility.ts`：poi/jackson/log4j companion；授权跨线落盘后跑 `dependency:tree` 复核实际版本，不等则恢复 pom、不写步骤、返回 `companion-mismatch` | 现场 `poi-ooxml 5.4.0 + poi 3.17` 被拦且 pom 哈希恢复；`verify:all` 187 通过 |
 | 2026-12-01 | `0.32.16` / T36 / `c3872f3` | 新增 `src/sampleDiff.ts`：每族最多 3 条真实样本写 `sample-diff/<family>.json`；授权 CLI/面板摘要展示样本，`applyAuthorization` 记录 `sampleDiffAckAt`；执行批次继承 `maxBatch` | `verify:authorization` 新增样本生成/落盘断言；`verify:panel` 全 true；`verify:all` 187 通过 |
+| 2026-12-01 | `0.32.16` / T38 部分 / `4f280bb` | `next` 检测“DM 已授权但旧计划仍 skipped”，优先返回 `action=plan` 与 `upgrade plan --rebase --replace`，不再直接进队列或收尾 | 临时现场 19 项 DM 正确转 plan；`verify:all` 187 通过 |
