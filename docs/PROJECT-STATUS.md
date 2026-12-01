@@ -2,7 +2,7 @@
 
 > 快照日期：2026-12-01
 > 插件版本：0.32.16
-> 主分支代码基线：`9398433`（0.32.16 + T24–T45；第 1/2 波已收口）
+> 主分支代码基线：见 `git log`（0.32.16 + T24–T47；第 1/2/3 波已收口）
 > 用途：本文件是“系统当前状况”的唯一归档入口；**唯一设计方案文档是 `docs/OPTIMIZATION-PLAN.md`**（本文件只记录现状，不复述设计）；**合并任务清单是 `docs/TASK-LIST.md`**。后续每次优化、发版、验证结论变化，都在文末“变更记录”追加条目，不覆盖历史快照。
 
 ## 1. 结论摘要
@@ -13,6 +13,7 @@
 - **T43/T44 账本收口（2026-12-01）**：仓库预检不可用项标记 `decision=unavailable-fix`，终态新增 `counts.unavailableFix` 与 `remaining.unavailableFix`，只进人工账本、不进 `eligible`；计划中授权快照外的间接依赖候选按 `plan-dependency-management` 计入 `awaiting-authorization`。r4 最新计划重跑 `finalize` 后 old 4 → 3 个 eligible，剩余 3 个是授权内但未落盘的 `amqp-client` / `commons-lang3` / `ognl`，属于真实未完成任务。
 - **T41/T42/T45 可重复性收口（2026-12-01）**：`plan.json` 候选新增 `toSource`（advisory/repo-lower/preserved）与 `versionStatus`（published/unverified），CLI/面板同步展示；仓库元数据写入 `.quality-center/repo-cache.json`（24h TTL，`--refresh-repo` 强制刷新），404 缓存空结果、超时/403 短 TTL 记 unknown，不误杀候选；新增 `doctor repos [--json]`，输出仓库状态、缓存新鲜度与 `unavailable-fix` 清单，异常退出 1。
 - **T46 一次到底达成（2026-12-01，r5）**：全新 worktree `nfdh-sms-backend-e2e-20261201-r5`（基线 `9d4abfe`），宽授权 `auth-e2e-r3-1796107667280`；落盘 23 个依赖候选 + 46 个 `serialVersionUID`，CLI `package` 构建成功；`strict finalize` 不传 `allowPartial`，终态 `completed`、`eligibleRemaining=0`、授权 `consumed`，批次五态全 0；`awaiting=187`、`manual=394`、`unavailableFix=2` 全部有独立归属。
+- **T47 Maven Resolver（opt-in，2026-12-01）**：`--resolver maven` 用 `mvn dependency:get` 自身解析器核对 advisory 版本，继承 `~/.m2/settings.xml` 的镜像/认证/本地仓库，`--offline-repo` 映射 `mvn -o`；结果写 `.quality-center/maven-resolve-cache.json`。默认仍走 metadata 以保持速度。
 - **一次到底未达成**：干净 sms 实测落盘 8/9 后停在 cross-line，`finalize` 仍 190 可执行 / 431 人工 / 8 密钥；设计已定稿为“一次性授权清单”，见 `docs/OPTIMIZATION-PLAN.md` 第 16 节（批次 6，T24–T33，代码未开工）。
 - 插件已经具备“计划 → 执行 → 构建 → 收尾 → 报告”的主流程，并在 0.28.14–0.28.21 补上了策略选择、上一轮复盘、carryover、静态阶段硬门禁。
 - 0.29.0 之前存在三个结构性缺口：**没有完成契约**（AI 不知道何时可以真正停）、**没有风险披露门禁**（高风险改动只给一句备注）、**没有发布就绪度**（用户只看到“还剩多少条”，不知道能不能上线）。
@@ -29,9 +30,9 @@
 | --- | --- | --- |
 | 版本 | `0.32.16` | `package.json` |
 | 主分支 | `main` | `git branch --show-current` |
-| 代码最新提交 | `9398433 feat(upgrade): 仓库元数据缓存、候选来源标记与 doctor repos` | `git log` |
+| 代码最新提交 | 以 `git log` 为准（T47 Resolver 适配器之后） | `git log` |
 | 远端 | `https://github.com/dsda56180/quality-center.git` | `git remote -v` |
-| 验证 | `npm run verify:all` 全绿；`verify:upgrade` 197 通过 0 失败 | 2026-12-01 收尾记录 |
+| 验证 | `npm run verify:all` 全绿；`verify:upgrade` 198 通过 0 失败 | 2026-12-01 收尾记录 |
 | 本机安装 | 待复核（上一轮记录为 `0.31.1`） | 安装日志 |
 | 发版产物 | 本轮未重新打包；历史产物见仓库根目录 | 仓库根目录 |
 
@@ -344,3 +345,4 @@ SpotBugs 结构：
 | 2026-12-01 | `0.32.16` / T43+T44 / `8e7671b` | `PlanSkipped.decision` 新增 `unavailable-fix`；`finalize` 新增 `counts.unavailableFix` 与独立完成项；计划中授权快照外 DM 候选计入 awaiting | r4 重生成 `up-20261201-141227` 后 `unavailableFix=1`、eligible 3；`verify:upgrade` 192 通过 |
 | 2026-12-01 | `0.32.16` / T41+T42+T45 / `9398433` | 候选 `toSource/versionStatus`；仓库缓存 24h TTL、`--refresh-repo`；`doctor repos` 输出可达性/新鲜度/不可用清单 | r4 缓存 48 条、二次 plan 0 秒；`doctor repos --json` 退出 1；`verify:upgrade` 197 通过 |
 | 2026-12-01 | `0.32.16` / T46 / r5 | 干净 sms 宽授权严格复测；23 依赖 + 46 静态；`package` 构建；strict finalize 无 `allowPartial` | `status=completed`、`eligibleRemaining=0`、授权 `consumed`、批次全 0 |
+| 2026-12-01 | `0.32.16` / T47 | `mavenResolver.ts`：`mvn dependency:get` 探测版本，继承 settings 镜像/认证，`--offline-repo`；结果缓存 | `--resolver maven` 下无 curl；guava 33.7.2 判 missing、commons-lang3 3.18.0 exists；`verify:upgrade` 198 通过 |

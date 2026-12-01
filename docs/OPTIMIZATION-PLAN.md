@@ -1107,7 +1107,7 @@ A 落地时必须带两个修正，否则授权会被绕过或过度放大：
 - **已完成第 1 波**：T43 `unavailable-fix` 账本、T44 授权后新候选分类；终态 eligible 只保留“已授权且真实未落盘”的项。
 - **已完成第 2 波**：T42 元数据持久缓存（`.quality-center/repo-cache.json`，24h TTL，`--refresh-repo`）、T41 候选 `toSource/versionStatus`、T45 `doctor repos`（`9398433`）。r4 缓存 48 条后二次 plan 的仓库检查为 0 秒。
 - **P0 第 3 波（已完成）**：T46 严格覆盖范围复测（r5，`completed`、`eligibleRemaining=0`、无 `allowPartial`、授权 `consumed`）。允许 `blocked/conditional` 作为项目结论，但不允许把未执行项记成完成。
-- **P3 第 4 波**：T47 Maven Resolver 适配器。
+- **P3 第 4 波（已完成 opt-in）**：T47 Maven Resolver 适配器。`--resolver maven` 用 `mvn dependency:get` 的解析器，继承 settings 镜像/认证与本地仓库，`--offline-repo` 映射 `mvn -o`；默认仍走 metadata 以保持计划速度。
 
 执行原则：
 

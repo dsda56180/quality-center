@@ -213,3 +213,16 @@ POI 处置：按推荐永久排除该跨线，`pom.xml` 的 `poi.version` 从 5.
 | 授权 / 批次 | 授权 `consumed`，4 条事件；批次五态全 0；`build-result` gate=`package` 成功 |
 
 结论：干净 sms 首次达到一次到底：**没有手工改 pom、没有手工降级版本、没有 `allowPartial`，终态 eligible 为 0**。跨线 5 项与未授权规则族保持 awaiting，不可发布修复版本单独计入 `unavailableFix`，没有冒充完成。
+
+### T47 Maven Resolver 适配器（2026-12-01，opt-in）
+
+| 项 | 结果 |
+| --- | --- |
+| 调用方式 | 计划加 `--resolver maven`；`--offline-repo` 映射 `mvn -o` |
+| 实现 | `src/mavenResolver.ts` 用 `mvn dependency:get -Dartifact=g:a:v -Dtransitive=false` |
+| 认证/镜像 | 继承 `~/.m2/settings.xml` 的 mirrors/servers/本地仓库，不再自己拼 URL 或处理私服凭据 |
+| 缓存 | `.quality-center/maven-resolve-cache.json`，exists/missing 24h；unknown 不缓存 |
+| 实测 | `commons-lang3:3.18.0` → exists；`guava:33.7.2` → missing；`guava 32.0.0-android` 被选为可用修复版本 |
+| 平台 | Windows 通过 `mvn.cmd` + shell 启动；Linux/macOS 直接 `mvn` |
+
+结论：`--resolver maven` 路径完全不调用 curl，认证私服、镜像与离线模式由 Maven 自身解析器处理。默认仍保留 metadata 快路径，避免每个计划都启动多次 Maven。
