@@ -1014,7 +1014,9 @@ A 落地时必须带两个修正，否则授权会被绕过或过度放大：
 #### 16.13.8 立即修复（T39）
 
 - 授权写入时创建/绑定 `runId`（`authorize` 内 `ensureRun`），不再依赖“首次真正 apply”；`already-applied` 等零写入路径也能证明一授权一 run。**本轮已实现（`765d73b`）**。
-- `authorization-events.jsonl` 增加 `bound / batch-start / batch-result / consumed` 四类事件，终态报告引用事件序号。
+- `authorization-events.jsonl` 增加 `bound / batch-start / batch-result / consumed` 四类事件，终态报告引用事件序号。**本轮已实现 batch-start / batch-result / consumed（`e19cfbf` 后）；bound 仍由 granted.runId 承载。**
+- 批次结果新增持久历史 `.quality-center/batch-results.jsonl`：队列重建后仍保留“哪批做过、证据是什么”；终态 `counts.fixed` 取历史已验证项，避免队列重建后显示 `fixed=0`。
+- 终态新增 `batchLedger` 五态：`queued / running / verificationPending / needsReplan / failedBatch`，与 `counts` 分账。
 - 终态消费时机保持“finalize 无论 ready/conditional/blocked 都消费”，但报告必须写明消费原因与未完成批次。
 
 ### 16.14 重修任务清单（T34–T39）
@@ -1025,8 +1027,8 @@ A 落地时必须带两个修正，否则授权会被绕过或过度放大：
 | T35 | 跨线 companion 与实证门禁 | `src/compatibility.ts`、`src/authorization.ts` v2、`src/upgradePlanFile.ts`、`src/authorize.ts` | T26 | 缺 companion/无证据拒绝；apply 后版本复核；失败整组回滚 | P0 |
 | T36 | 静态样本 diff 与分批 | `src/ruleFamilyState.ts`、`src/authorize.ts`、面板样本页 | T25 | 无样本不得批量；单批 ≤ maxBatch；失败批回滚并转人工 | P0 |
 | T37 | 双夹具端到端 | `fixtures/`、`scripts/verify-e2e.mjs` | T34–T36 | ready / incompatible / no-auth 三场景断言通过 | P0 |
-| T38 | 账本状态机与自动 rebase | `src/finalize.ts`、`src/nextAction.ts`、`src/upgradePlanFile.ts` | T34 | 授权后计划过期自动 replan；五项账本同源；ready/conditional/blocked 口径固定 | P1 |
-| T39 | 授权绑定与审计 | `src/authorize.ts`、`src/authorization.ts`、`src/upgradeEvents.ts` | T24 | 授权即绑定 runId；四类事件可追溯；终态报告引用事件 | P1 |
+| T38 | 账本状态机与自动 rebase | `src/finalize.ts`、`src/nextAction.ts`、`src/upgradePlanFile.ts` | T34 | 授权后计划过期自动 replan；五项账本同源；ready/conditional/blocked 口径固定。**部分完成：`allowPartial`、`batchLedger` 五态、`fixed` 取批次历史已做；自动执行 rebase 未做** | P1 |
+| T39 | 授权绑定与审计 | `src/authorize.ts`、`src/authorization.ts`、`src/upgradeEvents.ts` | T24 | 授权即绑定 runId；四类事件可追溯；终态报告引用事件。**部分完成：runId 绑定、batch-start/batch-result/consumed 已做；bound 独立事件与序号引用未做** | P1 |
 
 执行顺序：T34 → T35 → T36 → T37 →（T38 ∥ T39）。
 
@@ -1040,3 +1042,17 @@ A 落地时必须带两个修正，否则授权会被绕过或过度放大：
 4. **blocked**：failedBatch、构建失败、证据缺失、P0/密钥未处理。
 5. `verify:all` 全绿，`verify:authorization` 覆盖绑定/证据/样本/队列，`verify:e2e` 覆盖三夹具。
 6. **本轮实际验收（2026-12-01 拍板）**：授权链闭环 + 至少 2 个批次真实执行；成功批必须有“构建成功 + 复扫该规则清零”证据，检测器误报可记 `failed`；其余批次允许 `allowPartial` 显式收尾，终态 `blocked` 并消费授权，不得把未执行项记成已完成。
+
+### 16.16 试点后新发现与补齐（2026-12-01）
+
+试点现场：干净 sms；`serial-version` 46 项成功、`unicode-case` 11 项判定误报、POI 永久排除。
+
+| 现象 | 根因 | 处理 | 状态 |
+| --- | --- | --- | --- |
+| 批次成功但 `authorization-events.jsonl` 只有 granted | `recordBatchResult` 只写队列，没有事件；`next` 推出批次也无 batch-start | `workQueue` 新增 `batch-start`、`batch-result` 事件；`next` 推批即记 running | 已实现 |
+| 终态 `counts.fixed=0` | 只按 baseline/current 差值算，队列重建后已修项被移出队列 | `fixed` 取 `batch-results.jsonl` 中已验证批次的 `itemCount` 最大值 | 已实现 |
+| 队列重建丢掉已验证批次 | `ensureWorkQueue` 按新 issues 重建，已清零的规则不再生成批次 | 新增 `.quality-center/batch-results.jsonl` 追加历史，队列重建不影响审计 | 已实现 |
+| 队列未清时无法写终态 | `finalize` 只拒绝，没有“如实记 blocked”的出口 | `allowPartial` 显式允许 partial 收尾并消费授权，默认仍拒绝 | 已实现 |
+| 终态没有批次分账 | `counts` 只有可执行/人工/阻断 | 新增 `batchLedger` 五态：queued/running/verificationPending/needsReplan/failedBatch | 已实现 |
+
+仍未完成：T37 三夹具与 `verify:e2e`；T38 自动执行 rebase（当前只给 `action=plan`）；T39 `bound` 独立事件与终态报告引用事件序号；T35 授权前 `quality upgrade compat` 证据产物；T36 独立 `--sample-ack` 硬拒绝。

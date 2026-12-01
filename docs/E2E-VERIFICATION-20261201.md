@@ -95,9 +95,10 @@ POI 处置：按推荐永久排除该跨线，`pom.xml` 的 `poi.version` 从 5.
 
 队列状态：serial 批成功后从队列移除（对应规则已清零）；unicode 批保留 `failed`；其余 7 批仍 `queued`。终态用新增的 `allowPartial` 显式收尾：`status=blocked`、`runClosed=true`、授权 `consumed`，`ready=False`。
 
-这次试点暴露的新问题：
+这次试点暴露的新问题及处理：
 
-1. **批次结果没有进授权事件流**：`batch-result` 只改 `work-queue.json`，`authorization-events.jsonl` 只有 `granted`，没有 `batch-start/batch-result`（T39 未做），46 项成功无法从事件流独立审计。
-2. **终态 `fixed=0`**：`final-report.json` 的 `counts.fixed` 没有反映 46 项已清零，账本仍按旧口径统计；T38 五项账本需要补。
-3. **队列重建会丢已验证批次**：serial 批写回后因规则清零，`ensureWorkQueue` 重建时直接移除该批，历史进度只留在旧文件里；需要把批次结果沉淀为持久记录，而不是依赖队列文件本身。
+1. **批次结果没有进授权事件流**：`batch-result` 只改 `work-queue.json`，`authorization-events.jsonl` 只有 `granted`。已补 `batch-start` / `batch-result` 事件，`next` 推出批次即记 `running`；终态消费时补 `consumed` 事件。
+2. **终态 `fixed=0`**：`final-report.json` 的 `counts.fixed` 没有反映 46 项已清零。已改为取 `batch-results.jsonl` 中已验证批次的项数；重算后 `fixed=46`。
+3. **队列重建会丢已验证批次**：serial 批写回后因规则清零，`ensureWorkQueue` 重建时直接移除该批。已新增 `.quality-center/batch-results.jsonl` 追加历史，队列重建不再影响“哪批做过、证据是什么”。
+4. **终态缺少批次五态**：已新增 `batchLedger`：`queued=7 / running=0 / verificationPending=0 / needsReplan=0 / failedBatch=1`，与 `counts` 分账。
 

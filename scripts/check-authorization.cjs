@@ -315,6 +315,12 @@ assert(queue && queue.items.length === 2, '授权族必须生成 2 条静态项'
 assert.strictEqual(queue.batches.length, 1, '同族应合成 1 个批次');
 const queueFile = queueApi.writeWorkQueue(sprintRoot, queue);
 assert(fs.existsSync(queueFile), '队列要落盘');
+assert.strictEqual(queueApi.recordBatchStart(sprintRoot, queue.batches[0].batchId), true, '批次首次推出要记 batch-start');
+assert.strictEqual(
+  queueApi.readWorkQueue(sprintRoot).batches[0].status,
+  'running',
+  'batch-start 后批次状态必须是 running'
+);
 const noEvidence = queueApi.recordBatchResult(sprintRoot, queue.batches[0].batchId, { status: 'verified' });
 assert.strictEqual(noEvidence.ok, false, 'verified 不带证据必须拒绝');
 const done = queueApi.recordBatchResult(sprintRoot, queue.batches[0].batchId, {
@@ -323,6 +329,17 @@ const done = queueApi.recordBatchResult(sprintRoot, queue.batches[0].batchId, {
 });
 assert.strictEqual(done.ok, true, done.error);
 assert.strictEqual(queueApi.queueSummary(done.queue).remainingBatches, 0, 'verified 后队列必须清空');
+const batchHistory = queueApi.readBatchResults(sprintRoot);
+assert.strictEqual(batchHistory.length, 1, '每次批次结果必须追加 batch-results.jsonl');
+assert.strictEqual(batchHistory[0].status, 'verified');
+assert.strictEqual(queueApi.verifiedBatchItemCount(sprintRoot), 2, '终态 fixed 必须能从未被队列重建丢掉的历史里取回 2 项');
+const authEvents = fs
+  .readFileSync(path.join(sprintRoot, '.quality-center', 'authorization-events.jsonl'), 'utf8')
+  .trim()
+  .split(/\r?\n/)
+  .map((line) => JSON.parse(line));
+assert(authEvents.some((event) => event.event === 'authorization.batch-start'), '事件流必须有 batch-start');
+assert(authEvents.some((event) => event.event === 'authorization.batch-result'), '事件流必须有 batch-result');
 
 const policy = JSON.parse(fs.readFileSync(path.join(sprintRoot, '.quality-center', 'upgrade-policy.json'), 'utf8'));
 assert.strictEqual(policy.runTests, false, '授权写穿 runTests');

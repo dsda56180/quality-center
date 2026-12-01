@@ -25,7 +25,7 @@ import {
   loadAuthorization
 } from './authorization';
 import { readReleasePolicy, type ReleasePolicy } from './releasePolicy';
-import { ensureWorkQueue, queueSummary } from './workQueue';
+import { appendAuthorizationEvent, ensureWorkQueue, queueSummary, readWorkQueue, verifiedBatchItemCount } from './workQueue';
 
 export type RiskLevel = 'P0' | 'P1' | 'P2';
 export type RiskAcceptanceStatus = 'pending' | 'accepted' | 'rejected';
@@ -120,6 +120,14 @@ export interface FinalizeResult {
     blockedPolicy: number;
     manual: number;
     acceptedRisk: number;
+  };
+  /** 工作队列五态：queued/running/verificationPending/needsReplan/failedBatch */
+  batchLedger?: {
+    queued: number;
+    running: number;
+    verificationPending: number;
+    needsReplan: number;
+    failedBatch: number;
   };
   /** 静态规则族：第一轮只做影子分类与 dry-run，不自动改 */
   ruleFamilies?: RuleFamilySummary[];
@@ -524,9 +532,12 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
   }
   const scopes = state?.scopes ?? [];
   // 授权是预算，队列是执行。active 授权下队列没清空，不允许用 finalize 把“没干”记成“终态”。
+  let queueNow: ReturnType<typeof ensureWorkQueue>;
+  let appliedPackageNames = new Set<string>();
   const authNow = loadAuthorization(root);
   if (authNow.exists && isAuthorizationActive(authNow)) {
     const queue = ensureWorkQueue(root);
+    queueNow = queue;
     if (queue) {
       const queueStats = queueSummary(queue);
       if (queueStats.remainingBatches > 0 && !options.allowPartial) {
@@ -624,6 +635,7 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
     const stepsFile = path.join(root, '.quality-center', 'upgrade', check.planId, 'steps.json');
     const steps = readJson<{ packages?: string[] }[]>(stepsFile) ?? [];
     const appliedNames = new Set(steps.flatMap((step) => step.packages ?? []));
+    appliedPackageNames = appliedNames;
     plan.groups = file.groups.map((group) => ({
       name: group.name,
       label: PLAN_GROUP_LABEL[group.name],
@@ -705,7 +717,11 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
     | undefined;
   const testState = tests?.state ?? 'unknown';
   const reportOnlyTotal = (remaining?.reportOnly ?? []).reduce((sum, item) => sum + item.count, 0);
-  const fixed = delta?.removed ?? Math.max(0, Number(baseline?.total ?? current.total) - current.total);
+  const fixed = Math.max(
+    delta?.removed ?? 0,
+    Math.max(0, Number(baseline?.total ?? current.total) - current.total),
+    verifiedBatchItemCount(root)
+  );
   const policyOpenCount = Math.max(remaining ? remaining.policyDenied.length : blocked.length, planBlocked);
   const policyGranted = authValue
     ? (remaining?.policyDenied ?? []).filter((item) => dependencyManagementGranted(authValue, item.packageName)).length
@@ -749,6 +765,20 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
     .reduce((sum, item) => sum + item.family.count, 0);
   const ledgerEligible = planPending + familyEligible + policyEligible;
   const awaitingAuthorization = crossLineAwaiting + familyAwaiting + policyAwaiting;
+  const needsReplan = (remaining?.policyDenied ?? []).filter(
+    (item) =>
+      authValue &&
+      dependencyManagementGranted(authValue, item.packageName) &&
+      !appliedPackageNames.has(item.packageName)
+  ).length;
+  const ledgerQueue = queueNow ?? readWorkQueue(root);
+  const batchLedger = {
+    queued: ledgerQueue?.batches.filter((batch) => batch.status === 'queued').length ?? 0,
+    running: ledgerQueue?.batches.filter((batch) => batch.status === 'running').length ?? 0,
+    verificationPending: ledgerQueue?.items.filter((item) => item.status === 'fixed').length ?? 0,
+    needsReplan,
+    failedBatch: ledgerQueue?.batches.filter((batch) => batch.status === 'failed').length ?? 0
+  };
   const declaredExcess = Math.max(0, (declaredEligible ?? 0) - ledgerEligible);
   // 账本口径：计划可执行 + 未决定规则族 + AI 额外声明的可执行项；三者相加与最终分母一致
   const eligibleRemaining = ledgerEligible + declaredExcess;
@@ -1051,6 +1081,7 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
       manual: completion.manual,
       acceptedRisk
     },
+    batchLedger,
     ruleFamilies,
     ruleFamilyBacklog,
     completion,
@@ -1102,6 +1133,14 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
   if (authorization.exists && isAuthorizationActive(authorization) && authorization.value) {
     try {
       consumeAuthorization(root, authorization.value);
+      appendAuthorizationEvent(root, {
+        event: 'authorization.consumed',
+        authorizationId: authorization.value.authorizationId,
+        runId: authorization.value.runId,
+        reason: readiness.level,
+        eligibleRemaining,
+        batchLedger
+      });
     } catch {
       // 授权消费失败不阻断报告；下次 next 仍会按 active 处理，人工可 revoke
     }
@@ -1144,6 +1183,11 @@ function renderMarkdown(result: FinalizeResult): string {
     lines.push(
       `- 可执行：${result.completion.eligibleRemaining}；待授权：${result.completion.awaitingAuthorization ?? 0}；人工：${result.completion.manual}；阻断：${result.completion.blocked}`
     );
+    if (result.batchLedger) {
+      lines.push(
+        `- 批次五态：排队 ${result.batchLedger.queued}；执行中 ${result.batchLedger.running}；待验证 ${result.batchLedger.verificationPending}；待重建计划 ${result.batchLedger.needsReplan}；失败批 ${result.batchLedger.failedBatch}`
+      );
+    }
     if (result.completion.items.length > 0) {
       lines.push('', '| 类型 | 对象 | 数量 | 状态 | 原因 |', '| --- | --- | ---: | --- | --- |');
       for (const item of result.completion.items) {

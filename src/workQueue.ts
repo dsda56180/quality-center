@@ -15,6 +15,8 @@ import { readRuleFamilyDecisions } from './ruleFamilyState';
 import { readIssues, readUpgradePlan } from './upgradePlanFile';
 
 export const WORK_QUEUE_REL = path.join('.quality-center', 'work-queue.json');
+export const BATCH_RESULTS_REL = path.join('.quality-center', 'batch-results.jsonl');
+const AUTH_EVENTS_REL = path.join('.quality-center', 'authorization-events.jsonl');
 
 export type WorkItemStatus = 'queued' | 'running' | 'fixed' | 'verified' | 'failed' | 'skipped';
 export type WorkBatchStatus = 'queued' | 'running' | 'verified' | 'failed';
@@ -45,6 +47,7 @@ export interface WorkBatch {
   size: number;
   status: WorkBatchStatus;
   attempts: number;
+  startedAt?: string;
   evidence: string[];
 }
 
@@ -261,6 +264,7 @@ export function ensureWorkQueue(root: string): WorkQueue | undefined {
       if (previous) {
         batch.status = previous.status;
         batch.attempts = previous.attempts;
+        batch.startedAt = previous.startedAt;
         batch.evidence = previous.evidence;
       }
     }
@@ -307,6 +311,81 @@ export function queueSummary(queue: WorkQueue): {
   };
 }
 
+export function appendBatchResultRecord(
+  root: string,
+  record: Record<string, unknown>
+): void {
+  const file = path.join(root, BATCH_RESULTS_REL);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.appendFileSync(file, `${JSON.stringify({ at: new Date().toISOString(), ...record })}\n`, 'utf8');
+}
+
+export function appendAuthorizationEvent(root: string, payload: Record<string, unknown>): void {
+  const file = path.join(root, AUTH_EVENTS_REL);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.appendFileSync(file, `${JSON.stringify({ at: new Date().toISOString(), ...payload })}\n`, 'utf8');
+}
+
+/** 只读批次历史；queue 重建后仍保留“哪批做过、证据是什么”。 */
+export function readBatchResults(root: string): Record<string, unknown>[] {
+  const file = path.join(root, BATCH_RESULTS_REL);
+  if (!fs.existsSync(file)) {
+    return [];
+  }
+  return fs
+    .readFileSync(file, 'utf8')
+    .split(/\r?\n/)
+    .filter((line) => line.trim().length > 0)
+    .flatMap((line) => {
+      try {
+        return [JSON.parse(line) as Record<string, unknown>];
+      } catch {
+        return [];
+      }
+    });
+}
+
+/** 已验证批次的项数（同一 batchId 取最后一次 verified），用于终态 fixed 账本。 */
+export function verifiedBatchItemCount(root: string): number {
+  const byBatch = new Map<string, number>();
+  for (const record of readBatchResults(root)) {
+    if (record.status !== 'verified' || typeof record.batchId !== 'string') {
+      continue;
+    }
+    byBatch.set(record.batchId, Number(record.itemCount ?? 0));
+  }
+  return [...byBatch.values()].reduce((sum, count) => sum + count, 0);
+}
+
+/** 批次第一次被 next 推出时记 running + batch-start，避免“做了但事件流里没有”。 */
+export function recordBatchStart(root: string, batchId: string): boolean {
+  const queue = readWorkQueue(root);
+  if (!queue) {
+    return false;
+  }
+  const batch = queue.batches.find((item) => item.batchId === batchId);
+  if (!batch || batch.status === 'verified' || batch.status === 'failed') {
+    return false;
+  }
+  if (batch.status === 'running' && batch.startedAt) {
+    return false;
+  }
+  batch.status = 'running';
+  batch.startedAt = new Date().toISOString();
+  queue.generatedAt = batch.startedAt;
+  writeWorkQueue(root, queue);
+  appendAuthorizationEvent(root, {
+    event: 'authorization.batch-start',
+    authorizationId: queue.authorizationId,
+    runId: queue.runId,
+    batchId,
+    kind: batch.kind,
+    family: batch.family,
+    itemCount: batch.size
+  });
+  return true;
+}
+
 export function recordBatchResult(
   root: string,
   batchId: string,
@@ -345,6 +424,28 @@ export function recordBatchResult(
   }
   queue.generatedAt = new Date().toISOString();
   writeWorkQueue(root, queue);
+  appendBatchResultRecord(root, {
+    event: 'batch.result',
+    authorizationId: queue.authorizationId,
+    runId: queue.runId,
+    batchId,
+    kind: batch.kind,
+    family: batch.family,
+    status: input.status,
+    batchStatus: batch.status,
+    itemCount: batch.size,
+    itemIds: batch.itemIds,
+    evidence
+  });
+  appendAuthorizationEvent(root, {
+    event: 'authorization.batch-result',
+    authorizationId: queue.authorizationId,
+    runId: queue.runId,
+    batchId,
+    status: input.status,
+    itemCount: batch.size,
+    evidenceCount: evidence.length
+  });
   return { ok: true, queue };
 }
 

@@ -21,7 +21,7 @@ import {
   UpgradePlanFile
 } from './upgradePlanFile';
 import { readUpgradeIndex } from './upgradeEvents';
-import { ensureWorkQueue, failedBatch, nextBatch, queueSummary } from './workQueue';
+import { ensureWorkQueue, failedBatch, nextBatch, queueSummary, recordBatchStart } from './workQueue';
 
 const QC = 'node .quality-center/bin/qc.cjs';
 
@@ -675,6 +675,7 @@ function computeNextAction(root: string): NextActionPayload {
       }
       const batch = nextBatch(queue);
       if (batch) {
+        recordBatchStart(root, batch.batchId);
         const queueStats = queueSummary(queue);
         return {
           ...base,
