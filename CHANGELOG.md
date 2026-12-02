@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.32.23
+
+- 修复干净机器首次运行 Trivy 必失败：本地没有漏洞库时不再沿用 `--skip-db-update`，先执行 `--download-db-only` 预热，再进入离线扫描；预热后重新读取 `trivy --version` 刷新 DB 证据，避免 `finalize` 的 `cve-fresh` 误判证据缺失
+- CI 模板改为直接下载官方 Trivy release 二进制（固定 0.77.0），不再依赖 `aquasecurity/setup-trivy` action；动作仓库不可解析、action 内部安装脚本失败都不再阻断门禁
+- 在真实 GitHub 托管 `ubuntu-latest` runner 上以 PASS 夹具跑通 `ci gate`：Trivy/gitleaks 自动安装、DB 首次预热、package 构建、扫描与 finalize 全绿（run `46827274817`，1m56s）
+- `verify:gate-ux` 新增首次运行预热与 Trivy 安装断言；`verify:all` 全绿（217 + 20）
+
 ## 0.32.22
 
 - CI 模板新增显式安装并校验 gitleaks：GitHub 托管 runner 不预装密钥扫描器，缺少时 `scan --all` 会让门禁直接 DENY；模板现在自包含，仍不自动修源码或自动豁免

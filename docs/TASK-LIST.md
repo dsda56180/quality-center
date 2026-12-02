@@ -1,9 +1,9 @@
 # Quality Center 任务清单（合并版）
 
 > 快照：2026-12-02
-> 当前插件版本：0.32.22
-> 当前 main：`a35be3a`（v0.32.22）；0.32.21、0.32.20 均已发布
-> 版本与发布：0.32.22 已发布 GitHub Release 与 Open VSX；当前最新 tag `v0.32.22`
+> 当前插件版本：0.32.23
+> 当前 main：`0.32.23` 发布提交（0.32.22、0.32.21、0.32.20 均已发布）
+> 版本与发布：0.32.23 已发布 GitHub Release 与 Open VSX；当前最新 tag `v0.32.23`
 > 验证基线：`npm run verify:all` 通过；`verify:upgrade` 217 通过 0 失败；`verify:release-pass` 20 通过 0 失败；`verify:e2e` ready/incompatible/no-auth 三场景通过
 > 设计源：`docs/OPTIMIZATION-PLAN.md` 第 16 节（生产门禁见 §16.21）；现状源：`docs/PROJECT-STATUS.md`；证据源：`docs/E2E-VERIFICATION-20261201.md`
 

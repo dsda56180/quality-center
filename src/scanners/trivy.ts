@@ -102,6 +102,15 @@ function isFreshDb(text: string, block: string): boolean {
   return timestamp !== undefined && Date.now() - timestamp < DB_FRESH_MS;
 }
 
+/** 本地是否已有漏洞库；首次运行没有库时不能传 --skip-db-update，否则 Trivy 直接 FATAL */
+function hasLocalDb(text: string, block: string): boolean {
+  const start = text.indexOf(block);
+  if (start < 0) {
+    return false;
+  }
+  return /(DownloadedAt|UpdatedAt):/.test(text.slice(start));
+}
+
 function toSeverity(severity: string | undefined): Severity {
   switch ((severity || '').toUpperCase()) {
     case 'CRITICAL':
@@ -303,12 +312,12 @@ async function refreshDb(
   root: string,
   repository: string | undefined,
   flag: '--download-db-only' | '--download-java-db-only'
-): Promise<void> {
+) {
   const args = ['rootfs', flag, '--quiet'];
   if (repository) {
     args.push(flag === '--download-db-only' ? '--db-repository' : '--java-db-repository', repository);
   }
-  await run(exe, args, root, 10 * 60_000);
+  return run(exe, args, root, 10 * 60_000);
 }
 
 /** 本进程内最近一次尝试更新漏洞库的时间：6 小时内不再重试，避免每次扫描都触发一次大文件下载 */
@@ -333,26 +342,31 @@ export async function scanTrivy(root: string, options: TrivyOptions): Promise<Tr
   }
 
   // 本地库 12 小时内下载过就直接跳过更新检查，避免 ghcr.io 不可达时长时间等待
-  const versionText = `${version.stdout}\n${version.stderr}`;
+  let versionText = `${version.stdout}\n${version.stderr}`;
   const stale = {
     vuln: !isFreshDb(versionText, 'Vulnerability DB'),
     java: !isFreshDb(versionText, 'Java DB')
   };
-  const versionLabel = /Version:\s*([^\s]+)/.exec(versionText)?.[1];
-  const vulnDownloadedAt = dbDownloadedAt(versionText, 'Vulnerability DB');
-  const javaDownloadedAt = dbDownloadedAt(versionText, 'Java DB');
   const meta: NonNullable<TrivyResult['meta']> = {
-    version: versionLabel,
+    version: /Version:\s*([^\s]+)/.exec(versionText)?.[1],
     mode: undefined,
     usedBuildArtifacts: undefined,
     onlyFixed: options.onlyFixed !== false,
-    minSeverity: options.minSeverity ?? 'low',
-    dbUpdatedAt: dbStamp(versionText, 'Vulnerability DB', 'UpdatedAt'),
-    dbDownloadedAt: vulnDownloadedAt ? new Date(vulnDownloadedAt).toISOString() : undefined,
-    dbFresh: dbEvidenceFresh(versionText, 'Vulnerability DB'),
-    javaDbUpdatedAt: dbStamp(versionText, 'Java DB', 'UpdatedAt'),
-    javaDbDownloadedAt: javaDownloadedAt ? new Date(javaDownloadedAt).toISOString() : undefined
+    minSeverity: options.minSeverity ?? 'low'
   };
+  /** 重新读取 --version 中的漏洞库证据；预热后必须刷新，否则 finalize 会认为 CVE 证据缺失 */
+  const applyDbEvidence = (text: string) => {
+    const vulnDownloadedAt = dbDownloadedAt(text, 'Vulnerability DB');
+    const javaDownloadedAt = dbDownloadedAt(text, 'Java DB');
+    meta.dbUpdatedAt = dbStamp(text, 'Vulnerability DB', 'UpdatedAt');
+    meta.dbDownloadedAt = vulnDownloadedAt ? new Date(vulnDownloadedAt).toISOString() : undefined;
+    meta.dbFresh = dbEvidenceFresh(text, 'Vulnerability DB');
+    meta.javaDbUpdatedAt = dbStamp(text, 'Java DB', 'UpdatedAt');
+    meta.javaDbDownloadedAt = javaDownloadedAt ? new Date(javaDownloadedAt).toISOString() : undefined;
+    stale.vuln = !isFreshDb(text, 'Vulnerability DB');
+    stale.java = !isFreshDb(text, 'Java DB');
+  };
+  applyDbEvidence(versionText);
 
   const { target, mode } = pickTarget(root, options.scanTarget);
   meta.mode = mode;
@@ -360,6 +374,47 @@ export async function scanTrivy(root: string, options: TrivyOptions): Promise<Tr
   const useMirror = options.preferMirror !== false;
   const dbRepository = options.dbRepository || (useMirror ? FALLBACK_DB : undefined);
   const javaDbRepository = options.javaDbRepository || (useMirror ? FALLBACK_JAVA_DB : undefined);
+
+  // 首次运行（干净 CI runner、新机器）本地没有漏洞库。此时不能沿用 --skip-db-update，
+  // 否则 Trivy 会以 “--skip-db-update cannot be specified on the first run” 直接失败。
+  // 先显式预热，再进入离线扫描；预热失败时给出可执行的修复提示。
+  const dbReady = {
+    vuln: hasLocalDb(versionText, 'Vulnerability DB'),
+    java: hasLocalDb(versionText, 'Java DB')
+  };
+  if (!dbReady.vuln) {
+    const prep = await refreshDb(exe, root, dbRepository, '--download-db-only');
+    if (prep.code !== 0) {
+      return {
+        issues: [],
+        mode,
+        usedBuildArtifacts: mode === 'rootfs',
+        error:
+          `本地漏洞库缺失，预热失败（退出码 ${prep.code}）：${tailMessage(prep.stderr, 3) || '无输出'}` +
+          '\n提示：请确认能访问漏洞库源，或先执行 trivy rootfs --download-db-only 预热本地库。'
+      };
+    }
+  }
+  if (!dbReady.java && mode === 'rootfs') {
+    const prep = await refreshDb(exe, root, javaDbRepository, '--download-java-db-only');
+    if (prep.code !== 0) {
+      return {
+        issues: [],
+        mode,
+        usedBuildArtifacts: true,
+        error:
+          `本地 Java 漏洞库缺失，预热失败（退出码 ${prep.code}）：${tailMessage(prep.stderr, 3) || '无输出'}`
+      };
+    }
+  }
+
+  if (!dbReady.vuln || (!dbReady.java && mode === 'rootfs')) {
+    const refreshed = await run(exe, ['--version'], root, 30_000);
+    if (refreshed.code === 0) {
+      versionText = `${refreshed.stdout}\n${refreshed.stderr}`;
+      applyDbEvidence(versionText);
+    }
+  }
 
   // 扫描阶段一律离线使用本地库，绝不等待数据库下载
   const result = await invoke(exe, mode, target, root, dbRepository, javaDbRepository, {

@@ -287,6 +287,16 @@ async function main() {
     assert.ok(locked.includes("if [ -n \"$QC_SHA256\" ]"), '工作流必须执行 sha256 校验');
     assert.ok(locked.includes('Install gitleaks'), '无 IDE runner 必须显式安装 gitleaks');
     assert.ok(locked.includes('gitleaks version'), '安装后必须验证 gitleaks 可执行');
+    assert.ok(locked.includes('Install Trivy'), '无 IDE runner 必须显式安装 Trivy');
+    assert.ok(locked.includes('trivy --version'), '安装后必须验证 Trivy 可执行');
+
+    // 干净 runner 首次运行没有本地漏洞库：不能无条件 --skip-db-update，必须先预热
+    const trivySource = fs.readFileSync(path.join(__dirname, '..', 'src', 'scanners', 'trivy.ts'), 'utf8');
+    assert.ok(trivySource.includes('hasLocalDb'), 'Trivy 扫描必须先判断本地漏洞库是否存在');
+    assert.ok(
+      /if \(!dbReady\.vuln\)/.test(trivySource) && trivySource.includes('--download-db-only'),
+      '本地无漏洞库时必须先执行 --download-db-only 预热'
+    );
 
     console.log('gate-ux: all assertions passed');
   } finally {

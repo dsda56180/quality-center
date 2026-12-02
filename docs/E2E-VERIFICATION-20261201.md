@@ -346,3 +346,14 @@ T32 关闭依据：干净 sms 授权 E2E 由 T46 r5 严格复测（`nfdh-sms-bac
 | 断言 | `verify:gate-ux` 新增“安装 gitleaks / 可执行校验”；`npm run verify:all` 全绿（217/20/gate-ux） |
 | 发布 | tag `v0.32.22` → `a35be3a`；Actions run `46823695422` success；Open VSX `0.32.22` 已上线 |
 | 发布资产 | `quality-center-0.32.22.vsix` 16,921,282 bytes，sha256 `b5f5a149d42257a0d5e04fc7d358495522178d9e88d363bc053624f083de25f9`；Release 与 Open VSX 大小一致 |
+
+## 0.32.23 首次运行与真实 hosted runner 验证（2026-12-02）
+
+| 项 | 结果 |
+| --- | --- |
+| 现场缺陷 1 | `aquasecurity/setup-trivy@v0.2.0` 在真实 runner 无法解析；换 `v0.3.1` 后其内部 `contrib/install.sh` 仍退出 1 |
+| 现场缺陷 2 | 干净 runner 没有本地漏洞库，扫描固定传 `--skip-db-update`，Trivy 报 `--skip-db-update cannot be specified on the first run` 并 FATAL |
+| 修复 | CI 模板直接下载官方 Trivy 0.77.0 release 二进制并 `trivy --version`；扫描在本地无 DB 时先 `--download-db-only` 预热，预热后重读版本刷新 DB 证据，再离线扫描 |
+| 本地验证 | 空 `TRIVY_CACHE_DIR` 触发首次预热，缓存落盘 1,781.4 MB；`npm run verify:all` 全绿（`verify:upgrade` 217、`verify:release-pass` 20、`verify:gate-ux` 通过） |
+| 真实 runner | 临时私有仓库 `dsda56180/qc-ci-smoke-20261202`，`ubuntu-latest` + PASS 夹具 + 0.32.23 VSIX；run `46827274817` success，耗时 1m56s，Trivy/gitleaks 安装、DB 首次预热、package 构建、扫描、finalize 全绿 |
+| 断言 | `verify:gate-ux` 新增 `hasLocalDb` / `--download-db-only` 预热断言与 Trivy 显式安装断言 |
