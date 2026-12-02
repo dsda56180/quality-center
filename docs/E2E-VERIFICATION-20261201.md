@@ -321,3 +321,18 @@ POI 处置：按推荐永久排除该跨线，`pom.xml` 的 `poi.version` 从 5.
 | 修复指引 | `node out/cli.js release-gate fixtures/release-pass --json --explain` | 14 项均输出 `action/command/owner`；PASS 时也保留可执行修复动作 |
 
 关键修正：CI 初版设计为 `scan → build → finalize`，实测在 PASS 夹具上得到 `DENY`，原因 `cve-fresh: Trivy 未基于构建产物`。改为 `build package → scan（onlyFixed=false）→ finalize → gate` 后得到 `PASS/current`。该顺序已同步到代码、CLI 帮助、文档与 GitHub Actions 模板。
+
+## 0.32.21 T67 与 CI 收口验证（2026-12-02）
+
+对象：`0.32.21`（T67、T63 强制 package、T65 历史阈值、T32 关闭）。所有命令在 `D:\Idea_workspace\quality-center` 本地 Windows 执行。
+
+| 验证项 | 命令/对象 | 结果 |
+| --- | --- | --- |
+| 全量回归 | `npm run verify:all` | 全绿；`verify:upgrade` 217、`verify:release-pass` 20、`verify:gate-ux` 与 `verify:panel` 全过 |
+| 面板脚本语法 | 提取 `getHtml()` 内联脚本后 `node --check` | 通过；新增 `panelScriptSyntax` 断言防止模板字符串把 `\n` 提前换行 |
+| CI 强制 package | 复制 PASS 夹具，改 `upgrade-policy.json.buildGate=compile`，执行 `ci gate` | `exit=0`、`buildGate=package`、`decision=PASS`、`freshness=current`，build/scan/finalize/gate 四步全 ok |
+| 真实哈希锁定 | `integrate <tmp> --ci github --vsix-sha256 2d82fd3c…bc71` | 生成 `quality-center-gate.yml`，`QC_SHA256` 与 `sha256sum -c` 行均写入 |
+| 发布资产 | `gh release download v0.32.21` | `quality-center-0.32.21.vsix` 16,920,932 bytes，sha256 `2d82fd3ca5d519ed6dc6f90fa6f74ba730012ae1c902973c2afb41b19425bc71` |
+| 发布链路 | GitHub Release `v0.32.21` | Actions run `46818756558` success；Open VSX 已上线 `0.32.21` |
+
+T32 关闭依据：干净 sms 授权 E2E 由 T46 r5 严格复测（`nfdh-sms-backend-e2e-20261201-r5`，基线 `9d4abfe`，`eligible=0`、授权 `consumed`、无 `allowPartial`）与 T37 三场景共同覆盖，不再保留 `partial`。

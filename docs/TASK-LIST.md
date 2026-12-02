@@ -2,8 +2,8 @@
 
 > 快照：2026-12-02
 > 当前插件版本：0.32.21
-> 当前 main：本轮 T67 收口提交；0.32.20 的 `5d66144` 已包含 T62–T66
-> 版本与发布：0.32.21 发布后替换本节；0.32.19 已发布 GitHub Release 与 Open VSX
+> 当前 main：`7156828`（v0.32.21）；0.32.20 的 `5d66144` 已包含 T62–T66
+> 版本与发布：0.32.21 已发布 GitHub Release 与 Open VSX；当前最新 tag `v0.32.21`
 > 验证基线：`npm run verify:all` 通过；`verify:upgrade` 217 通过 0 失败；`verify:release-pass` 20 通过 0 失败；`verify:e2e` ready/incompatible/no-auth 三场景通过
 > 设计源：`docs/OPTIMIZATION-PLAN.md` 第 16 节（生产门禁见 §16.21）；现状源：`docs/PROJECT-STATUS.md`；证据源：`docs/E2E-VERIFICATION-20261201.md`
 

@@ -1347,11 +1347,11 @@ T58–T60 之后，门禁的判定语义已稳定：默认关闭、硬检查不�
 | 没有门禁历史，只有覆盖式 final-report | T65 | append-only history + 面板趋势 |
 | 豁免仍靠手写 JSON，面板没有结构化向导 | T67（已交付） | T64 已完成 `covers` 与严格校验；T67 补齐面板结构化多选/下拉/证据预览/diff，并复用同一校验器 |
 
-建议顺序：**T62 → T63 → T66 → T64 → T65**。先让配置不出错、CI 能跑，再统一失败口径，最后处理豁免重复与趋势。T62/T63 完成前，不建议对外宣传“生产门禁可一键接入 CI”。
+建议顺序：**T62 → T63 → T66 → T64 → T65 → T67**。先让配置不出错、CI 能跑，再统一失败口径，最后处理豁免维护体验。
 
 落地记录（2026-12-02）：
 
-- T62/T63/T66/T64/T65 均已有实现与 `verify:gate-ux` 断言；`verify:all` 纳入 `verify:gate-ux`。
+- T62/T63/T66/T64/T65/T67 均已有实现与 `verify:gate-ux`/`verify:panel` 断言；`verify:all` 已纳入。
 - T63 的实测顺序与初版设计相反：Trivy 必须扫描 `build package` 产物，才能形成 `usedBuildArtifacts=true` 的 CVE 证据；因此固定为 **build → scan → finalize → gate**，文档、代码与 CI 模板同步修正。
 - T64 的 `covers` 以“旧单 check waiverId 不变、附加 check 派生 ID”的方式兼容存量台账，避免升级后把所有历史豁免误判为 revoked/granted。
 - T64 面板最初只打开 `release-gate.json` 原文；T67 已改为结构化编辑器：check/covers 多选、reasonCode/control 下拉、owner/approver、expiry、证据预览与写前 diff，保存前由同一 `validateReleaseGateDocument` 拦截非法组合。原始 JSON 入口仍保留给高级排障。
