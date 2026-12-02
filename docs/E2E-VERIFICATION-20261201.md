@@ -336,3 +336,13 @@ POI 处置：按推荐永久排除该跨线，`pom.xml` 的 `poi.version` 从 5.
 | 发布链路 | GitHub Release `v0.32.21` | Actions run `46818756558` success；Open VSX 已上线 `0.32.21` |
 
 T32 关闭依据：干净 sms 授权 E2E 由 T46 r5 严格复测（`nfdh-sms-backend-e2e-20261201-r5`，基线 `9d4abfe`，`eligible=0`、授权 `consumed`、无 `allowPartial`）与 T37 三场景共同覆盖，不再保留 `partial`。
+
+## 0.32.22 CI 模板自包含修复（2026-12-02）
+
+| 项 | 结果 |
+| --- | --- |
+| 缺陷 | GitHub 托管 Ubuntu runner 不预装 gitleaks；原模板只装 Trivy，`scan --all` 会因密钥扫描器缺失直接 DENY |
+| 修复 | `integrate --ci github` 生成的工作流新增 `Install gitleaks`，从官方最新 release 下载 linux_x64、安装到 `/usr/local/bin` 并执行 `gitleaks version` |
+| 断言 | `verify:gate-ux` 新增“安装 gitleaks / 可执行校验”；`npm run verify:all` 全绿（217/20/gate-ux） |
+| 发布 | tag `v0.32.22` → `a35be3a`；Actions run `46823695422` success；Open VSX `0.32.22` 已上线 |
+| 发布资产 | `quality-center-0.32.22.vsix` 16,921,282 bytes，sha256 `b5f5a149d42257a0d5e04fc7d358495522178d9e88d363bc053624f083de25f9`；Release 与 Open VSX 大小一致 |

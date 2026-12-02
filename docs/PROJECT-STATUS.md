@@ -2,7 +2,7 @@
 
 > 快照日期：2026-12-02
 > 插件版本：0.32.22
-> 主分支代码基线：`0.32.22`（0.32.21 已发布；T62–T66 在 `0.32.20` / `5d66144`）
+> 主分支代码基线：`0.32.22` / `a35be3a`（0.32.21、0.32.20 已发布）
 > 用途：本文件是“系统当前状况”的唯一归档入口；**唯一设计方案文档是 `docs/OPTIMIZATION-PLAN.md`**（本文件只记录现状，不复述设计）；**合并任务清单是 `docs/TASK-LIST.md`**。后续每次优化、发版、验证结论变化，都在文末“变更记录”追加条目，不覆盖历史快照。
 
 ## 1. 结论摘要
@@ -39,11 +39,11 @@
 | --- | --- | --- |
 | 版本 | `0.32.22` | `package.json` |
 | 主分支 | `main` | `git branch --show-current` |
-| 代码最新提交 | `7156828`（0.32.21；T62–T66 基线 `5d66144`） | `git log` |
+| 代码最新提交 | `a35be3a`（0.32.22；0.32.21 为 `7156828`） | `git log` |
 | 远端 | `https://github.com/dsda56180/quality-center.git` | `git remote -v` |
 | 验证 | `npm run verify:all` 全绿；`verify:upgrade` 217、`verify:release-pass` 20、`verify:gate-ux` 全过；`buildGate=compile` 夹具 `ci gate` 仍 `PASS/current` | 2026-12-02 收尾记录 |
 | 本机安装 | 待复核（上一轮记录为 `0.31.1`） | 安装日志 |
-| 发版产物 | 0.32.21 已发布，VSIX 16,920,932 bytes / sha256 `2d82fd3c…bc71`；0.32.22 发布 CI 自包含修复 | GitHub Releases / Open VSX |
+| 发版产物 | 0.32.22 已发布，VSIX 16,921,282 bytes / sha256 `b5f5a149…25f9`；0.32.21 为 16,920,932 bytes / `2d82fd3c…bc71` | GitHub Releases / Open VSX |
 
 ### 2.1 已完成的流程能力
 
