@@ -293,3 +293,16 @@ POI 处置：按推荐永久排除该跨线，`pom.xml` 的 `poi.version` 从 5.
 | 打包 | `.vscodeignore` 排除 `.aoci/**`、`.aoci*`、`aoci.*`、`AGENTS.md` |
 | 回归 | `verify:upgrade` 217；`verify:release-pass` 20；`verify:release-gate` 全过；`npm run verify:all` 全绿 |
 
+### v0.32.19 发布与目标复核（2026-12-02）
+
+| 项 | 结果 |
+| --- | --- |
+| tag | `v0.32.19` → `b13087dab5d2bf8a97500637d3d01d302ae60754` |
+| GitHub Release | `https://github.com/dsda56180/quality-center/releases/tag/v0.32.19` 已创建 |
+| Actions | run `46794510462` conclusion `success`，编译/打包/Open VSX/Release 附件/artifact 全部通过 |
+| 发布资产 | `quality-center-0.32.19.vsix` 16,891,026 bytes，sha256 `8f68532899d63a9f64f03b49d34a3a2baaac8d125d31ed00a181487dafda4d51` |
+| Open VSX | `0.32.19` 已上线，timestamp `2026-12-02T02:22:42.38835Z`，size 与 sha256 与 Release 一致；普通 `/latest` 受 CDN `max-age=600` 影响可能短暂返回 0.32.18 |
+| 关闭态 | 干净 SMS r6：`{enabled:false, configured:true, decision:null}`，退出 0；不计算、不显示、不限制 |
+| 开启态 PASS | `fixtures/release-pass`：14 项全 pass，`PASS / freshness=current`，退出 0；`verify:release-pass` 20 通过 |
+| 开启态 STALE | 旧 PASS 报告在 HEAD 变化后返回 `freshness=stale`、退出 2；重新 finalize 后恢复 `current` |
+| 目标结论 | “可开关生产准入门禁”已达成；剩余为体验/流程自动化项（T62–T66），不是判定正确性缺口 |

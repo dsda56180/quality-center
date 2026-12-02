@@ -2,7 +2,8 @@
 
 > 快照：2026-12-02
 > 当前插件版本：0.32.19
-> 当前 main：`5fc18a4`（v0.32.18 发版文档）；本轮 T58–T60 提交见 `git log`
+> 当前 main：`434ca25`（T60 文档口径校正）；T58–T60 代码提交 `b13087d`
+> 版本与发布：0.32.19 已发布 [GitHub Release](https://github.com/dsda56180/quality-center/releases/tag/v0.32.19) 与 Open VSX
 > 验证基线：`npm run verify:all` 通过；`verify:upgrade` 217 通过 0 失败；`verify:release-pass` 20 通过 0 失败；`verify:e2e` ready/incompatible/no-auth 三场景通过
 > 设计源：`docs/OPTIMIZATION-PLAN.md` 第 16 节（生产门禁见 §16.21）；现状源：`docs/PROJECT-STATUS.md`；证据源：`docs/E2E-VERIFICATION-20261201.md`
 
@@ -117,7 +118,7 @@ T47 用 Maven Resolver 替换 `curl`，支持认证仓库/镜像/离线缓存；
 
 ### 第 6 波：可开关的生产准入门禁（P0）
 
-1. T52：新增项目级 `.quality-center/release-gate.json`，默认 `enabled=false`；文件缺失/损坏均按关闭；关闭时 `release` 字段完全省略。
+1. T52：新增项目级 `.quality-center/release-gate.json`，默认 `enabled=false`；文件缺失按关闭，损坏/未知版本在 T60 起 fail-closed；关闭时 `release` 字段完全省略。
 2. T53：开启后计算硬检查与可豁免检查，输出 `PASS/WAIVER/DENY`；硬检查不允许豁免，豁免必须逐项有 reason/control/owner/approver/expiry。
 3. T54：接入 `final-report.json/md`、面板、`status --json`、MCP `quality_finalize` 与 `release-gate` CLI；关闭时所有结果面不出现“生产准入”。
 4. T55：补 `verify:release-gate` 与 finalize 开关端到端断言；版本升到 0.32.17；文档同步。
@@ -131,6 +132,21 @@ T47 用 Maven Resolver 替换 `curl`，支持认证仓库/镜像/离线缓存；
 完成标志：关闭态辅助 finalize 不产生 `release`，报告/面板/status/CLI 均无生产准入内容；开启态 PASS/WAIVER/DENY 可解释，DENY 退出 1，硬检查不可豁免；真实项目 DENY，真实 PASS 夹具 PASS；豁免必须绑定当批证据且状态变化可审计；门禁计数不来自静音/基线，旧报告不能继续 PASS。
 
 状态：**done**（T58–T60）；`verify:release-gate` 全过，`verify:upgrade` 217 通过，`verify:release-pass` 20 通过。
+
+### 第 7 波：体验与流程自动化（planned）
+
+设计见 `docs/OPTIMIZATION-PLAN.md` §16.21.10。原则：不改门禁判定语义、不把硬检查降级、不新增 MCP 写开关、不自动改业务代码。
+
+| 任务 | 目标 | 优先级 | 依赖 | 验收 | 状态 |
+| --- | --- | --- | --- | --- | --- |
+| T62 | `release-gate init/validate/preflight`：v2 模板、JSON Schema 校验、finalize 前检查 `onlyFixed=true`/buildGate/tests/Trivy/过期报告；显式 `--fix-settings` 才写设置 | P0 | T60 | PASS 夹具 preflight 0 阻塞；普通项目 `onlyFixed=true` 返回带修复命令的阻塞；`init` 不自动开启；坏 JSON 退出 2 | planned |
+| T63 | `quality-center ci gate`：无 IDE 的 CI 顺序 `scan --all` → `build package` → `finalize` → `release-gate --require-pass`；Open VSX 下载固定版本 VSIX，解包运行 CLI；生成 GitHub Actions 模板 | P0 | T62 | 无 VS Code runner 跑通 SMS `DENY` 1 与 PASS 夹具 0；上传 final-report/SARIF；版本与 sha256 锁定；不自动修源码 | planned |
+| T64 | 豁免 `covers` 与结构化编辑：一条依赖风险豁免覆盖 `high` + `jdk-blocked`；逐 check 校验计数/证据/期限；硬检查禁止覆盖 | P1 | T62 | 一条豁免覆盖两项；少计数/证据仍 DENY；硬检查出现在 covers 直接拒绝；撤销两项各写 ledger | planned |
+| T65 | 门禁历史 `release-gate-history.jsonl`：append-only、按 basis 去重、`history --json` 与面板趋势；`STALE` 不计入 PASS 序列 | P1 | T63 | 重复 finalize 不重复写；DENY→PASS 可追溯；面板显示最近 10 次 | planned |
+| T66 | 结果面统一：`status --json` 独立 `releaseGate` 摘要、`release-gate --explain` 修复映射、MCP `quality_finalize` 返回 `invalid` 与 `nextAction`，不误报 PASS | P1 | T63 | 坏配置在 CLI/status/MCP/面板均为 invalid 且无 PASS；每个失败 check 有可执行命令 | planned |
+
+建议顺序：**T62 → T63 → T66 → T64 → T65**。两项 P0 完成前，不对外宣称“生产门禁可一键接入 CI”。
+
 
 
 ## 5. 本轮已验证的结论
@@ -154,5 +170,7 @@ T47 用 Maven Resolver 替换 `curl`，支持认证仓库/镜像/离线缓存；
 | 2026-12-01 | T52–T55 完成：项目级 opt-in `release-gate.json` 默认关闭，关闭时结果层完全省略；开启后 `PASS/WAIVER/DENY`、硬检查与结构化豁免；`verify:upgrade` 207 通过，版本 0.32.17 |
 | 2026-12-01 | T56 完成：干净 SMS r6 开启态 `DENY`（805 项、secrets 8、critical 29、tests skipped），关闭态无 `release`；真实 `fixtures/release-pass` 10 测试 + 0 问题 → `PASS`；修复无 plan 密钥误判；`verify:release-pass` 12 通过 |
 | 2026-12-01 | T57 完成：schema v2 + 四类 evidence；13 项检查（新增 cve-fresh、jdk-blocked）；豁免台账不重复；只扫非 Trivy 判 DENY；面板逐项/编辑入口；`verify:upgrade` 215、`verify:release-pass` 16；版本 0.32.18 |
+| 2026-12-02 | v0.32.19 发版：GitHub Release + Open VSX；VSIX 16,891,026 bytes、sha256 `8f685328…` |
+| 2026-12-02 | T62–T66 登记为 planned：配置生命周期/CI 一体化/豁免 covers/门禁历史/结果面统一；设计见 §16.21.10 |
 
 

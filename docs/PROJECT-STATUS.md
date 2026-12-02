@@ -29,7 +29,7 @@
 - 0.29.0–0.31.1 已关闭上述三个缺口（完成契约、P0 风险门禁、三级就绪度），并落地规则族/构建检查点/续跑/测试与风险到期；0.31.0 把计划过期与扫描过期拆开；0.31.1 再把规则族决定、可执行项账本、授权范围覆盖与发布策略落盘。
 - 0.31.2–0.31.4 把批次 5 收口：T19 运行续跑守门（未 finalize 不显示完成、空闲复用 runId/基线）、T20 发布策略全字段生效、T21 账本/计数/范围覆盖同源、T22 规则族未知 ID 拒绝落盘、T23 全量扫描的 compile/Trivy 新鲜度标记。
 - 0.32.0 把批次 4 收口：计划 `counts {total,eligible,blocked}` 与进度分母同源、`stale/drift` 差异摘要、`upgrade plan --rebase`、`active/superseded` 计划生命周期、扫描复用原因可见。
-- **证据闭环（T58–T60 已完成）**：`gateFacts` 使用未静音/未基线化原始计数；`release.basis` 与 `release-gate` 时效复核阻止旧 PASS；CVE 证据绑定构建产物、全量 Trivy 与 7 天内漏洞库；构建产物记录 jar sha256；损坏配置 fail-closed。下一步只剩配置体验/CI 模板等非门禁结构项。
+- **证据闭环（T58–T60 已完成）**：`gateFacts` 使用未静音/未基线化原始计数；`release.basis` 与 `release-gate` 时效复核阻止旧 PASS；CVE 证据绑定构建产物、全量 Trivy 与 7 天内漏洞库；构建产物记录 jar sha256；损坏配置 fail-closed。生产准入结构层已收口，后续只做体验与流程自动化：T62 配置预检、T63 CI 一体化、T64 豁免 covers、T65 门禁历史、T66 结果面统一（见 §16.21.10）。
 
 ## 2. 插件侧现状
 
@@ -37,11 +37,11 @@
 | --- | --- | --- |
 | 版本 | `0.32.19` | `package.json` |
 | 主分支 | `main` | `git branch --show-current` |
-| 代码最新提交 | 本轮 T58–T60 提交（见 `git log`） | `git log` |
+| 代码最新提交 | `434ca25`（T60 文档口径校正）；T58–T60 代码 `b13087d` | `git log` |
 | 远端 | `https://github.com/dsda56180/quality-center.git` | `git remote -v` |
 | 验证 | `npm run verify:all` 全绿；`verify:upgrade` 217 通过 0 失败；`verify:release-pass` 20 通过 0 失败 | 2026-12-02 收尾记录 |
 | 本机安装 | 待复核（上一轮记录为 `0.31.1`） | 安装日志 |
-| 发版产物 | `v0.32.18` GitHub Release + VSIX（16,940,973 bytes、sha256 `7ca2d262…`）；Open VSX latest 0.32.18；0.32.19 待发版 | GitHub Releases / Open VSX |
+| 发版产物 | `v0.32.19` GitHub Release + VSIX（16,891,026 bytes、sha256 `8f685328…`）；Open VSX 0.32.19 已上线 | GitHub Releases / Open VSX |
 
 ### 2.1 已完成的流程能力
 
@@ -358,4 +358,6 @@ SpotBugs 结构：
 | 2026-12-01 | `0.32.18` / T57 | `schemaVersion=2` + 四类 evidence；13 项检查（cve-fresh、jdk-blocked）；豁免台账；面板逐项/证据短哈希/编辑入口；`scanSources` 落盘 | `verify:upgrade` 215、`verify:release-pass` 16、`verify:release-gate` 全过；关闭态回归通过 |
 | 2026-12-02 | `v0.32.18` 发版 / `358ec33` | 打 tag 并创建 GitHub Release；`Publish Extension` 工作流成功，VSIX 附回 Release，Open VSX latest 更新到 0.32.18 | 资产 16,940,973 bytes、sha256 `7ca2d262…`；Release 与 Open VSX 均已核对 |
 | 2026-12-02 | `0.32.19` / T58–T60 | `gateFacts` + `facts` 硬检查；`release.basis` + CLI STALE/退出 2；`cve-fresh` 全量产物 + onlyFixed=false + DB 7 天；jar sha256/artifactDigest；配置 fail-closed；台账撤销元数据；打包排除 AOCI | `verify:upgrade` 217、`verify:release-pass` 20、`verify:release-gate` 全过 |
+| 2026-12-02 | `v0.32.19` 发版 / `b13087d` | GitHub Release 与 Open VSX 0.32.19 上线；`Publish Extension` 成功 | 资产 16,891,026 bytes、sha256 `8f685328…`；Open VSX timestamp `2026-12-02T02:22:42Z` |
+| 2026-12-02 | T62–T66 规划 | 登记配置生命周期、CI 一体化、豁免 covers、门禁历史、结果面统一 | 设计见 `docs/OPTIMIZATION-PLAN.md` §16.21.10；任务状态 planned |
 

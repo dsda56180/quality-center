@@ -1316,3 +1316,34 @@ T58–T60 不改变产品结构，只把 `PASS` 从“展示结论”提升为�
 | 关闭态回归 | 干净 SMS r6 `release-gate --json` 返回 `enabled=false / decision=null`；`final-report.json` 无 `release` 键 | 通过 |
 | 面板 | 逐项展开 13 项检查、证据短哈希、豁免状态、“编辑豁免”入口；关闭态不渲染 | `verify:panel` 通过 |
 
+#### 16.21.10 体验与流程自动化后续设计（T62–T66，planned，2026-12-02）
+
+T58–T60 之后，门禁的判定语义已稳定：默认关闭、硬检查不可豁免、计数未过滤、报告可时效复核、CVE 证据可复现、坏配置 fail-closed。后续不再改判定结构，只解决“人愿不愿意开、开了能不能一次配对、CI 能不能稳定跑、失败后知不知道怎么修”。
+
+设计原则：
+
+1. **不降低门禁强度**：所有体验优化不得把硬检查变成可豁免，不得把 `STALE` 或坏配置自动降级为关闭。
+2. **配置仍由人拥有**：不新增 MCP 写开关入口；任何自动修正只写项目内可 review 的配置文件，并输出 diff。
+3. **自动化只做验证，不自动改业务代码**：CI 只允许 build/scan/finalize/gate，不自动修 pom、不改源码。
+4. **失败必须可执行**：每条阻塞项给出 `code + 原因 + 修复命令/设置项 + 责任面`，不只给一句 DENY。
+
+| 任务 | 优先级 | 目标 | 设计要点 | 验收 |
+| --- | --- | --- | --- | --- |
+| T62 配置生命周期与前置自检 | P0 | 让“启用门禁”从手写 JSON 变成可校验、可预检的流程 | 新增 `release-gate init/validate/preflight`；`init` 只生成 `schemaVersion=2 + enabled=false`，不自动开启；`validate` 用 JSON Schema 校验字段与 reason/control 枚举；`preflight` 在 finalize 前检查：`enabled=true` 但 `onlyFixed=true`、`buildGate` 未到 package、缺少 Trivy/测试来源、`final-report` 过期、配置坏 JSON；输出逐项 `code/fix`，`--fix-settings` 仅在用户显式调用时改 `.vscode/settings.json` 并打印 diff | PASS 夹具 preflight 0 阻塞；普通项目 `onlyFixed=true` 时返回 1 条带修复命令的阻塞；`init` 不产生 `enabled=true`；坏 JSON `validate` 退出 2 |
+| T63 CI 一体化门禁 | P0 | 不依赖 IDE，在 CI 里可重复得到 PASS/DENY | 新增 `quality-center ci gate`：固定顺序 `scan --all`（必须含 Trivy）→ `build package` → `finalize` → `release-gate --require-pass`；只写 `.quality-center` 与 `target`；输出 `--json` 与 final-report/SARIF 工件；新增 `integrate --ci github` 生成带版本+sha256 锁定的 workflow。CI 分发不依赖已安装 IDE：从 Open VSX 下载指定版本 VSIX，解包后直接 `node extension/out/cli.js`；Maven/Trivy/DB 缓存单独配置 | 在无 VS Code 的 runner 上跑通干净 SMS（DENY 退出 1）与真实 PASS 夹具（PASS 退出 0）；上传 `final-report.json/md`、`report.sarif`；版本与 VSIX sha256 固定；不允许 CI 自动修源码 |
+| T64 豁免覆盖与结构化编辑 | P1 | 解决 `jdk-blocked` 与 `high` 重叠导致的重复豁免，并减少手写 JSON | 豁免增加可选 `covers: string[]`，一条依赖风险豁免可同时覆盖 `high` 与 `jdk-blocked`；每个 check 仍独立校验 `maxCount`、owner/approver 不同、expiry、v2 evidence；硬检查不得出现在 `covers`；台账按覆盖的 check 分别记 grant/invalid/revoke。面板增加结构化豁免编辑器：check 多选、reasonCode/control 下拉、owner/approver、expiry、证据预览，写前显示 diff | 一条 waiver 覆盖两项时决策 WAIVER 且两项都不再单独要求；少一项计数/证据仍 DENY；硬检查加入 covers 直接拒绝；撤销一次同时撤销两项并各写一条 ledger |
+| T65 门禁历史与趋势 | P1 | 让团队能看到“上次为什么过、这次为什么不过”，而不是只看覆盖后的 final-report | 新增 append-only `.quality-center/release-gate-history.jsonl`，每次 finalize 记录：`decision/freshness/checkSummary/basis(commit,pomHash)/evidence 摘要/waiver 数/耗时`；按 `basisHash+decision` 去重；`release-gate history --json` 与面板趋势读取；历史不替代当前报告，`STALE` 不进 PASS 序列；文件超过阈值时只提示不自动删除 | 重复 finalize 不重复写同一条；DENY→PASS 可在 history 看到；`STALE` 记录标注 stale 且不显示为最近 PASS；面板能显示最近 10 次决策 |
+| T66 结果面一致性与修复指引 | P1 | 让 CLI、MCP、status、面板对“配置无效/过期/拒绝”给同一结论和下一步 | `status --json` 增加独立 `releaseGate` 摘要（enabled/configError/decision/freshness/age/lastDecision），不依赖 final-report 是否存在；`release-gate --explain` 把 14 项 check 映射为修复动作与命令；MCP `quality_finalize` 在 `releaseConfigError` 时显式返回 `releaseGate.status=invalid` 与 `nextAction`，不输出 PASS，也不把“本轮收尾成功”误写成“生产准入通过”；面板复用同一映射，不再各写一套文案 | 坏配置时 CLI/status/MCP/面板四处都显示 invalid，且都不出现 PASS；`--explain` 对每个失败 check 给出可执行命令；关闭态仍完全不出现生产准入 |
+
+非核心项与任务映射：
+
+| 当前非核心项 | 归入 | 说明 |
+| --- | --- | --- |
+| `qualityCenter.trivy.onlyFixed` 默认 `true`，启用门禁前要手动关闭 | T62 | preflight 直接指出并给出显式修复命令；不靠文档记忆 |
+| `jdk-blocked` 与 `high` 可对同一依赖双计、需分别豁免 | T64 | 用 `covers` 合并为一条依赖风险豁免，但仍逐 check 校验 |
+| 没有 CI 模板，门禁只能手工在本地跑 | T63 | 一体化 `ci gate` + GitHub Actions 模板 + 无 IDE 分发 |
+| 任何提交都会让旧 PASS 变 `STALE`，必须在最后一次提交后重新 finalize | T63/T65 | CI 顺序固定为“最后提交后 finalize”；history 明确记录 basis，避免误读旧 PASS |
+| 坏配置只在 CLI/面板显式，MCP/status 口径不完整 | T66 | 四个结果面统一 `invalid` 摘要与下一步 |
+| 没有门禁历史，只有覆盖式 final-report | T65 | append-only history + 面板趋势 |
+
+建议顺序：**T62 → T63 → T66 → T64 → T65**。先让配置不出错、CI 能跑，再统一失败口径，最后处理豁免重复与趋势。T62/T63 完成前，不建议对外宣传“生产门禁可一键接入 CI”。
