@@ -2,7 +2,7 @@
   "name": "quality-center",
   "displayName": "Quality Center 质量中心",
   "description": "聚合代码质量、密钥泄露、依赖漏洞(CVE)、字节码静态缺陷与配置安全的统一面板，支持一键导出给 AI 修复",
-  "version": "0.32.24",
+  "version": "0.32.25",
   "publisher": "dsda56180",
   "license": "MIT",
   "engines": {
@@ -234,6 +234,13 @@
           "default": true,
           "description": "启用 SpotBugs + FindSecBugs 字节码级缺陷与安全检测（需要 target/classes，首次运行会下载分析器）"
         },
+        "qualityCenter.spotbugs.maxHeap": {
+          "type": "integer",
+          "default": 0,
+          "minimum": 0,
+          "maximum": 8192,
+          "description": "SpotBugs 分析 JVM 的堆上限（MB）。0 = 自动：取物理内存一半，最少 1024、最多 4096。项目很大仍报 OutOfMemoryError / GC overhead 时可调到 6144 或 8192"
+        },
         "qualityCenter.qcsec.enabled": {
           "type": "boolean",
           "default": true,
@@ -349,4 +356,5 @@
     "@ast-grep/napi": "^0.51.3"
   }
 }
+
 

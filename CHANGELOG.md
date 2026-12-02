@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.32.25
+
+- 修复 SpotBugs 反复失败（`OutOfMemoryError: GC overhead limit exceeded`，面板显示「SpotBugs 未生成报告（退出码 1）」）：spotbugs-maven-plugin 的 `maxHeap` 默认只有 512MB，千级类项目在 `effort=Max` 下必然堆溢出，与代码无关
+- 扫描时显式传 `-Dspotbugs.maxHeap`：默认按物理内存一半自动取值（1024–4096MB）；仍 OOM 时自动翻倍到 4096/8192 重试一次，重试仍失败才报错
+- 新增设置 `qualityCenter.spotbugs.maxHeap`（`0` = 自动，上限 8192）；堆大小进入缓存指纹，调大后会重新分析而不是复用旧结果
+- SpotBugs 执行超时从 4 分钟放宽到 5 分钟；OOM 时的报错改为给出本次堆上限、可调设置与「与代码缺陷无关」的结论，不再只甩 Maven 堆栈
+- IDEA 插件扫描命令同步写死 `-Dspotbugs.maxHeap=4096` 并把超时放宽到 5 分钟
+- 实测 `nfdh-unattended-backend`（2014 个源文件，Max + Low）：512MB 稳定 OOM；4096MB 下 99 秒产出 7.0MB 报告
+
 ## 0.32.24
 
 - 修复「构建并扫描」在面板里毫无进度的问题：构建、工具安装这类长任务现在会同步到面板，消息栏常驻「任务（阶段）· 已用 N 秒」，猫咪进度条按阶段动画展示，计时每秒刷新；IDE 通知栏进度继续保留

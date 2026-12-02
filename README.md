@@ -156,6 +156,7 @@ code --install-extension dsda56180.quality-center
 | `qualityCenter.trivy.onlyFixed` | `true` | 只显示有修复版本的 CVE |
 | `qualityCenter.trivy.preferMirror` | `true` | 未配置仓库时优先走 daocloud 镜像，避免 ghcr.io 不可达导致长时间等待 |
 | `qualityCenter.spotbugs.enabled` | `true` | 启用 SpotBugs + FindSecBugs 字节码检测 |
+| `qualityCenter.spotbugs.maxHeap` | `0` | SpotBugs 分析 JVM 的堆上限（MB）；`0` 为自动（物理内存一半，1024–4096）。千级类项目报 `OutOfMemoryError / GC overhead` 时调到 6144/8192 |
 | `qualityCenter.qcsec.enabled` | `true` | 启用配置安全扫描（qcsec），无需外部工具 |
 | `qualityCenter.astgrep.enabled` | `true` | 启用 AST 语义规则（astgrep）：解析 Java 语法树与 Thymeleaf/JSP/FreeMarker/Velocity 模板，覆盖 27 条规则（permitAll 敏感路径、日志敏感字段、上传校验、SQL 拼接、@CrossOrigin、SpEL、命令执行、MyBatis 注解 SQL、SSRF、XSS、路径穿越、Zip Slip、开放重定向、XXE、不安全随机数、JWT 不验签、时序比较、Cookie 标志、任意文件读取、SSTI、LDAP/JDBC/日志注入、敏感打印、反序列化、上传扩展名） |
 | `qualityCenter.rules.mute` | `[]` | 规则静音（单规则开关）：规则 id、前缀通配 `SEC_DRUID_*` 或来源名 `trivy`；静音条数记入 `summary.mutedByRule`，不进面板与报告 |

@@ -1,4 +1,5 @@
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { Issue, Severity } from '../model';
 import { isMissingCommand, run, tailMessage } from '../exec';
@@ -11,6 +12,33 @@ const PLUGIN = 'com.github.spotbugs:spotbugs-maven-plugin:4.7.3.0';
 const FINDSECBUGS_VERSION = '1.14.0';
 /** 临时 pom 文件名：放在项目根目录，保证 basedir 与 target 路径不变 */
 const TEMP_POM = '.qc-spotbugs-pom.xml';
+/** 字节码分析比构建慢，大项目在 Max effort 下可能超过 4 分钟 */
+const TIMEOUT_MS = 300_000;
+/** spotbugs-maven-plugin 的 maxHeap 默认只有 512MB，千级类项目必然 GC overhead */
+const HEAP_CEILING = 8192;
+
+/**
+ * SpotBugs 分析 JVM 的堆大小（MB）。
+ * 未显式配置时按物理内存的一半估算，界在 1024–4096 之间：
+ * 512MB 默认值就是本项目反复出现 “GC overhead limit exceeded” 的根因。
+ */
+export function resolveSpotbugsHeapMb(configured?: number): number {
+  if (configured && configured > 0) {
+    return Math.min(HEAP_CEILING, Math.max(256, Math.round(configured)));
+  }
+  const totalMb = os.totalmem() / (1024 * 1024);
+  return Math.min(4096, Math.max(1024, Math.round(totalMb / 2)));
+}
+
+/** OutOfMemoryError / GC overhead 是 Heap 不足，不是代码缺陷；需要放大堆重试 */
+function hitsOutOfMemory(text: string): boolean {
+  return /OutOfMemoryError|GC overhead limit exceeded/i.test(text);
+}
+
+function outOfMemoryLine(text: string): string {
+  const match = /.*(?:OutOfMemoryError|GC overhead limit exceeded).*/.exec(text);
+  return match ? match[0].trim().replace(/^\[java\]\s*/, '') : 'OutOfMemoryError';
+}
 
 /**
  * FindSecBugs 必须写进 pom 的 `<build><plugins>` 才生效：
@@ -40,6 +68,11 @@ export interface SpotbugsResult {
   /** 没有编译产物，需要先构建 */
   needsBuild?: boolean;
   reportFile?: string;
+}
+
+export interface SpotbugsOptions {
+  /** 分析 JVM 的 -Xmx，单位 MB；0 或省略时按物理内存自动取值 */
+  maxHeapMb?: number;
 }
 
 function decodeEntities(text: string): string {
@@ -172,7 +205,8 @@ function isOutputWriteFailure(detail: string): boolean {
 
 export async function scanSpotbugs(
   root: string,
-  mvn = 'mvn'
+  mvn = 'mvn',
+  options?: SpotbugsOptions
 ): Promise<SpotbugsResult> {
   const classesDir = path.join(root, 'target', 'classes');
   if (!fs.existsSync(classesDir) || !hasClasses(classesDir)) {
@@ -226,26 +260,34 @@ export async function scanSpotbugs(
     injectError = '项目没有 pom.xml，无法注入 FindSecBugs，本次只运行 SpotBugs 核心规则';
   }
 
-  const mavenArgs = (outputDir: string): string[] => [
+  // SpotBugs 插件默认只给分析 JVM 512MB；显式抬到按物理内存算出的值，否则千级类项目必 OOM
+  const configuredHeapMb = resolveSpotbugsHeapMb(options?.maxHeapMb);
+  let heapMb = configuredHeapMb;
+  const mavenArgs = (outputDir: string, heap: number): string[] => [
     '-B',
     '-q',
     ...mavenMirrorArgs(),
     ...pomArgs,
     `${PLUGIN}:spotbugs`,
     `-Dqc.spotbugs.output=${outputDir}`,
+    `-Dspotbugs.maxHeap=${heap}`,
     '-Dspotbugs.effort=Max',
     '-Dspotbugs.threshold=Low',
     '-Dspotbugs.failOnError=false',
     '-Dspotbugs.consoleOutput=false',
     '-Dspotbugs.xmlOutput=true'
   ];
+  const mavenEnv = { MAVEN_OPTS: '-Dfile.encoding=UTF-8' };
 
   let result;
   let actualReport = reportFile;
   try {
-    result = await run(mvn, mavenArgs(targetDir), root, 240_000, {
-      MAVEN_OPTS: '-Dfile.encoding=UTF-8'
-    });
+    result = await run(mvn, mavenArgs(targetDir, heapMb), root, TIMEOUT_MS, mavenEnv);
+    if (!hasReport(actualReport) && hitsOutOfMemory(`${result.stderr}\n${result.stdout}`) && heapMb < HEAP_CEILING) {
+      // 堆翻倍再试一次：多数大项目第二次就能出报告，且不影响规则强度
+      heapMb = Math.min(HEAP_CEILING, heapMb * 2);
+      result = await run(mvn, mavenArgs(targetDir, heapMb), root, TIMEOUT_MS, mavenEnv);
+    }
     if (!hasReport(actualReport)) {
       const detail = mavenFailureDetail(`${result.stderr}\n${result.stdout}`);
       if (isOutputWriteFailure(detail) || fs.existsSync(actualReport)) {
@@ -253,9 +295,7 @@ export async function scanSpotbugs(
         try {
           if (fs.existsSync(actualReport) && !hasReport(actualReport)) {
             fs.renameSync(actualReport, `${actualReport}.bak-${Date.now()}`);
-            result = await run(mvn, mavenArgs(targetDir), root, 240_000, {
-              MAVEN_OPTS: '-Dfile.encoding=UTF-8'
-            });
+            result = await run(mvn, mavenArgs(targetDir, heapMb), root, TIMEOUT_MS, mavenEnv);
           }
         } catch {
           // 挪不动就走下面的临时目录方案
@@ -265,9 +305,7 @@ export async function scanSpotbugs(
         // target 写不进去（只读盘、被杀软/编辑器占用、路径过长）：把报告改写到插件自己的目录再跑一次
         try {
           fs.mkdirSync(fallbackDir, { recursive: true });
-          result = await run(mvn, mavenArgs(fallbackDir), root, 240_000, {
-            MAVEN_OPTS: '-Dfile.encoding=UTF-8'
-          });
+          result = await run(mvn, mavenArgs(fallbackDir, heapMb), root, TIMEOUT_MS, mavenEnv);
           const fallbackReport = path.join(fallbackDir, 'spotbugsXml.xml');
           if (hasReport(fallbackReport)) {
             actualReport = fallbackReport;
@@ -310,6 +348,12 @@ export async function scanSpotbugs(
     const writeHint = isOutputWriteFailure(detail)
       ? '\n报告目录不可写（target 只读、被杀软/编辑器占用或路径过长）。已自动改用 .quality-center/spotbugs-out 重试；仍失败时请关闭占用程序，或在项目根执行 `mvn com.github.spotbugs:spotbugs-maven-plugin:4.7.3.0:spotbugs -e` 复查。'
       : '';
+    const oom = hitsOutOfMemory(raw);
+    const oomHint = oom
+      ? `\nSpotBugs 分析内存不足（本次堆上限 ${heapMb}MB，已自动放大后重试仍失败）：\n${outOfMemoryLine(raw)}\n` +
+        '可在设置里把 `qualityCenter.spotbugs.maxHeap` 调到 6144 或 8192（单位 MB；0 = 按物理内存自动），' +
+        '或关闭 SpotBugs 改用其它扫描器；堆不足与代码缺陷无关，不需要改代码。'
+      : '';
     return {
       issues: [],
       error:
@@ -317,6 +361,7 @@ export async function scanSpotbugs(
           ? `SpotBugs 未生成报告（退出码 ${result.code}${timeout}）：\n${detail}`
           : `SpotBugs 未生成报告（退出码 ${result.code}${timeout}）。` +
             '常见原因：Maven 拉不到 spotbugs-maven-plugin（网络/镜像问题）、pom 中已有插件版本与之冲突。') +
+        oomHint +
         writeHint +
         (logPath ? `\n完整日志：${logPath}` : '')
     };

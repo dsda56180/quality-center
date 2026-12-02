@@ -121,6 +121,8 @@ object SpotbugsScanner {
                 "-q"
             ) + Maven.mirrorArgs() + listOf(
                 "$PLUGIN:spotbugs",
+                // 插件默认 maxHeap=512MB，千级类项目会 GC overhead；显式抬到 4G
+                "-Dspotbugs.maxHeap=4096",
                 "-Dspotbugs.effort=Max",
                 "-Dspotbugs.threshold=Low",
                 "-Dspotbugs.plugins=$FINDSECBUGS",
@@ -129,7 +131,7 @@ object SpotbugsScanner {
                 "-Dspotbugs.xmlOutput=true"
             ),
             root,
-            240_000,
+            300_000,
             mapOf("MAVEN_OPTS" to "-Dfile.encoding=UTF-8")
         )
 

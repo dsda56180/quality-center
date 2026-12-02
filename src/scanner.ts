@@ -533,12 +533,15 @@ export class ScanRunner {
         skipForMissing('spotbugs', 'mvn', '未找到 mvn 可执行文件，SpotBugs 需要 Maven 才能运行');
       } else {
         // 字节码没变就不需要再启动一次 Maven + SpotBugs（单次约 30 秒）
+        // 堆大小参与缓存指纹：调大 heap 后要重新分析，不能复用旧的 OOM 结论
+        const spotbugsOptions = { maxHeapMb: config.get<number>('spotbugs.maxHeap', 0) };
+        const heapKey = spotbugsOptions.maxHeapMb > 0 ? String(spotbugsOptions.maxHeapMb) : 'auto';
         const sig = fingerprint(
           [
             ...collectStats(path.join(root, 'target', 'classes'), (name) => name.endsWith('.class')),
             ...statFile(path.join(root, 'pom.xml'))
           ],
-          ['spotbugs-v1', '4.7.3.0', 'findsecbugs-1.14.0', 'Max', 'Low']
+          ['spotbugs-v2', '4.7.3.0', 'findsecbugs-1.14.0', 'Max', 'Low', heapKey]
         );
         const hit = this.cached<SpotbugsResult>('spotbugs', sig);
         if (hit) {
@@ -556,7 +559,7 @@ export class ScanRunner {
         } else {
           jobs.push({
             label: 'SpotBugs',
-            run: () => scanSpotbugs(root, mvn).then((res) => {
+            run: () => scanSpotbugs(root, mvn, spotbugsOptions).then((res) => {
               if (res.needsBuild) {
                 skipped.push({ source: 'spotbugs', reason: '未找到 target/classes，需要先构建项目' });
                 buildHint =
