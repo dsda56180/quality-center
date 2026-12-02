@@ -356,4 +356,7 @@ T32 关闭依据：干净 sms 授权 E2E 由 T46 r5 严格复测（`nfdh-sms-bac
 | 修复 | CI 模板直接下载官方 Trivy 0.77.0 release 二进制并 `trivy --version`；扫描在本地无 DB 时先 `--download-db-only` 预热，预热后重读版本刷新 DB 证据，再离线扫描 |
 | 本地验证 | 空 `TRIVY_CACHE_DIR` 触发首次预热，缓存落盘 1,781.4 MB；`npm run verify:all` 全绿（`verify:upgrade` 217、`verify:release-pass` 20、`verify:gate-ux` 通过） |
 | 真实 runner | 临时私有仓库 `dsda56180/qc-ci-smoke-20261202`，`ubuntu-latest` + PASS 夹具 + 0.32.23 VSIX；run `46827274817` success，耗时 1m56s，Trivy/gitleaks 安装、DB 首次预热、package 构建、扫描、finalize 全绿 |
+| 正式发布 | tag `v0.32.23` → `56acdf9`；发布工作流 run `46828393363` success；Open VSX `0.32.23` 已上线 |
+| 发布资产 | `quality-center-0.32.23.vsix` 16,922,267 bytes，sha256 `1384b559b9f6237397e359509a9e56a328b1261ebd88e3883eab02bb7ae91d93` |
+| 发布产物复验 | 临时仓库从 Open VSX 下载 0.32.23 并用 `QC_SHA256` 校验；run `46829559784` success，耗时 1m31s，生产门禁全绿 |
 | 断言 | `verify:gate-ux` 新增 `hasLocalDb` / `--download-db-only` 预热断言与 Trivy 显式安装断言 |
