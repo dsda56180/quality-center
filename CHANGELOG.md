@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.32.19
+
+- 新增 `gateFacts`：在 `rules.mute`、聚合、baseline 之前计算原始计数；生产门禁 critical/high/密钥改用未过滤事实，新增硬检查 `facts`
+- 新增 `release.basis` 与 `release-gate` 时效复核：finalize 后改 pom/git/源码，CLI 输出 `STALE` 并退出 2，`--require-pass` 不能再放行旧报告
+- `cve-fresh` 加严：必须使用构建产物、`onlyFixed=false`、漏洞库 7 天内更新；`scanMeta` 记录 Trivy 版本、模式、DB `UpdatedAt/DownloadedAt`
+- `build-result.json` 新增每个 jar 的 sha256 与 `artifactDigest`，构建证据同步绑定 `pomHash` 和产物
+- 损坏/未知 schema 的 `release-gate.json` 不再静默关闭：CLI 返回 `invalid=true` 退出 2；面板/报告显示“配置无效 · fail-closed”
+- `revoked` 豁免台账保留原 check/reason/control/owner/approver/expiry/evidence，不再只写 `unknown`
+- `.vscodeignore` 排除 `.aoci/**`、`.aoci*`、`aoci.*`、`AGENTS.md`，本地打包不再带内部认知文件
+- 验证：`verify:upgrade` 217、`verify:release-pass` 20、`verify:release-gate` 全过；PASS 夹具 14 项检查全 pass
+
 ## 0.32.18
 
 - 生产门禁升到 `schemaVersion=2`：`release.evidence` 绑定构建/测试/扫描/修复四类 sha256，证据变化后旧豁免自动失效；v1 配置仍兼容

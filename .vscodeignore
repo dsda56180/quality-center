@@ -5,6 +5,10 @@ node_modules/**
 idea-plugin/**
 tools/**
 .quality-center/**
+.aoci/**
+.aoci*
+aoci.*
+AGENTS.md
 .github/**
 fixtures/**
 docs/**

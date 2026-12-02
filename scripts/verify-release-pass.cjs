@@ -85,8 +85,8 @@ check(
 );
 const checks = final.release?.checks || [];
 check(
-  '13 项硬/可豁免检查全部通过',
-  checks.length === 13 && checks.every((item) => item.status === 'pass'),
+  '14 项硬/可豁免检查全部通过',
+  checks.length === 14 && checks.every((item) => item.status === 'pass'),
   JSON.stringify(checks.filter((item) => item.status !== 'pass'))
 );
 check(
@@ -103,6 +103,28 @@ check(
 check(
   'CVE 证据新鲜度检查通过',
   checks.find((item) => item.id === 'cve-fresh')?.status === 'pass'
+);
+check(
+  '门禁计数来自未过滤事实',
+  checks.find((item) => item.id === 'facts')?.status === 'pass' &&
+    Boolean(final.current?.gateFacts?.rawBySeverity)
+);
+check(
+  '构建产物已绑定 sha256',
+  typeof savedBuild.artifactDigest === 'string' &&
+    savedBuild.artifactDigest.length === 64 &&
+    Array.isArray(savedBuild.artifacts) &&
+    savedBuild.artifacts.every((item) => item.sha256?.length === 64)
+);
+check(
+  'Trivy 全量扫描且漏洞库新鲜',
+  final.current?.scanMeta?.trivy?.onlyFixed === false &&
+    final.current?.scanMeta?.trivy?.usedBuildArtifacts === true &&
+    final.current?.scanMeta?.trivy?.dbFresh === true
+);
+check(
+  'release 登记扫描输入，可复核时效',
+  Boolean(final.release?.basis?.inputs?.pomHash)
 );
 check(
   '测试检查使用真实执行结果 executed/10',

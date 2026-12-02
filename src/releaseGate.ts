@@ -1,6 +1,7 @@
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
+import type { ScanInputs } from './model';
 
 /** 生产准入是项目级 opt-in 门禁：默认关闭；关闭时 finalize 不生成 release 字段。 */
 export const RELEASE_GATE_FILE = path.join('.quality-center', 'release-gate.json');
@@ -87,6 +88,14 @@ export interface ReleaseWaiverState {
   reason?: string;
 }
 
+export interface ReleaseBasis {
+  finalizedAt: string;
+  scanAt: string;
+  buildAt: string;
+  /** 扫描时登记的 pom/git 指纹；旧结果缺失时 CLI 必须拒绝当作当前结论 */
+  inputs?: ScanInputs;
+}
+
 export interface ReleaseResult {
   decision: ReleaseDecision;
   checks: ReleaseCheck[];
@@ -98,9 +107,15 @@ export interface ReleaseResult {
   waiverStates?: ReleaseWaiverState[];
   /** 该次结论使用的配置版本；v1 是兼容旧配置的明确提示。 */
   schemaVersion?: '1' | '2';
+  /** 结论绑定的事实基线；CLI 用它与当前工作区比对，避免旧报告继续 PASS */
+  basis?: ReleaseBasis;
 }
 
 export interface ReleaseGateInput {
+  /** 扫描事实是否来自未静音/未基线化的原始计数；旧结果不满足 */
+  factsValid: boolean;
+  /** 结论绑定的事实基线；CLI 用它与当前工作区比对 */
+  basis?: ReleaseBasis;
   buildOk: boolean;
   /** 构建是否晚于最后一次源码/依赖变更；没有构建时按 false。 */
   buildFresh: boolean;
@@ -117,6 +132,7 @@ export interface ReleaseGateInput {
   acceptedRisk: number;
   /** Trivy 证据是否覆盖当前构建；扫描未包含 trivy 或构建仅 compile 时为 false。 */
   cveEvidenceValid: boolean;
+  cveEvidenceDetail?: string;
   /** 因目标版本要求更高 JDK 而无法落盘的独立分类。 */
   jdkBlocked: number;
   waivers: ReleaseWaiver[];
@@ -339,6 +355,17 @@ export function computeRelease(input: ReleaseGateInput, now: Date = new Date()):
   };
 
   add({
+    id: 'facts',
+    label: '计数事实源',
+    actual: input.factsValid,
+    limit: '未静音、未基线化的扫描原始计数',
+    detail: input.factsValid
+      ? 'critical/high/密钥来自未过滤的扫描原始事实'
+      : '缺少 gateFacts：当前计数可能经过静音、基线或聚合，不能作为生产准入结论',
+    waivable: false,
+    pass: input.factsValid
+  });
+  add({
     id: 'build',
     label: '构建',
     actual: input.buildOk,
@@ -399,10 +426,11 @@ export function computeRelease(input: ReleaseGateInput, now: Date = new Date()):
     id: 'cve-fresh',
     label: 'CVE 证据新鲜度',
     actual: input.cveEvidenceValid,
-    limit: '扫描必须包含 Trivy 且构建至少到 package',
+    limit: '全量 CVE + 构建产物 + 7 天内漏洞库',
     detail: input.cveEvidenceValid
-      ? 'Trivy 基于当前 package 产物，可作为 CVE 验收证据'
-      : 'Trivy 未覆盖当前构建（缺少 trivy 扫描或构建仅到 compile），不能证明 CVE 已清零',
+      ? input.cveEvidenceDetail ?? 'Trivy 覆盖当前构建产物，漏洞库在 7 天内更新，可作为 CVE 验收证据'
+      : input.cveEvidenceDetail ??
+        'Trivy 证据不足：必须扫描构建产物、关闭 onlyFixed、漏洞库 7 天内更新，且构建至少到 package',
     waivable: false,
     pass: input.cveEvidenceValid
   });
@@ -502,6 +530,7 @@ export function computeRelease(input: ReleaseGateInput, now: Date = new Date()):
     whyNotPass,
     waived,
     ...(input.evidence ? { evidence: input.evidence } : {}),
+    ...(input.basis ? { basis: input.basis } : {}),
     waiverStates
   };
 }
@@ -520,9 +549,11 @@ export interface ReleaseWaiverLedgerEvent {
   evidence?: ReleaseEvidence;
 }
 
-function readLastWaiverStatuses(root: string): Map<string, { last: string; granted: boolean }> {
+function readLastWaiverStatuses(
+  root: string
+): Map<string, { last: string; granted: boolean; details?: Partial<ReleaseWaiverLedgerEvent> }> {
   const file = path.join(root, RELEASE_WAIVER_LEDGER);
-  const statuses = new Map<string, { last: string; granted: boolean }>();
+  const statuses = new Map<string, { last: string; granted: boolean; details?: Partial<ReleaseWaiverLedgerEvent> }>();
   if (!fs.existsSync(file)) {
     return statuses;
   }
@@ -537,7 +568,8 @@ function readLastWaiverStatuses(root: string): Map<string, { last: string; grant
         const current = statuses.get(id);
         statuses.set(id, {
           last: String(event.event),
-          granted: current?.granted === true || event.event === 'granted'
+          granted: current?.granted === true || event.event === 'granted',
+          details: event
         });
       }
     } catch {
@@ -606,17 +638,20 @@ export function syncReleaseWaiverLedger(
       continue;
     }
     const waiver = byId.get(id);
+    const previous = status.details;
+    const priorEvidence = waiver?.evidence ?? previous?.evidence;
     events.push({
       at: now.toISOString(),
       event: 'revoked',
       waiverId: id,
-      check: waiver?.check ?? 'unknown',
-      reasonCode: waiver?.reasonCode ?? '',
-      control: waiver?.control ?? '',
-      owner: waiver?.owner ?? '',
-      approvedBy: waiver?.approvedBy ?? '',
-      expiresAt: waiver?.expiresAt ?? '',
-      reason: '配置里已移除该豁免'
+      check: waiver?.check ?? previous?.check ?? 'unknown',
+      reasonCode: waiver?.reasonCode ?? previous?.reasonCode ?? '',
+      control: waiver?.control ?? previous?.control ?? '',
+      owner: waiver?.owner ?? previous?.owner ?? 'unknown',
+      approvedBy: waiver?.approvedBy ?? previous?.approvedBy ?? 'unknown',
+      expiresAt: waiver?.expiresAt ?? previous?.expiresAt ?? '',
+      reason: '配置里已移除该豁免',
+      ...(priorEvidence ? { evidence: priorEvidence } : {})
     });
   }
 

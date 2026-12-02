@@ -25,6 +25,19 @@ export interface TrivyResult {
   mode?: string;
   /** 扫描的是否为真实构建产物；false 表示退回源码解析，依赖清单可能不完整 */
   usedBuildArtifacts?: boolean;
+  /** 生产门禁证据：工具版本、扫描模式、过滤配置与漏洞库时间 */
+  meta?: {
+    version?: string;
+    mode?: string;
+    usedBuildArtifacts?: boolean;
+    onlyFixed?: boolean;
+    minSeverity?: string;
+    dbUpdatedAt?: string;
+    dbDownloadedAt?: string;
+    dbFresh?: boolean;
+    javaDbUpdatedAt?: string;
+    javaDbDownloadedAt?: string;
+  };
 }
 
 interface TrivyVulnerability {
@@ -64,6 +77,24 @@ function dbDownloadedAt(text: string, block: string): number | undefined {
   }
   const timestamp = Date.parse(`${match[1]}T${match[2]}Z`);
   return Number.isFinite(timestamp) ? timestamp : undefined;
+}
+
+/** 原样保留 trivy --version 报的更新时间，供审计展示 */
+function dbStamp(text: string, block: string, field: 'UpdatedAt' | 'DownloadedAt'): string | undefined {
+  const start = text.indexOf(block);
+  if (start < 0) {
+    return undefined;
+  }
+  const match = new RegExp(`${field}:\\s*([^\\n]+)`).exec(text.slice(start));
+  return match ? match[1].trim() : undefined;
+}
+
+/** 漏洞库超过 7 天未下载更新时，不能作为生产 CVE 清零证据 */
+const DB_EVIDENCE_MAX_AGE_MS = 7 * 24 * 3600 * 1000;
+
+function dbEvidenceFresh(text: string, block: string): boolean | undefined {
+  const timestamp = dbDownloadedAt(text, block);
+  return timestamp === undefined ? undefined : Date.now() - timestamp < DB_EVIDENCE_MAX_AGE_MS;
 }
 
 function isFreshDb(text: string, block: string): boolean {
@@ -307,8 +338,25 @@ export async function scanTrivy(root: string, options: TrivyOptions): Promise<Tr
     vuln: !isFreshDb(versionText, 'Vulnerability DB'),
     java: !isFreshDb(versionText, 'Java DB')
   };
+  const versionLabel = /Version:\s*([^\s]+)/.exec(versionText)?.[1];
+  const vulnDownloadedAt = dbDownloadedAt(versionText, 'Vulnerability DB');
+  const javaDownloadedAt = dbDownloadedAt(versionText, 'Java DB');
+  const meta: NonNullable<TrivyResult['meta']> = {
+    version: versionLabel,
+    mode: undefined,
+    usedBuildArtifacts: undefined,
+    onlyFixed: options.onlyFixed !== false,
+    minSeverity: options.minSeverity ?? 'low',
+    dbUpdatedAt: dbStamp(versionText, 'Vulnerability DB', 'UpdatedAt'),
+    dbDownloadedAt: vulnDownloadedAt ? new Date(vulnDownloadedAt).toISOString() : undefined,
+    dbFresh: dbEvidenceFresh(versionText, 'Vulnerability DB'),
+    javaDbUpdatedAt: dbStamp(versionText, 'Java DB', 'UpdatedAt'),
+    javaDbDownloadedAt: javaDownloadedAt ? new Date(javaDownloadedAt).toISOString() : undefined
+  };
 
   const { target, mode } = pickTarget(root, options.scanTarget);
+  meta.mode = mode;
+  meta.usedBuildArtifacts = mode === 'rootfs';
   const useMirror = options.preferMirror !== false;
   const dbRepository = options.dbRepository || (useMirror ? FALLBACK_DB : undefined);
   const javaDbRepository = options.javaDbRepository || (useMirror ? FALLBACK_JAVA_DB : undefined);
@@ -425,6 +473,7 @@ export async function scanTrivy(root: string, options: TrivyOptions): Promise<Tr
   return {
     issues,
     mode: mode === 'rootfs' ? `target 目录（已构建产物）` : `项目根目录（源码解析）`,
-    usedBuildArtifacts: mode === 'rootfs'
+    usedBuildArtifacts: mode === 'rootfs',
+    meta
   };
 }

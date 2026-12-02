@@ -1,9 +1,9 @@
 # Quality Center 任务清单（合并版）
 
-> 快照：2026-12-01
-> 当前插件版本：0.32.18
-> 当前 main：本轮 T52–T57 提交见 `git log`；上一代码基线 `84313a0`
-> 验证基线：`npm run verify:all` 通过；`verify:upgrade` 215 通过 0 失败；`verify:release-pass` 16 通过 0 失败；`verify:e2e` ready/incompatible/no-auth 三场景通过
+> 快照：2026-12-02
+> 当前插件版本：0.32.19
+> 当前 main：`5fc18a4`（v0.32.18 发版文档）；本轮 T58–T60 提交见 `git log`
+> 验证基线：`npm run verify:all` 通过；`verify:upgrade` 217 通过 0 失败；`verify:release-pass` 20 通过 0 失败；`verify:e2e` ready/incompatible/no-auth 三场景通过
 > 设计源：`docs/OPTIMIZATION-PLAN.md` 第 16 节（生产门禁见 §16.21）；现状源：`docs/PROJECT-STATUS.md`；证据源：`docs/E2E-VERIFICATION-20261201.md`
 
 本文件把 T24–T39 的历史任务与 T40–T48 的新优化合并成一张可执行清单。只记录任务、依赖、验收和状态；设计理由不在此重复。
@@ -124,9 +124,13 @@ T47 用 Maven Resolver 替换 `curl`，支持认证仓库/镜像/离线缓存；
 5. T56：干净 SMS r6 开启/关闭对比；真实 `fixtures/release-pass`（真实 `mvn package` + 10 个 JUnit）达到 `PASS`；修复无 plan 时 `remaining.secrets` 缺失导致密钥误判为 0；`verify:release-pass` 固化全链。
 6. T57：`schemaVersion=2` 与 evidence 指纹；`cve-fresh` 硬检查；独立 `jdk-blocked`；豁免台账；面板逐项展开与“编辑豁免”；扫描来源落盘 `scanSources`；版本升到 0.32.18。
 
-完成标志：关闭态辅助 finalize 不产生 `release`，报告/面板/status/CLI 均无生产准入内容；开启态 PASS/WAIVER/DENY 可解释，DENY 退出 1，硬检查不可豁免；真实项目 DENY，真实 PASS 夹具 PASS；豁免必须绑定当批证据且状态变化可审计。
+7. T58：`gateFacts` 未静音/未基线化原始计数与硬检查 `facts`；`scanMeta` 落盘；`release.basis` 绑定扫描输入，CLI 过期报告返回 `STALE` 退出 2。
+8. T59：`build-result.json` 记录 jar sha256 与 `artifactDigest`；Trivy 记录版本、模式、`onlyFixed`、DB 时间；`cve-fresh` 要求构建产物 + 全量 CVE + 7 天内漏洞库。
+9. T60：损坏配置不再静默关闭，CLI/面板/报告显式 fail-closed；撤销台账保留原豁免元数据；`.vscodeignore` 排除 AOCI/AGENTS；版本升到 0.32.19。
 
-状态：**done**（本轮提交）；`verify:release-gate` 全过，`verify:upgrade` 208 通过，`verify:release-pass` 12 通过。
+完成标志：关闭态辅助 finalize 不产生 `release`，报告/面板/status/CLI 均无生产准入内容；开启态 PASS/WAIVER/DENY 可解释，DENY 退出 1，硬检查不可豁免；真实项目 DENY，真实 PASS 夹具 PASS；豁免必须绑定当批证据且状态变化可审计；门禁计数不来自静音/基线，旧报告不能继续 PASS。
+
+状态：**done**（T58–T60）；`verify:release-gate` 全过，`verify:upgrade` 217 通过，`verify:release-pass` 20 通过。
 
 
 ## 5. 本轮已验证的结论
@@ -143,7 +147,8 @@ T47 用 Maven Resolver 替换 `curl`，支持认证仓库/镜像/离线缓存；
 | 2026-12-01 | T43/T44 完成：`unavailable-fix` 独立账本、授权外 DM 候选 awaiting；`verify:upgrade` 192 通过 |
 | 2026-12-01 | T41/T42/T45 完成：候选来源字段、持久仓库缓存与 `doctor repos`；`verify:upgrade` 197 通过 |
 | 2026-12-01 | T46 完成：r5 干净 sms 严格复测通过；`eligibleRemaining=0`、授权 `consumed`、无 `allowPartial` |
-| 2026-12-01 | T47 完成（opt-in）：`--resolver maven` 走 Maven Resolver，支持认证/镜像/`--offline-repo`；`verify:upgrade` 198 通过 |
+| 2026-12-02 | v0.32.18 发版：GitHub Release + Open VSX；已更新发版文档 |
+| 2026-12-02 | T58–T60 完成：门禁原始事实、报告时效、产物/Trivy 证据、配置 fail-closed、台账撤销元数据、打包排除；`verify:upgrade` 217、`verify:release-pass` 20 |
 | 2026-12-01 | T49/T50 完成：范围覆盖以授权为准，拆分 `authorizationLevel/executableOpen/awaitingCount/manualCount`；未授权族不再误判 `not-run`；授权摘要显示静态族/DM/跨线覆盖 |
 | 2026-12-01 | T51 完成：`verify:upgrade` 201 通过；r5 只读重算确认 static 1/12、可执行 0；文档记录 `completed` 不等于 `releaseReady` |
 | 2026-12-01 | T52–T55 完成：项目级 opt-in `release-gate.json` 默认关闭，关闭时结果层完全省略；开启后 `PASS/WAIVER/DENY`、硬检查与结构化豁免；`verify:upgrade` 207 通过，版本 0.32.17 |

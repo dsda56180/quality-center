@@ -279,3 +279,17 @@ POI 处置：按推荐永久排除该跨线，`pom.xml` 的 `poi.version` 从 5.
 | 面板 | 逐项展开 13 项检查、证据短哈希、豁免状态、“编辑豁免”入口；`qualityCenter.openReleaseGate` 可打开/创建配置 |
 | 关闭态 | 干净 SMS r6 `release-gate --json` 返回 `enabled=false / decision=null`；`final-report.json` 无 `release` 键 |
 | 回归 | `verify:upgrade` 215；`verify:release-pass` 16；`verify:release-gate` 全过；`verify:panel` 新增 4 项生产准入断言 |
+
+### T58–T60 门禁事实硬化（2026-12-02）
+
+| 项 | 结果 |
+| --- | --- |
+| 未过滤事实 | `issues.json.gateFacts` 在静音/聚合/baseline 之前计算；PASS 夹具 `facts` 检查通过；无 `gateFacts` 时 DENY |
+| 报告时效 | `release.basis` 登记扫描输入；PASS 后追加 pom，`release-gate --json` 返回 `freshness=stale`、退出 2；未改动时 `freshness=current`、退出 0 |
+| CVE 证据 | `scanMeta.trivy` 记录版本/模式/onlyFixed/DB 时间；PASS 夹具要求 `onlyFixed=false`、`usedBuildArtifacts=true`、`dbFresh=true`，14 项检查全 pass |
+| 产物绑定 | `build-result.json.artifacts` 每个 jar 带 sha256，`artifactDigest` 进入 build evidence |
+| 配置 fail-closed | 坏 JSON 配置下 CLI 返回 `invalid=true`、退出 2；关闭态文件缺失仍退出 0 |
+| 台账撤销 | `revoked` 事件保留原 check/reasonCode/control/owner/approvedBy/expiresAt/evidence |
+| 打包 | `.vscodeignore` 排除 `.aoci/**`、`.aoci*`、`aoci.*`、`AGENTS.md` |
+| 回归 | `verify:upgrade` 217；`verify:release-pass` 20；`verify:release-gate` 全过；`npm run verify:all` 全绿 |
+

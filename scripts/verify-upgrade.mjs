@@ -1110,7 +1110,28 @@ async function main() {
   fs.mkdirSync(path.join(gateDir, '.quality-center'), { recursive: true });
   fs.writeFileSync(
     path.join(gateDir, '.quality-center', 'issues.json'),
-    JSON.stringify({ generatedAt: new Date().toISOString(), issues: [], summary: { total: 0 } }, null, 2),
+    JSON.stringify(
+      {
+        generatedAt: new Date().toISOString(),
+        inputs: { pomHash: '' },
+        issues: [],
+        summary: { total: 0 },
+        gateFacts: {
+          rawTotal: 0,
+          rawBySeverity: { critical: 0, high: 0, medium: 0, low: 0, info: 0 },
+          rawBySource: {},
+          mutedTotal: 0,
+          ignoredTotal: 0
+        },
+        scanMeta: {
+          mute: [],
+          aggregate: false,
+          trivy: { version: 'test', usedBuildArtifacts: true, onlyFixed: false, dbFresh: true }
+        }
+      },
+      null,
+      2
+    ),
     'utf8'
   );
   fs.writeFileSync(
@@ -1139,7 +1160,35 @@ async function main() {
     JSON.stringify({ decision: gateOn.release?.decision, why: gateOn.release?.whyNotPass })
   );
   const gateCli = JSON.parse(run(['release-gate', gateDir, '--json']).out);
-  check('release-gate CLI 读回 PASS', gateCli.enabled === true && gateCli.decision === 'PASS');
+  check(
+    'release-gate CLI 读回当前 PASS',
+    gateCli.enabled === true && gateCli.decision === 'PASS' && gateCli.freshness === 'current',
+    JSON.stringify(gateCli)
+  );
+  // finalize 后改源码/pom，旧 PASS 必须变成 STALE，而不是继续放行。
+  fs.writeFileSync(path.join(gateDir, 'pom.xml'), '<project/>', 'utf8');
+  const staleGate = run(['release-gate', gateDir, '--json', '--require-pass']);
+  const staleGateJson = JSON.parse(staleGate.out);
+  check(
+    '源码/pom 改动后 release-gate 返回 STALE 且退出 2',
+    staleGate.code === 2 && staleGateJson.freshness === 'stale',
+    JSON.stringify({ code: staleGate.code, result: staleGateJson })
+  );
+  const badGateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qc-release-bad-config-'));
+  fs.mkdirSync(path.join(badGateDir, '.quality-center'), { recursive: true });
+  fs.writeFileSync(
+    path.join(badGateDir, '.quality-center', 'release-gate.json'),
+    '{bad json',
+    'utf8'
+  );
+  const badGate = run(['release-gate', badGateDir, '--json']);
+  const badGateJson = JSON.parse(badGate.out);
+  check(
+    '损坏配置不再静默关闭，CLI 明确失败并退出 2',
+    badGate.code === 2 && badGateJson.invalid === true && Array.isArray(badGateJson.errors),
+    JSON.stringify({ code: badGate.code, result: badGateJson })
+  );
+  fs.rmSync(badGateDir, { recursive: true, force: true });
 
   // 只扫静态来源时，Trivy 不在本轮证据里；即使构建到 package，也不能把 CVE 判成清零。
   const noTrivyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'qc-release-gate-no-trivy-'));
@@ -1188,9 +1237,22 @@ async function main() {
     JSON.stringify(
       {
         generatedAt: new Date().toISOString(),
+        inputs: { pomHash: '' },
         scanSources: ['checkstyle', 'gitleaks', 'trivy', 'spotbugs', 'qcsec', 'astgrep'],
         issues: [{ source: 'trivy', severity: 'high', rule: 'CVE-2024-0001', file: '', line: 0, package: 'commons-io:commons-io', installedVersion: '2.11.0' }],
-        summary: { total: 1, high: 1, trivy: 1 }
+        summary: { total: 1, high: 1, trivy: 1 },
+        gateFacts: {
+          rawTotal: 1,
+          rawBySeverity: { critical: 0, high: 1, medium: 0, low: 0, info: 0 },
+          rawBySource: { trivy: 1 },
+          mutedTotal: 0,
+          ignoredTotal: 0
+        },
+        scanMeta: {
+          mute: [],
+          aggregate: false,
+          trivy: { version: 'test', usedBuildArtifacts: true, onlyFixed: false, dbFresh: true }
+        }
       },
       null,
       2

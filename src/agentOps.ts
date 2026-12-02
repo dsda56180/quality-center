@@ -221,11 +221,41 @@ function pomHashOf(root: string): string {
   }
 }
 
+/** 生产门禁要证明“测试/扫描的就是这个产物”，不能只记一个构建时间 */
+function artifactEvidence(
+  root: string,
+  jars: string[]
+): { artifacts: { name: string; size: number; sha256: string }[]; artifactDigest?: string } {
+  const artifacts: { name: string; size: number; sha256: string }[] = [];
+  for (const name of jars) {
+    const file = path.join(root, 'target', name);
+    try {
+      const buffer = fs.readFileSync(file);
+      artifacts.push({
+        name,
+        size: buffer.length,
+        sha256: crypto.createHash('sha256').update(buffer).digest('hex')
+      });
+    } catch {
+      // 构建产物在写台账时消失：不阻断构建，但产物证据会缺失
+    }
+  }
+  if (artifacts.length === 0) {
+    return { artifacts };
+  }
+  const digest = crypto
+    .createHash('sha256')
+    .update(artifacts.map((item) => `${item.name}:${item.sha256}`).join('\n'))
+    .digest('hex');
+  return { artifacts, artifactDigest: digest };
+}
+
 /** 每次构建都把结果写进 build-result.json：成功也写，避免 next 只能靠 build.log 的时间猜 */
 function recordBuild(root: string, outcome: BuildOutcome, gate: string, args: string[]): BuildOutcome {
   try {
     const file = path.join(root, '.quality-center', 'build-result.json');
     fs.mkdirSync(path.dirname(file), { recursive: true });
+    const artifacts = artifactEvidence(root, outcome.jars);
     fs.writeFileSync(
       file,
       `${JSON.stringify(
@@ -237,6 +267,8 @@ function recordBuild(root: string, outcome: BuildOutcome, gate: string, args: st
           pomHash: pomHashOf(root),
           gate,
           args,
+          artifacts: artifacts.artifacts,
+          artifactDigest: artifacts.artifactDigest,
           planId: outcome.planId,
           drift: outcome.drift === true,
           tests: outcome.tests,

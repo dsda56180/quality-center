@@ -5,9 +5,10 @@ import * as path from 'path';
 import { createHash } from 'crypto';
 import { addToBaseline, removeFromBaseline, splitByBaseline } from './baseline';
 import { aggregateIssues } from './aggregate';
+import { computeGateFacts } from './gateFacts';
 import { muteRules, parseMuteList } from './ruleFilter';
 import { killRunningCommands, resolveBinary } from './exec';
-import { Issue, IssueSource, ScanResult, SEVERITY_ORDER } from './model';
+import { Issue, IssueSource, ScanMeta, ScanResult, SEVERITY_ORDER } from './model';
 import type { ToolId } from './tools';
 import { CheckstyleResult, resolveConfig, scanCheckstyle } from './scanners/checkstyle';
 import { scanGitleaks } from './scanners/gitleaks';
@@ -350,6 +351,7 @@ export class ScanRunner {
     const config = vscode.workspace.getConfiguration('qualityCenter');
     const outDir = this.outputDir(root);
     let buildHint: string | undefined;
+    let trivyMeta: ScanMeta['trivy'];
     /** 本轮缺失的外部工具，扫描结束后由 UI 弹「一键安装」提示 */
     const missing = new Set<ToolId>();
     /** 因缺少外部工具而跳过：skipped 带上 tool，面板才能给出「安装」入口 */
@@ -488,6 +490,7 @@ export class ScanRunner {
           if (hit.missing) {
             skipForMissing('trivy', 'trivy', '未找到 trivy 可执行文件');
           } else {
+            trivyMeta = hit.meta;
             issues.push(...hit.issues);
             if (hit.error) {
               errors.push({ source: 'trivy', message: hit.error });
@@ -505,6 +508,7 @@ export class ScanRunner {
                 skipForMissing('trivy', 'trivy', '未找到 trivy 可执行文件');
                 return;
               }
+              trivyMeta = res.meta;
               issues.push(...res.issues);
               if (res.error) {
                 errors.push({ source: 'trivy', message: res.error });
@@ -622,6 +626,7 @@ export class ScanRunner {
     const aggregateInput =
       config.get<boolean>('aggregate', false) ? aggregateIssues(muted.issues).issues : muted.issues;
     const split = splitByBaseline(root, aggregateInput);
+    const gateFacts = computeGateFacts(issues, muted.muted, split.ignored.length);
     this.lastResult = {
       startedAt,
       finishedAt: Date.now(),
@@ -633,6 +638,12 @@ export class ScanRunner {
       missingTools: missing.size > 0 ? Array.from(missing) : undefined,
       suggestions: [],
       mutedByRule: muted.muted,
+      gateFacts,
+      scanMeta: {
+        mute: mutes,
+        aggregate: config.get<boolean>('aggregate', false),
+        ...(trivyMeta ? { trivy: trivyMeta } : {})
+      },
       buildHint
     };
     this.lastResult.suggestions = buildSuggestions(root, this.lastResult);

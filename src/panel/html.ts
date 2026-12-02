@@ -132,6 +132,8 @@ export interface Snapshot {
     status?: 'completed' | 'blocked';
     runClosed?: boolean;
     releaseReady?: boolean;
+    /** 生产门禁配置存在但损坏/版本未知；必须比“未启用”更醒目 */
+    releaseConfigError?: string;
     completion?: {
       eligibleRemaining: number;
       manual: number;
@@ -2180,7 +2182,14 @@ export function getHtml(nonce: string): string {
           '</div>';
       }
       var releaseHtml = '';
-      if (f.release) {
+      if (f.releaseConfigError) {
+        releaseHtml = '<div class="wz-result-row"><div class="wz-result-row-head">' +
+          '<strong>生产准入 · 配置无效</strong><span class="wz-result-tag">fail-closed</span></div>' +
+          '<div class="wz-result-why">' + esc(f.releaseConfigError) + '</div>' +
+          '<div class="wz-result-more">修复 .quality-center/release-gate.json 前，CLI 会拒绝放行。</div>' +
+          '<button class="wz-result-btn wz-result-inline" data-wz="openReleaseGate">修复配置</button>' +
+          '</div>';
+      } else if (f.release) {
         var releaseLabel = f.release.decision === 'PASS' ? '🟢 通过' :
           f.release.decision === 'WAIVER' ? '🟡 例外放行' : '🔴 不通过';
         var releaseWhy = f.release.whyNotPass.length

@@ -1175,7 +1175,7 @@ A 落地时必须带两个修正，否则授权会被绕过或过度放大：
 - 打开配置：`质量中心：打开生产准入配置`（`qualityCenter.openReleaseGate`），文件缺失时先写默认 v2 配置再打开。
 - AI/MCP：不提供写开关的工具；`quality_finalize` 只读配置。
 - CLI：`quality-center release-gate [目录] [--json] [--require-pass]` 只读；不提供 `--enable/--disable`，避免自动化自行打开生产门禁。
-- 损坏或 `schemaVersion` 不是 1/2：按关闭处理，不因配置文件错误阻断 run。
+- 文件缺失等价于关闭；文件存在但损坏或 `schemaVersion` 不是 1/2：`finalize` 不计算 `release`，CLI 返回 `invalid=true` 退出 2，面板显示“配置无效 · fail-closed”。
 
 #### 16.21.3 开启后的判定模型
 
@@ -1197,7 +1197,8 @@ A 落地时必须带两个修正，否则授权会被绕过或过度放大：
 | `eligible` | `eligibleRemaining=0` | 授权内还有可执行项，不能宣称完成 |
 | `secrets` | `secrets=0` | 密钥必须清零，不接受“用户认为不影响” |
 | `critical` | `critical=0` | critical 不接受风险接受或人工判断掩盖 |
-| `cve-fresh` | 本轮扫描包含 Trivy，且构建至少到 package | 没扫 Trivy 或只到 compile 时，不能拿旧产物证明 CVE 已清零 |
+| `facts` | `gateFacts` 存在，critical/high/secrets 来自未静音/未基线化原始计数 | 展示层可以过滤，生产准入不能使用过滤后的计数 |
+| `cve-fresh` | 本轮包含 Trivy、基于构建产物、`onlyFixed=false`、漏洞库下载时间在 7 天内、构建至少到 package | 没扫 Trivy、只扫源码、隐藏无修复 CVE 或漏洞库过期，都不能证明 CVE 已清零 |
 
 可豁免检查（必须逐项豁免，不能用总分或“整体可接受”替代）：
 
@@ -1248,10 +1249,10 @@ A 落地时必须带两个修正，否则授权会被绕过或过度放大：
 
 - `final-report.json`：开启时增加 `release`；关闭时键不存在。
 - `final-report.md`：开启时出现 `## 生产准入（通过/例外放行/不通过）`；关闭时不出现。
-- 面板：只在 `final.release` 存在时渲染“生产准入 · 🟢/🟡/🔴”卡；卡内可逐项展开 13 项检查、显示四类证据短哈希、逐条豁免状态，并提供“编辑豁免”入口打开 `release-gate.json`。关闭时连同标题、占位、按钮一起不渲染。
+- 面板：只在 `final.release` 存在时渲染“生产准入 · 🟢/🟡/🔴”卡；卡内可逐项展开 14 项检查、显示四类证据短哈希、逐条豁免状态，并提供“编辑豁免”入口打开 `release-gate.json`。关闭时连同标题、占位、按钮一起不渲染；配置损坏时渲染“配置无效 · fail-closed”卡。
 - `status --json`：只在 `final-report.json` 有 `release` 时输出 `release`；关闭时不输出。
 - `quality_finalize`：返回体透传 `release`；关闭时不返回。
-- `quality-center release-gate`：关闭输出“未启用：不计算、不显示、不限制”退出 0；开启后 `DENY` 退出 1，`WAIVER` 默认退出 0，`--require-pass` 时退出 1。
+- `quality-center release-gate`：关闭输出“未启用：不计算、不显示、不限制”退出 0；配置损坏输出 `invalid=true` 退出 2；报告早于当前 pom/git/工作区输出 `STALE` 退出 2；开启后 `DENY` 退出 1，`WAIVER` 默认退出 0，`--require-pass` 时退出 1。
 
 #### 16.21.6 本轮实现边界（T52–T57）
 
@@ -1280,7 +1281,30 @@ A 落地时必须带两个修正，否则授权会被绕过或过度放大：
 
 这次真实验证还暴露并修复了一个门禁缺陷：没有升级计划时 `remaining` 为空，旧实现从 `remaining.secrets` 取密钥数，导致 SMS 的 8 处 gitleaks 被误判成 0。现在 `secrets` 统一从当前扫描的 `bySource.gitleaks` 计算，不再依赖计划；`counts.secrets` 同步暴露该值。`verify-upgrade` 新增“无 plan 时 gitleaks 仍进入 release 硬门禁”断言，`verify:release-pass` 固化真实 PASS 夹具全链。
 
-#### 16.21.8 T57 证据与台账验证（2026-12-01）
+#### 16.21.8 T58–T60 生产准入事实硬化（0.32.19，2026-12-02）
+
+T58–T60 不改变产品结构，只把 `PASS` 从“展示结论”提升为“可复核事实”。新增三条不可豁免规则：
+
+1. **门禁计数必须来自未过滤事实**：`issues.json.gateFacts` 在 `rules.mute`、聚合、baseline 之前计算；`release` 的 critical/high/secrets 使用 `gateFacts.rawBySeverity` 与 `rawBySource.gitleaks`。新增硬检查 `facts`；旧扫描没有 `gateFacts` 时 DENY，必须重扫。
+2. **报告必须对应当前代码**：`release.basis` 记录 `finalizedAt / scanAt / buildAt / inputs`。`release-gate` 读取报告后重新执行 `currentScanInputs` 比对 pomHash、gitHead、gitStatusHash 或源文件 mtime；不一致输出 `STALE` 并退出 2，`--require-pass` 也不能绕过。
+3. **CVE 证据必须全量且可复现**：`cve-fresh` 现在同时要求本轮包含 Trivy、Trivy 使用构建产物、`onlyFixed=false`、漏洞库下载时间在 7 天内；`scanMeta.trivy` 记录工具版本、模式、过滤配置、DB `UpdatedAt/DownloadedAt`。PASS 夹具显式配置 `qualityCenter.trivy.onlyFixed=false`。
+
+证据指纹同步扩展：
+
+- `build` 证据包含 `pomHash` 与 `artifactDigest`；`build-result.json` 记录每个 jar 的 `size` 与 sha256，避免“测试/扫描的不是上线产物”。
+- `scan` 证据包含 `gateFacts` 与 `scanMeta.trivy`；静音配置、过滤模式或漏洞库变化都会改变证据，旧豁免自动失效。
+
+配置与审计：
+
+- `.quality-center/release-gate.json` 存在但无法解析或 schema 未知时，不再静默按关闭：CLI 返回 `invalid=true`、退出 2；面板与报告显示“配置无效 · fail-closed”。文件不存在仍等价于关闭。
+- `revoked` 台账事件从上一状态保留原 `check/reasonCode/control/owner/approvedBy/expiresAt/evidence`，不再只写 `unknown`。
+- `.vscodeignore` 排除 `.aoci/**`、`.aoci*`、`aoci.*`、`AGENTS.md`，避免本地打包把内部认知文件带进 VSIX。
+
+验证基线：`verify:upgrade` 217、`verify:release-pass` 20、`verify:release-gate` 全过；PASS 夹具 14 项检查全 pass，并断言 artifact digest、Trivy 全量/DB 新鲜、release basis、STALE/退出 2、损坏配置退出 2。
+
+
+
+#### 16.21.9 T57 历史基线验证（2026-12-01）
 
 | 验证 | 断言/事实 | 结果 |
 | --- | --- | --- |

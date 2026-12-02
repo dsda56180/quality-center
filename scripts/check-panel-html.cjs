@@ -241,7 +241,10 @@ const checks = {
     provider.includes("case 'openReleaseGate'") && extension.includes("'qualityCenter.openReleaseGate'"),
   releaseLegacyHint: h.includes("schemaVersion === '1'") && h.includes('旧配置 v1'),
   releaseProviderEvidence: provider.includes('waiverStates') && provider.includes('raw.release.evidence') &&
-    provider.includes("schemaVersion: raw.release.schemaVersion === '1'")
+    provider.includes("schemaVersion: raw.release.schemaVersion === '1'"),
+  releaseConfigError: h.includes('生产准入 · 配置无效') && h.includes('fail-closed') &&
+    h.includes('修复配置') && provider.includes('releaseConfigError') &&
+    finalize.includes('releaseConfigError')
 };
 console.log(checks);
 if (Object.values(checks).some((value) => !value)) {

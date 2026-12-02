@@ -338,6 +338,9 @@ function readFinalSummary(
       status: raw.status === 'blocked' ? 'blocked' : raw.status === 'completed' ? 'completed' : undefined,
       runClosed: raw.runClosed === true,
       releaseReady: raw.releaseReady === true,
+      ...(typeof raw.releaseConfigError === 'string' && raw.releaseConfigError
+        ? { releaseConfigError: raw.releaseConfigError }
+        : {}),
       completion: raw.completion && typeof raw.completion === 'object'
         ? {
             eligibleRemaining: Number(raw.completion.eligibleRemaining ?? 0),

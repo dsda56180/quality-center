@@ -71,6 +71,9 @@ export function exportForAgent(root: string, result: ScanResult, sources?: reado
     // 这份结果对应哪份 pom / 哪个 git 状态：重开 IDE 时据此判断能否复用
     inputs: result.inputs,
     summary: summarize(result.issues),
+    // 生产门禁不能使用被静音/基线/聚合过滤后的 summary；这两个字段是它的独立事实源。
+    ...(result.gateFacts ? { gateFacts: result.gateFacts } : {}),
+    ...(result.scanMeta ? { scanMeta: result.scanMeta } : {}),
     suggestions: result.suggestions,
     ...(sources ? { scanSources: sources } : {}),
     buildHint: result.buildHint ?? '',

@@ -11,9 +11,10 @@ import * as path from 'path';
 import { exportForAgent, AgentExport } from './agentExport';
 import { splitByBaseline } from './baseline';
 import { aggregateIssues } from './aggregate';
+import { computeGateFacts } from './gateFacts';
 import { muteRules, parseMuteList } from './ruleFilter';
 import { resolveBinary } from './exec';
-import { Issue, IssueSource, ScanResult, SEVERITY_LABEL, SEVERITY_ORDER, Severity } from './model';
+import { Issue, IssueSource, ScanMeta, ScanResult, SEVERITY_LABEL, SEVERITY_ORDER, Severity } from './model';
 import { resolveConfig, scanCheckstyle } from './scanners/checkstyle';
 import { scanGitleaks } from './scanners/gitleaks';
 import { scanQcsec } from './scanners/qcsec';
@@ -21,6 +22,7 @@ import { scanAstgrep } from './scanners/astscan';
 import { scanSpotbugs } from './scanners/spotbugs';
 import { scanTrivy, TrivyOptions } from './scanners/trivy';
 import { buildSuggestions } from './suggest';
+import { currentScanInputs } from './scanInputs';
 import { EXTERNAL_TOOLS, installPlan, ToolId } from './tools';
 
 /** 与 package.json 的默认值保持一致 */
@@ -157,11 +159,14 @@ export async function runAgentScan(options: AgentScanOptions): Promise<ScanResul
   fs.mkdirSync(outDir, { recursive: true });
 
   const startedAt = Date.now();
+  // 扫描开始时就登记输入：之后写报告/构建产物不会把“旧结果”误判成当前状态。
+  const inputs = await currentScanInputs(root);
   const issues: Issue[] = [];
   const errors: ScanResult['errors'] = [];
   const skipped: ScanResult['skipped'] = [];
   const missing = new Set<ToolId>();
   let buildHint: string | undefined;
+  let trivyMeta: ScanMeta['trivy'];
 
   const skip = (source: IssueSource, reason: string, tool?: ToolId): void => {
     if (tool) {
@@ -244,6 +249,7 @@ export async function runAgentScan(options: AgentScanOptions): Promise<ScanResul
       skip('trivy', '未找到 trivy 可执行文件', 'trivy');
     } else {
       emit('trivy', result);
+      trivyMeta = result.meta;
       if (result.usedBuildArtifacts === false && !result.error) {
         buildHint =
           '未找到构建产物（target 下没有 jar/pom），依赖清单基于源码解析，可能不完整；' +
@@ -300,9 +306,12 @@ export async function runAgentScan(options: AgentScanOptions): Promise<ScanResul
     ? aggregateIssues(mutedResult.issues).issues
     : mutedResult.issues;
   const split = splitByBaseline(root, finalIssues);
+  // 门禁事实必须在静音、聚合、基线之前算：面板可以隐藏，生产准入不能。
+  const gateFacts = computeGateFacts(issues, mutedResult.muted, split.ignored.length);
   const result: ScanResult = {
     startedAt,
     finishedAt: Date.now(),
+    inputs,
     issues: split.active,
     ignored: split.ignored,
     errors,
@@ -310,6 +319,8 @@ export async function runAgentScan(options: AgentScanOptions): Promise<ScanResul
     missingTools: missing.size > 0 ? Array.from(missing) : undefined,
     suggestions: [],
     mutedByRule: mutedResult.muted,
+    gateFacts,
+    scanMeta: { mute: mutes, aggregate: options.aggregate === true, ...(trivyMeta ? { trivy: trivyMeta } : {}) },
     buildHint
   };
   result.suggestions = buildSuggestions(root, result);

@@ -51,6 +51,7 @@ import { probeCompanionVersions } from './compatibility';
 import { loadAuthorization } from './authorization';
 import { ensureWorkQueue, readWorkQueue, recordBatchResult, workQueueMarkdown } from './workQueue';
 import { readReleaseGateConfig } from './releaseGate';
+import { currentScanInputs, describeInputsChange, sameScanInputs } from './scanInputs';
 
 const HELP = `质量中心（quality-center）命令行 —— 给 AI agent 与 CI 用的无界面接口
 
@@ -1140,9 +1141,21 @@ async function authorizeCommand(args: Args): Promise<number> {
   }
 }
 
-function releaseGateCommand(args: ReturnType<typeof parseArgs>): number {
+async function releaseGateCommand(args: ReturnType<typeof parseArgs>): Promise<number> {
   const root = targetRoot(args);
   const config = readReleaseGateConfig(root);
+  // 文件存在但损坏/版本未知时不能静默当作“关闭”：生产门禁的 fail-open 等于没有门禁。
+  if (config.errors.length > 0) {
+    const message = `生产准入门禁配置无效：${config.errors.join('；')}`;
+    if (args.flags['--json'] === true) {
+      process.stdout.write(
+        `${JSON.stringify({ enabled: false, configured: true, invalid: true, errors: config.errors, decision: null }, null, 2)}\n`
+      );
+    } else {
+      process.stdout.write(`${message}。修复 .quality-center/release-gate.json 后再试。\n`);
+    }
+    return 2;
+  }
   if (!config.value.enabled) {
     if (args.flags['--json'] === true) {
       process.stdout.write(`${JSON.stringify({ enabled: false, configured: config.exists, decision: null }, null, 2)}\n`);
@@ -1165,15 +1178,40 @@ function releaseGateCommand(args: ReturnType<typeof parseArgs>): number {
     process.stdout.write('生产准入门禁已启用，但还没有 final-report.json 的 release 结论：先完成一次 finalize。\n');
     return 2;
   }
+  // 结论必须绑定到扫描时的 pom/git/工作区。只读旧报告会把“改完代码再 PASS”变成放行。
+  const basis = release.basis as { inputs?: Record<string, unknown> } | undefined;
+  const previousInputs = basis?.inputs as Parameters<typeof sameScanInputs>[0];
+  let freshness: 'current' | 'stale' = 'current';
+  let staleReason = '';
+  if (!previousInputs) {
+    freshness = 'stale';
+    staleReason = 'release 没有登记扫描输入，无法证明报告对应当前代码';
+  } else {
+    const nowInputs = await currentScanInputs(root);
+    if (!sameScanInputs(previousInputs, nowInputs)) {
+      freshness = 'stale';
+      staleReason = describeInputsChange(previousInputs, nowInputs);
+    }
+  }
   const decision = String(release.decision ?? 'DENY');
   const why = Array.isArray(release.whyNotPass) ? release.whyNotPass.map(String) : [];
   if (args.flags['--json'] === true) {
-    process.stdout.write(`${JSON.stringify({ enabled: true, decision, whyNotPass: why }, null, 2)}\n`);
+    process.stdout.write(
+      `${JSON.stringify({ enabled: true, decision, freshness, ...(staleReason ? { staleReason } : {}), whyNotPass: why }, null, 2)}\n`
+    );
   } else {
-    process.stdout.write(`生产准入：${decision}\n`);
-    for (const item of why) {
-      process.stdout.write(`  - ${item}\n`);
+    if (freshness === 'stale') {
+      process.stdout.write(`生产准入：STALE（${staleReason}）\n`);
+      process.stdout.write('  这份 final-report.json 已过期，不能作为当前代码的生产准入结论；请重新 finalize。\n');
+    } else {
+      process.stdout.write(`生产准入：${decision}\n`);
+      for (const item of why) {
+        process.stdout.write(`  - ${item}\n`);
+      }
     }
+  }
+  if (freshness === 'stale') {
+    return 2;
   }
   if (decision === 'DENY') {
     return 1;

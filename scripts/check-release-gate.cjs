@@ -18,6 +18,7 @@ const evidence = {
 
 function base(overrides = {}) {
   return {
+    factsValid: true,
     buildOk: true,
     buildFresh: true,
     testState: 'executed',
@@ -81,6 +82,16 @@ try {
   assert.ok(config.errors.length > 0);
 
   assert.strictEqual(computeRelease(base()).decision, 'PASS');
+
+  const noFacts = computeRelease(base({ factsValid: false }));
+  assert.strictEqual(noFacts.decision, 'DENY', '缺少未过滤事实必须 DENY');
+  assert.strictEqual(noFacts.checks.find((item) => item.id === 'facts').status, 'fail');
+  assert.ok(noFacts.whyNotPass.some((item) => item.includes('gateFacts')));
+
+  const cvePartial = computeRelease(
+    base({ cveEvidenceValid: false, cveEvidenceDetail: 'Trivy 仍只统计有修复版本的 CVE' })
+  );
+  assert.ok(cvePartial.whyNotPass.some((item) => item.includes('onlyFixed') || item.includes('修复版本')));
 
   const denyHigh = computeRelease(base({ high: 2 }));
   assert.strictEqual(denyHigh.decision, 'DENY');

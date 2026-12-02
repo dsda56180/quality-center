@@ -1,0 +1,4 @@
+{
+  // 生产准入夹具必须扫描全量 CVE；onlyFixed=true 会隐藏无修复版本的漏洞
+  "qualityCenter.trivy.onlyFixed": false
+}

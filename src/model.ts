@@ -70,6 +70,33 @@ export interface ScanInputs {
   sourceFileCount?: number;
 }
 
+/** 生产门禁事实：未经静音、基线或聚合过滤的原始计数 */
+export interface GateFacts {
+  rawTotal: number;
+  rawBySeverity: Record<string, number>;
+  rawBySource: Record<string, number>;
+  mutedTotal: number;
+  ignoredTotal: number;
+}
+
+/** 扫描配置与工具事实：证明门禁计数是否来自完整、全量的扫描 */
+export interface ScanMeta {
+  mute: string[];
+  aggregate: boolean;
+  trivy?: {
+    version?: string;
+    mode?: string;
+    usedBuildArtifacts?: boolean;
+    onlyFixed?: boolean;
+    minSeverity?: string;
+    dbUpdatedAt?: string;
+    dbDownloadedAt?: string;
+    dbFresh?: boolean;
+    javaDbUpdatedAt?: string;
+    javaDbDownloadedAt?: string;
+  };
+}
+
 export interface ScanResult {
   startedAt: number;
   finishedAt: number;
@@ -85,6 +112,10 @@ export interface ScanResult {
   missingTools?: ToolId[];
   /** 本次被规则静音（rules.mute）过滤掉的条数 */
   mutedByRule?: number;
+  /** 生产门禁使用的原始事实；旧结果没有该字段时门禁不能当作完整证据 */
+  gateFacts?: GateFacts;
+  /** 扫描配置与工具事实；生产门禁据此判断全量 CVE 与漏洞库新鲜度 */
+  scanMeta?: ScanMeta;
   suggestions: Suggestion[];
   /** 未使用构建产物扫描时给出的提示，UI 据此展示「构建并扫描」按钮 */
   buildHint?: string;

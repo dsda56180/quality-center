@@ -10,7 +10,7 @@ import * as path from 'path';
 import { checkUpgradePlan, PLAN_GROUP_LABEL, readUpgradePlan } from './upgradePlanFile';
 import { readScanBaseline } from './scanDigest';
 import { patchRun, readRunState } from './runState';
-import type { Issue } from './model';
+import type { GateFacts, Issue, ScanInputs, ScanMeta } from './model';
 import {
   RULE_FAMILY_TABLE,
   buildRuleFamilies,
@@ -90,6 +90,8 @@ export interface FinalizeResult {
   runClosed?: boolean;
   /** 是否达到发布就绪；等价于 readiness.level === ready */
   releaseReady?: boolean;
+  /** 生产门禁配置存在但无效时的错误；CLI 会拒绝放行，面板需要明确展示 */
+  releaseConfigError?: string;
   reason?: string;
   baseline?: { at: string; total: number; bySource: Record<string, number> };
   current?: {
@@ -98,6 +100,10 @@ export interface FinalizeResult {
     bySource: Record<string, number>;
     /** 本次扫描实际启用的来源；旧结果没有该字段时按全量扫描处理 */
     scanSources?: string[];
+    /** 生产门禁使用的未过滤计数；旧结果没有该字段时不能当作完整证据 */
+    gateFacts?: GateFacts;
+    /** 扫描配置与 Trivy 工具/漏洞库事实 */
+    scanMeta?: ScanMeta;
     /** 信息项（如 SPRING_ENDPOINT 端点标记）不计入有效分母 */
     informational?: number;
     effectiveTotal?: number;
@@ -565,6 +571,9 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
     issues?: unknown[];
     summary?: Record<string, unknown>;
     scanSources?: string[];
+    inputs?: ScanInputs;
+    gateFacts?: GateFacts;
+    scanMeta?: ScanMeta;
   }>(issuesFile);
   if (!currentRaw || !Array.isArray(currentRaw.issues)) {
     return { ok: false, reason: '还没有当前扫描结果：先执行 quality_scan 复扫' };
@@ -573,7 +582,9 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
     at: currentRaw.generatedAt ?? '',
     total: currentRaw.issues.length,
     bySource: summaryOf(currentRaw.summary, currentRaw.issues.length),
-    ...(Array.isArray(currentRaw.scanSources) ? { scanSources: currentRaw.scanSources } : {})
+    ...(Array.isArray(currentRaw.scanSources) ? { scanSources: currentRaw.scanSources } : {}),
+    ...(currentRaw.gateFacts ? { gateFacts: currentRaw.gateFacts } : {}),
+    ...(currentRaw.scanMeta ? { scanMeta: currentRaw.scanMeta } : {})
   };
   // SPRING_ENDPOINT 是 Spring 端点识别标记，不是缺陷；展示原始 338，但分母用有效 261
   const informational = (currentRaw.issues as { source?: string; rule?: string }[]).filter(
@@ -603,6 +614,7 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
     };
   }
   const releaseGateConfig = readReleaseGateConfig(root);
+  const releaseConfigError = releaseGateConfig.errors.length > 0 ? releaseGateConfig.errors.join('；') : undefined;
   const authNow = loadAuthorization(root);
   const scopes = authNow.value?.scopes?.length
     ? authNow.value.scopes
@@ -1236,14 +1248,53 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
     const testsTotal = Number(tests?.total ?? 0);
     const buildGate = typeof build?.gate === 'string' ? build.gate : 'compile';
     const scan = scanFreshness(buildGate, current.scanSources);
-    // 只有 trivy 实际参与本轮扫描，且构建至少到 package，CVE 才能作为清零证据。
-    const cveEvidenceValid = scan.includesTrivy && scan.cveEvidenceValid;
+    const gateFacts = current.gateFacts;
+    const factsValid = Boolean(
+      gateFacts &&
+        typeof gateFacts.rawTotal === 'number' &&
+        gateFacts.rawBySeverity &&
+        gateFacts.rawBySource
+    );
+    const critical = Number(gateFacts?.rawBySeverity?.critical ?? current.bySource.critical ?? 0);
+    const high = Number(gateFacts?.rawBySeverity?.high ?? current.bySource.high ?? 0);
+    const gateSecrets = Number(gateFacts?.rawBySource?.gitleaks ?? secretCount);
+    const trivyMeta = current.scanMeta?.trivy;
+    const cveReasons: string[] = [];
+    if (!scan.includesTrivy) {
+      cveReasons.push('本轮未包含 Trivy 扫描');
+    }
+    if (!scan.cveEvidenceValid) {
+      cveReasons.push('构建未到 package，无法证明 CVE 清零');
+    }
+    if (!trivyMeta) {
+      cveReasons.push('缺少 Trivy 工具与漏洞库事实');
+    }
+    if (trivyMeta?.usedBuildArtifacts !== true) {
+      cveReasons.push('Trivy 未基于构建产物，依赖清单可能不完整');
+    }
+    if (trivyMeta?.onlyFixed !== false) {
+      cveReasons.push('Trivy 仍只统计有修复版本的 CVE，无修复漏洞被隐藏');
+    }
+    if (trivyMeta?.dbFresh !== true) {
+      cveReasons.push('Trivy 漏洞库超过 7 天未更新或缺少下载时间');
+    }
+    const cveEvidenceValid = cveReasons.length === 0;
+    const cveEvidenceDetail = cveReasons.length > 0 ? cveReasons.join('；') : undefined;
+    const basis = currentRaw.inputs
+      ? {
+          finalizedAt: new Date().toISOString(),
+          scanAt: current.at,
+          buildAt: String(build?.at ?? ''),
+          inputs: currentRaw.inputs
+        }
+      : undefined;
     const evidence: ReleaseEvidence = {
       build: digestEvidence({
         ok: build?.ok === true,
         gate: build?.gate,
         at: build?.at,
-        artifact: build?.artifact ?? null,
+        pomHash: build?.pomHash ?? null,
+        artifactDigest: build?.artifactDigest ?? null,
         tests: build?.tests ?? null
       }),
       tests: digestEvidence(tests ?? null),
@@ -1251,25 +1302,30 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
         at: current.at,
         total: current.total,
         bySource: current.bySource,
-        sources: current.scanSources ?? 'all'
+        sources: current.scanSources ?? 'all',
+        facts: gateFacts ?? null,
+        trivy: trivyMeta ?? null
       }),
       fixes: digestEvidence(readBatchResults(root))
     };
     release = computeRelease({
+      factsValid,
+      ...(basis ? { basis } : {}),
       buildOk: Boolean(build?.ok === true),
       buildFresh,
       testState,
       testTotal: testsTotal,
       minTests: releasePolicy.minExecutedTests,
       eligible: completion.eligibleRemaining,
-      secrets: secretCount,
-      critical: Number(current.bySource.critical ?? 0),
-      high: Number(current.bySource.high ?? 0),
+      secrets: gateSecrets,
+      critical,
+      high,
       awaiting: completion.awaitingAuthorization ?? 0,
       manual: completion.manual,
       unavailableFix: unavailableFix.length,
       acceptedRisk,
       cveEvidenceValid,
+      ...(cveEvidenceDetail ? { cveEvidenceDetail } : {}),
       jdkBlocked,
       waivers: releaseGateConfig.value.waivers,
       evidence,
@@ -1311,6 +1367,7 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
     status: readiness.level === 'blocked' ? 'blocked' : 'completed',
     runClosed: true,
     releaseReady: readiness.level === 'ready',
+    ...(releaseConfigError ? { releaseConfigError } : {}),
     reason: readiness.blockers.length > 0 ? readiness.blockers.join('；') : undefined,
     baseline,
     current,
@@ -1425,6 +1482,15 @@ function renderMarkdown(result: FinalizeResult): string {
     `> 收尾状态：${result.status ?? 'unknown'}；发布就绪度：${result.readiness?.level ?? 'unknown'}。`,
     ''
   ];
+  if (!result.release && result.releaseConfigError) {
+    lines.push(
+      '## 生产准入（配置无效）',
+      '',
+      '> `release-gate.json` 存在但无法解析或版本未知；CLI 会拒绝放行，修复配置后重新 finalize。',
+      '',
+      `- ${result.releaseConfigError}`
+    );
+  }
   if (result.release) {
     const releaseLabel: Record<string, string> = {
       PASS: '通过',
