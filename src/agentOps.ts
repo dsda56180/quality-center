@@ -374,10 +374,33 @@ export function chooseBuildGate(
   return defaultGate;
 }
 
+export interface BuildOptions {
+  /**
+   * CI 门禁必须产出 package 产物，不能被项目策略或活动计划的 compile 选择带偏；
+   * 普通 `quality-center build` 不传，仍按项目策略推进。
+   */
+  forceGate?: 'compile' | 'package' | 'test';
+  /**
+   * CI 只看当前提交能否构建；本地升级计划即使漂移，也不应阻断发布门禁。
+   * 单次强制构建不把结果当计划验收证据。
+   */
+  ignorePlan?: boolean;
+}
+
+export function resolveBuildGate(
+  defaultGate: string,
+  check: { state?: string; appliedCount?: number; planId?: string; total?: number } | undefined,
+  packageBuilds = 0,
+  forceGate?: 'compile' | 'package' | 'test'
+): string {
+  return forceGate ?? chooseBuildGate(defaultGate, check, packageBuilds);
+}
+
 /** 执行构建门禁；门禁级别与 mavenArgs 来自 .quality-center/upgrade-policy.json */
 export async function buildProject(
   root: string,
-  onLine?: (line: string) => void
+  onLine?: (line: string) => void,
+  options: BuildOptions = {}
 ): Promise<BuildOutcome> {
   const loaded = loadPolicy(root);
 
@@ -388,20 +411,23 @@ export async function buildProject(
   let planCheck:
     | { state?: string; appliedCount?: number; planId?: string; total?: number }
     | undefined;
-  try {
-    const { checkUpgradePlan } = await import('./upgradePlanFile');
-    planCheck = checkUpgradePlan(root);
-    planId = planCheck.planId;
-    drift = planCheck.state === 'drift';
-    planStale = planCheck.state === 'stale';
-  } catch {
-    // 没有计划：普通构建
+  if (!options.ignorePlan) {
+    try {
+      const { checkUpgradePlan } = await import('./upgradePlanFile');
+      planCheck = checkUpgradePlan(root);
+      planId = planCheck.planId;
+      drift = planCheck.state === 'drift';
+      planStale = planCheck.state === 'stale';
+    } catch {
+      // 没有计划：普通构建
+    }
   }
 
-  const gate = chooseBuildGate(
+  const gate = resolveBuildGate(
     loaded.policy.buildGate,
     planCheck,
-    Number(readRunState(root)?.packageBuilds ?? 0)
+    Number(readRunState(root)?.packageBuilds ?? 0),
+    options.forceGate
   );
   const goal = gate === 'compile' ? 'compile' : gate === 'test' ? 'test' : 'package';
   const testsEnabled = loaded.policy.runTests && goal !== 'compile';

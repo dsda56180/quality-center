@@ -10,6 +10,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { loadProjectSettings } from './agentApi';
 import { readReleasePolicy } from './releasePolicy';
+import { loadPolicy } from './upgradePolicy';
 import {
   readReleaseGateConfig,
   RELEASE_GATE_FILE,
@@ -387,6 +388,18 @@ export async function preflightReleaseGate(
   const settings = loadProjectSettings(root);
   const onlyFixed = settings['trivy.onlyFixed'] !== false;
   const trivyEnabled = settings['trivy.enabled'] !== false;
+  // 普通 build 仍按项目策略；ci gate 已强制 package。提前提示，避免人手工
+  // build 出 compile 结果后才在 build-gate 检查里看到失败。
+  const buildPolicy = loadPolicy(root).policy;
+  if (buildPolicy.buildGate !== 'package') {
+    warnings.push(
+      issue(
+        'build-policy-gate',
+        `项目升级策略 buildGate=${buildPolicy.buildGate}；普通 build 会产出非 package 结果，生产门禁需要 package`,
+        { fix: '把 .quality-center/upgrade-policy.json 的 buildGate 改为 package；CI 的 ci gate 会自动强制 package' }
+      )
+    );
+  }
   if (!trivyEnabled) {
     blockers.push(
       blocker(

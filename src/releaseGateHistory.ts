@@ -8,6 +8,8 @@ import * as path from 'path';
 import type { ReleaseResult } from './releaseGate';
 
 export const RELEASE_GATE_HISTORY = path.join('.quality-center', 'release-gate-history.jsonl');
+/** 只提示、不自动删除：历史是审计证据，裁剪必须由人显式决定。 */
+export const RELEASE_GATE_HISTORY_WARN_AT = 500;
 
 export interface ReleaseGateHistoryEntry {
   id: string;
@@ -60,6 +62,46 @@ export function readReleaseGateHistory(root: string, limit = 20): ReleaseGateHis
   }
   const safeLimit = Number.isFinite(limit) && limit > 0 ? Math.min(500, Math.floor(limit)) : 20;
   return entries.slice(-safeLimit).reverse();
+}
+
+export interface ReleaseGateHistoryStats {
+  count: number;
+  warnAt: number;
+  warning?: string;
+}
+
+/**
+ * 统计全部可解析记录，而不是只数本次 show 的最近 N 条。
+ * 超阈值只给出裁剪提示，不自动删文件，避免破坏 append-only 审计链。
+ */
+export function releaseGateHistoryStats(root: string): ReleaseGateHistoryStats {
+  const file = path.join(root, RELEASE_GATE_HISTORY);
+  if (!fs.existsSync(file)) {
+    return { count: 0, warnAt: RELEASE_GATE_HISTORY_WARN_AT };
+  }
+  let count = 0;
+  for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
+    if (!line.trim()) {
+      continue;
+    }
+    try {
+      const parsed = JSON.parse(line) as ReleaseGateHistoryEntry;
+      if (parsed && typeof parsed.id === 'string' && parsed.decision) {
+        count += 1;
+      }
+    } catch {
+      // 坏行不计数；读取时同样忽略
+    }
+  }
+  return {
+    count,
+    warnAt: RELEASE_GATE_HISTORY_WARN_AT,
+    ...(count >= RELEASE_GATE_HISTORY_WARN_AT
+      ? {
+          warning: `门禁历史已有 ${count} 条（阈值 ${RELEASE_GATE_HISTORY_WARN_AT}）；只提示不自动删除，请由人决定归档或裁剪`
+        }
+      : {})
+  };
 }
 
 export function appendReleaseGateHistory(

@@ -10,8 +10,16 @@ const {
 } = require('../out/releaseGateSetup.js');
 const { computeRelease, syncReleaseWaiverLedger } = require('../out/releaseGate.js');
 const { appendReleaseGateHistory, readReleaseGateHistory } = require('../out/releaseGateHistory.js');
+const { releaseGateHistoryStats } = require('../out/releaseGateHistory.js');
 const { explainReleaseChecks } = require('../out/releaseGateReport.js');
 const { integrate } = require('../out/integrate.js');
+const {
+  previewReleaseWaiver,
+  saveReleaseWaiver,
+  deleteReleaseWaiver,
+  readReleaseWaiverEditor
+} = require('../out/releaseGateEditor.js');
+const { resolveBuildGate } = require('../out/agentOps.js');
 
 const evidence = {
   build: 'a'.repeat(64),
@@ -167,6 +175,86 @@ async function main() {
     assert.strictEqual(duplicate, undefined, '同一 basis/evidence 不重复写');
     assert.strictEqual(readReleaseGateHistory(root, 10).length, 1);
 
+    const editorRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'qc-gate-editor-'));
+    try {
+      const before = previewReleaseWaiver(editorRoot, {
+        waiver: waiver({ covers: ['jdk-blocked'], owner: 'owner-a', approvedBy: 'approver-b' })
+      });
+      assert.strictEqual(before.ok, true, JSON.stringify(before.errors));
+      assert.ok(before.diff.some((line) => line.startsWith('+')), '预览必须给出写前 diff');
+      assert.ok(
+        !fs.existsSync(path.join(editorRoot, '.quality-center', 'release-gate.json')),
+        '预览不能落盘'
+      );
+
+      const saved = saveReleaseWaiver(editorRoot, { waiver: waiver() });
+      assert.strictEqual(saved.saved, true, JSON.stringify(saved.errors));
+      const stored = JSON.parse(
+        fs.readFileSync(path.join(editorRoot, '.quality-center', 'release-gate.json'), 'utf8')
+      );
+      assert.deepStrictEqual(stored.waivers[0].covers, ['jdk-blocked']);
+      assert.strictEqual(stored.updatedBy, 'panel');
+
+      const samePerson = previewReleaseWaiver(editorRoot, {
+        index: 0,
+        waiver: waiver({ approvedBy: 'owner-a' })
+      });
+      assert.ok(
+        samePerson.errors.some((message) => message.includes('must be different') || message.includes('不同')),
+        'owner/approver 同一人必须在写前拦截'
+      );
+
+      const state = readReleaseWaiverEditor(editorRoot);
+      assert.strictEqual(state.waivers.length, 1);
+      assert.ok(state.evidence, '编辑器应把已保存证据回填');
+
+      const deleted = deleteReleaseWaiver(editorRoot, 0);
+      assert.strictEqual(deleted.saved, true, JSON.stringify(deleted.errors));
+      assert.strictEqual(readReleaseWaiverEditor(editorRoot).waivers.length, 0);
+    } finally {
+      fs.rmSync(editorRoot, { recursive: true, force: true });
+    }
+
+    const histRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'qc-gate-history-'));
+    try {
+      fs.mkdirSync(path.join(histRoot, '.quality-center'), { recursive: true });
+      const rows = Array.from({ length: 501 }, (_, index) => ({
+        id: `history-${index}`,
+        at: '2026-12-02T00:00:00.000Z',
+        decision: 'PASS',
+        freshness: 'current',
+        checkSummary: { pass: 14, fail: 0, waived: 0, total: 14 },
+        whyNotPass: [],
+        waived: 0,
+        basis: {}
+      }));
+      fs.writeFileSync(
+        path.join(histRoot, '.quality-center', 'release-gate-history.jsonl'),
+        `${rows.map((row) => JSON.stringify(row)).join('\n')}\n`,
+        'utf8'
+      );
+      const stats = releaseGateHistoryStats(histRoot);
+      assert.strictEqual(stats.count, 501, 'historyCount 必须是全量，不是最近 10 条');
+      assert.ok(stats.warning && stats.warning.includes('501'), '超阈值必须给出提示');
+      assert.strictEqual(readReleaseGateHistory(histRoot, 10).length, 10);
+    } finally {
+      fs.rmSync(histRoot, { recursive: true, force: true });
+    }
+
+    assert.strictEqual(
+      resolveBuildGate('compile', { state: 'partial', appliedCount: 1 }, 0, 'package'),
+      'package',
+      'CI 强制 package 必须覆盖项目策略与计划中间态'
+    );
+    assert.strictEqual(
+      resolveBuildGate('compile', { state: 'partial', appliedCount: 1 }, 0),
+      'compile',
+      '普通 build 仍按项目策略'
+    );
+    const ciSource = fs.readFileSync(path.join(__dirname, '..', 'src', 'ciGate.ts'), 'utf8');
+    assert.ok(ciSource.includes("forceGate: 'package'"), 'ci gate 必须传强制 package');
+    assert.ok(ciSource.includes('ignorePlan: true'), 'ci gate 不能被本地计划漂移阻断');
+
     const explained = explainReleaseChecks(
       [
         {
@@ -191,6 +279,12 @@ async function main() {
     assert.ok(fs.existsSync(workflow), '应生成 CI 工作流');
     assert.ok(fs.readFileSync(workflow, 'utf8').includes('ci gate . --json'));
     assert.ok(result.files.some((item) => item.file.includes('quality-center-gate.yml')));
+
+    const sha = 'e'.repeat(64);
+    integrate(ciRoot, { mode: 'auto', check: false, ci: 'github', vsixSha256: sha });
+    const locked = fs.readFileSync(workflow, 'utf8');
+    assert.ok(locked.includes(`QC_SHA256: "${sha}"`), '提供 sha256 时必须锁进工作流');
+    assert.ok(locked.includes("if [ -n \"$QC_SHA256\" ]"), '工作流必须执行 sha256 校验');
 
     console.log('gate-ux: all assertions passed');
   } finally {

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.32.21
+
+- 面板新增结构化豁免编辑器（T67）：check/covers 多选、reasonCode/control 下拉、owner/approver、到期时间、当前证据预览与写前 diff；写入前复用 `validateReleaseGateDocument`，硬检查、非法 covers、同人审批、过期、缺 evidence 都在表单外被拦截。原始 JSON 入口保留给高级排障
+- `ci gate` 改为强制 `package` 并忽略本地升级计划漂移，不再受项目 `buildGate=compile` 或 partial 计划影响；在 `buildGate=compile` 的 PASS 夹具上实测仍为 `PASS/current` 退出 0
+- `integrate --ci github --vsix-sha256 <hash>` 可把已发布 VSIX 哈希锁进工作流；`preflight` 对 `buildGate != package` 给出明确提示
+- `status.releaseGate.historyCount` 改为全量可解析记录，新增 `historyWarnAt/historyWarning`；`release-gate history` 超过 500 条只提示归档，不自动删除
+- 关闭 T32：干净 sms 授权 E2E 已由 T46 r5 严格复测与 T37 三场景覆盖，不再保留历史 `partial`
+- 验证：`verify:all` 全绿；新增结构化豁免保存/删除/同人拦截、历史全量计数/阈值、CI 强制 package 与 sha256 锁定断言
+
 ## 0.32.20
 
 - 新增 `release-gate init/validate/preflight`：默认只生成关闭态 v2 模板、不覆盖已有配置；`validate` 校验 schema/枚举/owner/approver/到期/v2 evidence；`preflight` 在 finalize 前拦截 `onlyFixed=true`、构建门阶不足、测试未执行、Trivy/DB 不新鲜、旧报告过期等问题，`--fix-settings` 才写设置

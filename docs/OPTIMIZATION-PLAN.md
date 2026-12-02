@@ -864,7 +864,7 @@ A 落地时必须带两个修正，否则授权会被绕过或过度放大：
 - 已完成并推送：T24（`1b2ae73`）、T25 人类入口/写穿（`241a20b`）、T26 门禁收口（`fa52051`）、T27 四态账本（`011545c`）、T28 终态策略（`31fbda0`）、T30 环境失败分类（`217c313`）、T31 只读工具与提示词（`d870588`）、T25 面板入口（`459cb03`）、T32 修复（`657279d`）。
 - 验证：`npm run verify:all` 186 通过 0 失败；`verify:authorization` 覆盖指纹漂移、一授权一 run、非 TTY 拒绝、写穿、环境分类、同线优先。
 - T29：批量写穿、未知族拒绝、面板多选族已落地；**“首次批量前样本 diff”仍未强制**，状态 **部分完成**。
-- T32：干净 sms 已跑通“一次授权 → framework/independent/cross-line 自动落盘 → 终态报告并消费授权”；终态 `blocked`（跨线 companion 不兼容 + 静态项未修），授权链本身无死锁。小 fixture 未单独建，状态 **部分完成**。
+- T32：干净 sms 已跑通“一次授权 → framework/independent/cross-line 自动落盘 → 终态报告并消费授权”；小 fixture 与三场景验收由 T37 覆盖，严格一次到底由 T46 r5 覆盖（`eligible=0`、授权 `consumed`）。T32 已按组合验收关闭，不再作为独立缺口。
 - T32 实测修复：授权首次使用时绑定 runId（`applyUpgradePlan`），已授权 DM 计入 eligible 而不是 awaiting（`finalize`）。
 - T33：`pickFixedVersion` 已保证“同线有修复优先同线”，本次补断言固化；跨线 companion（`poi-ooxml` 需同步 `poi`）仍按逐包候选，属后续增强。
 - T34（已实现）：`src/workQueue.ts` + `quality_work_queue` / `quality_batch_result` + CLI `queue` / `batch-result`；干净 sms 授权现场拆成 9 批 / 194 项（175 静态 + 19 DM），`next` 返回 `execute-batch` 与 batchId；`finalize` 在队列未清空时拒绝。批次写回必须带证据，verified 才扣账。
@@ -1345,7 +1345,7 @@ T58–T60 之后，门禁的判定语义已稳定：默认关闭、硬检查不�
 | 任何提交都会让旧 PASS 变 `STALE`，必须在最后一次提交后重新 finalize | T63/T65 | CI 顺序固定为“build package → scan → finalize → gate”；history 明确记录 basis，避免误读旧 PASS |
 | 坏配置只在 CLI/面板显式，MCP/status 口径不完整 | T66 | 四个结果面统一 `invalid` 摘要与下一步 |
 | 没有门禁历史，只有覆盖式 final-report | T65 | append-only history + 面板趋势 |
-| 豁免仍靠手写 JSON，面板没有结构化向导 | T67（后续） | T64 已完成 `covers` 与严格校验；面板结构化多选/下拉/证据预览/diff 作为独立体验项，不阻塞 T62–T66 |
+| 豁免仍靠手写 JSON，面板没有结构化向导 | T67（已交付） | T64 已完成 `covers` 与严格校验；T67 补齐面板结构化多选/下拉/证据预览/diff，并复用同一校验器 |
 
 建议顺序：**T62 → T63 → T66 → T64 → T65**。先让配置不出错、CI 能跑，再统一失败口径，最后处理豁免重复与趋势。T62/T63 完成前，不建议对外宣传“生产门禁可一键接入 CI”。
 
@@ -1354,4 +1354,4 @@ T58–T60 之后，门禁的判定语义已稳定：默认关闭、硬检查不�
 - T62/T63/T66/T64/T65 均已有实现与 `verify:gate-ux` 断言；`verify:all` 纳入 `verify:gate-ux`。
 - T63 的实测顺序与初版设计相反：Trivy 必须扫描 `build package` 产物，才能形成 `usedBuildArtifacts=true` 的 CVE 证据；因此固定为 **build → scan → finalize → gate**，文档、代码与 CI 模板同步修正。
 - T64 的 `covers` 以“旧单 check waiverId 不变、附加 check 派生 ID”的方式兼容存量台账，避免升级后把所有历史豁免误判为 revoked/granted。
-- T64 面板目前仍打开 `release-gate.json` 原文编辑；结构化编辑器拆为 T67，避免把“能写对配置”与“表单体验”混成一个验收项。
+- T64 面板最初只打开 `release-gate.json` 原文；T67 已改为结构化编辑器：check/covers 多选、reasonCode/control 下拉、owner/approver、expiry、证据预览与写前 diff，保存前由同一 `validateReleaseGateDocument` 拦截非法组合。原始 JSON 入口仍保留给高级排障。

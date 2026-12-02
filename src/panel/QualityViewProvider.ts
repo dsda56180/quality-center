@@ -64,6 +64,14 @@ import {
 import { getHtml, Snapshot, SnapshotIssue } from './html';
 import { readReleaseGateHistory } from '../releaseGateHistory';
 import { explainReleaseChecks } from '../releaseGateReport';
+import {
+  deleteReleaseWaiver,
+  previewReleaseWaiver,
+  readReleaseWaiverEditor,
+  saveReleaseWaiver,
+  type ReleaseWaiverDraftInput
+} from '../releaseGateEditor';
+import type { ReleaseWaiver } from '../releaseGate';
 
 interface RuleRecipe {
   recipe: string;
@@ -924,11 +932,14 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
     repairMode?: string;
     options?: ScanSettingsInput;
     projectId?: string;
+    index?: number;
+    waiver?: ReleaseWaiver;
+    requestId?: string;
   }): Promise<void> {
     const readOnly = new Set([
       'copy', 'copyIssue', 'openAgent', 'copySuggestion', 'explainBuild', 'openHandoff',
       'copyDrivePrompt', 'copyScope', 'copyScopes', 'copyRemaining', 'copyReportOnly', 'analyzeStalePlan', 'checkMcp', 'openMcpConfig', 'open', 'openLink', 'openReport', 'openPlanDiff', 'saveSettings',
-      'pauseScan', 'stopScan', 'openReleaseGate'
+      'pauseScan', 'stopScan', 'openReleaseGate', 'previewReleaseWaiver'
     ]);
     if (message.type && !readOnly.has(message.type) && this.runLocked()) {
       void vscode.window.showWarningMessage(
@@ -1055,6 +1066,61 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       case 'openReleaseGate':
         await vscode.commands.executeCommand('qualityCenter.openReleaseGate');
         break;
+      case 'previewReleaseWaiver': {
+        const root = this.runner.root();
+        const input = this.releaseWaiverInput(message);
+        if (!root || !input) {
+          this.reply({
+            type: 'releaseWaiverPreview',
+            requestId: message.requestId,
+            result: { ok: false, saved: false, errors: ['没有可用的项目或不完整的豁免草稿'], warnings: [], diff: [] }
+          });
+          break;
+        }
+        this.reply({
+          type: 'releaseWaiverPreview',
+          requestId: message.requestId,
+          result: previewReleaseWaiver(root, input)
+        });
+        break;
+      }
+      case 'saveReleaseWaiver': {
+        const root = this.runner.root();
+        const input = this.releaseWaiverInput(message);
+        if (!root || !input) {
+          this.reply({
+            type: 'releaseWaiverSaved',
+            requestId: message.requestId,
+            result: { ok: false, saved: false, errors: ['没有可用的项目或不完整的豁免草稿'], warnings: [], diff: [] }
+          });
+          break;
+        }
+        const result = saveReleaseWaiver(root, input);
+        this.reply({ type: 'releaseWaiverSaved', requestId: message.requestId, result });
+        if (result.saved) {
+          void vscode.window.showInformationMessage('生产准入豁免已写入；下一次 finalize 生效。');
+          this.push();
+        }
+        break;
+      }
+      case 'deleteReleaseWaiver': {
+        const root = this.runner.root();
+        if (!root || typeof message.index !== 'number') {
+          this.reply({
+            type: 'releaseWaiverDeleted',
+            index: message.index,
+            result: { ok: false, saved: false, errors: ['没有可用的项目或豁免下标'], warnings: [], diff: [] }
+          });
+          break;
+        }
+        const result = deleteReleaseWaiver(root, message.index);
+        this.reply({ type: 'releaseWaiverDeleted', index: message.index, result });
+        if (result.saved) {
+          void vscode.window.showInformationMessage('生产准入豁免已删除；撤销台账由下一次 finalize 写入。');
+          this.push();
+        }
+        break;
+      }
       case 'saveSettings':
         await this.saveScanSettings(message.options);
         break;
@@ -4328,6 +4394,25 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
     );
   }
 
+  private releaseWaiverInput(message: {
+    index?: number;
+    waiver?: ReleaseWaiver;
+  }): ReleaseWaiverDraftInput | undefined {
+    if (!message.waiver || typeof message.waiver !== 'object') {
+      return undefined;
+    }
+    return {
+      ...(typeof message.index === 'number' ? { index: message.index } : {}),
+      waiver: message.waiver
+    };
+  }
+
+  private reply(payload: Record<string, unknown>): void {
+    if (this.view) {
+      void this.view.webview.postMessage(payload);
+    }
+  }
+
   push(override?: { scanning: boolean }): void {
     if (!this.view) {
       return;
@@ -4405,6 +4490,7 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       type: 'state',
       run,
       final,
+      releaseEditor: root ? readReleaseWaiverEditor(root) : undefined,
       projects: projectSummaries,
       activeProject: activeProject
         ? { id: activeProject.id, label: activeProject.label, kind: activeProject.kind }

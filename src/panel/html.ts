@@ -1,4 +1,5 @@
 import { RecipeDefinition } from '../recipes';
+import type { ReleaseWaiverEditorState } from '../releaseGateEditor';
 
 export interface SnapshotIssue {
   id: number;
@@ -243,6 +244,8 @@ export interface Snapshot {
     staleReason?: 'new-plan' | 'newer-scan' | 'newer-run';
     currentPlanId?: string;
   };
+  /** 面板结构化豁免编辑器：只传配置投影，不把写盘逻辑放进 webview */
+  releaseEditor?: ReleaseWaiverEditorState;
   /** 唯一状态机：现在到哪、下一步只做什么 */
   next?: SnapshotNext;
   deepFix?: { stage: string; startedAt: number; total?: number; done?: number } | null;
@@ -1146,6 +1149,22 @@ export function getHtml(nonce: string): string {
     background: rgba(128,128,128,.2); color: var(--vscode-descriptionForeground);
   }
   .dlg-actions { display: flex; gap: 6px; margin-top: 10px; }
+  .wv-dialog { width: min(680px, 96vw); }
+  .wv-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; }
+  .wv-field { display: flex; flex-direction: column; gap: 2px; font-size: 11px; }
+  .wv-field span { color: var(--vscode-descriptionForeground); }
+  .wv-field input, .wv-field select { min-height: 24px; }
+  .wv-covers { display: flex; flex-wrap: wrap; gap: 2px 10px; padding: 4px; border: 1px solid var(--vscode-panel-border); border-radius: 3px; }
+  .wv-covers label { white-space: nowrap; cursor: pointer; }
+  .wv-list { max-height: 132px; overflow: auto; margin: 4px 0; }
+  .wv-item { display: flex; align-items: center; gap: 5px; padding: 3px 0; border-bottom: 1px dashed var(--vscode-panel-border); }
+  .wv-item .wv-main { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .wv-item .wv-sub { color: var(--vscode-descriptionForeground); font-size: 10px; }
+  .wv-item button { padding: 1px 5px; font-size: 9px; }
+  .wv-diff { max-height: 190px; overflow: auto; margin: 6px 0; padding: 5px; white-space: pre; font-family: var(--vscode-editor-font-family, monospace); font-size: 10px; line-height: 1.35; background: var(--vscode-textCodeBlock-background, rgba(128,128,128,.08)); border: 1px solid var(--vscode-panel-border); border-radius: 3px; }
+  .wv-note { color: var(--vscode-descriptionForeground); font-size: 10px; line-height: 1.5; }
+  .wv-status { margin-top: 5px; font-size: 11px; white-space: pre-wrap; }
+  .wv-status.bad { color: var(--vscode-errorForeground, #f48771); }
 </style>
 </head>
 <body>
@@ -1226,6 +1245,36 @@ export function getHtml(nonce: string): string {
       <div class="dlg-actions">
         <button id="set-cancel" class="secondary">取消</button>
         <button id="set-apply">保存</button>
+      </div>
+    </div>
+  </div>
+  <div id="wv-mask" class="mask">
+    <div class="dialog wv-dialog">
+      <div class="dlg-title">生产准入 · 结构化豁免</div>
+      <div class="wv-note" id="wv-hint"></div>
+      <div id="wv-list" class="wv-list"></div>
+      <div class="dlg-sec" id="wv-form-title">新增豁免</div>
+      <div class="wv-grid">
+        <label class="wv-field"><span>检查项</span><select id="wv-check" class="dlg-input"></select></label>
+        <label class="wv-field"><span>最大计数（每个检查项独立计算）</span><input id="wv-max" class="dlg-input" type="number" min="0" step="1" /></label>
+        <label class="wv-field"><span>原因</span><select id="wv-reason" class="dlg-input"></select></label>
+        <label class="wv-field"><span>控制措施</span><select id="wv-control" class="dlg-input"></select></label>
+        <label class="wv-field"><span>负责人</span><input id="wv-owner" class="dlg-input" type="text" placeholder="风险负责人" /></label>
+        <label class="wv-field"><span>批准人（必须不同人）</span><input id="wv-approver" class="dlg-input" type="text" placeholder="审批人" /></label>
+        <label class="wv-field"><span>到期时间</span><input id="wv-expiry" class="dlg-input" type="text" placeholder="2030-01-01T00:00:00.000Z" /></label>
+        <div class="wv-field"><span>覆盖项（covers，可多选）</span><div id="wv-covers" class="wv-covers"></div></div>
+      </div>
+      <div class="dlg-sec">绑定证据（v2 必填）</div>
+      <div class="wv-note" id="wv-evidence"></div>
+      <div class="dlg-sec">写前 diff</div>
+      <pre id="wv-diff" class="wv-diff">先点“预览 diff”，确认变更后再写入。</pre>
+      <div id="wv-status" class="wv-status"></div>
+      <div class="dlg-actions">
+        <button id="wv-cancel" class="secondary">取消</button>
+        <button id="wv-delete" class="secondary" style="display:none">删除当前豁免</button>
+        <button id="wv-openjson" class="secondary">打开 JSON</button>
+        <button id="wv-preview">预览 diff</button>
+        <button id="wv-save" disabled>确认写入</button>
       </div>
     </div>
   </div>
@@ -2251,7 +2300,8 @@ export function getHtml(nonce: string): string {
           (remedyRows ? '<div class="wz-result-why">修复动作：</div>' + remedyRows : '') +
           (historyRows ? '<div class="wz-result-why">最近决策：</div>' + historyRows : '') +
           '</details>' +
-          '<button class="wz-result-btn wz-result-inline" data-wz="openReleaseGate">编辑豁免</button>' +
+          '<button class="wz-result-btn wz-result-inline" data-wz="editReleaseWaiver">编辑豁免</button>' +
+          '<button class="wz-result-btn wz-result-inline" data-wz="openReleaseGate">JSON</button>' +
           '</div>';
       }
       var riskHtml = '';
@@ -2928,6 +2978,11 @@ export function getHtml(nonce: string): string {
     } else if (key === 'openPolicy') {
       routePick = 'upgrade';
       vscode.postMessage({ type: 'openPolicyPreview' });
+    } else if (key === 'openReleaseGate') {
+      vscode.postMessage({ type: 'openReleaseGate' });
+    } else if (key === 'editReleaseWaiver' || key.indexOf('editReleaseWaiver:') === 0) {
+      var waiverIndex = key.indexOf(':') >= 0 ? parseInt(key.slice(key.indexOf(':') + 1), 10) : -1;
+      openWaiverEditor(isFinite(waiverIndex) ? waiverIndex : -1);
     } else if (key === 'buildGate') {
       vscode.postMessage({ type: 'buildGate' });
     } else if (key === 'explainBuild') {
@@ -3568,11 +3623,287 @@ export function getHtml(nonce: string): string {
     }
   });
 
+  var wvEditIndex = -1;
+  var wvRequestSeq = 0;
+  var wvCurrentRequest = 0;
+  var wvPreviewKey = '';
+  var wvLastPreview = null;
+
+  function wvEl(id) {
+    return document.getElementById(id);
+  }
+  function wvShort(value) {
+    return String(value || '').slice(0, 10) || '—';
+  }
+  function wvEditor() {
+    return state.releaseEditor;
+  }
+  function wvCheckLabel(id) {
+    var ed = wvEditor();
+    var found = ed && (ed.checks || []).filter(function (item) { return item.id === id; })[0];
+    return found ? found.label : id;
+  }
+  function wvFillSelect(selectEl, values, labelFn) {
+    selectEl.innerHTML = (values || []).map(function (value) {
+      var label = labelFn ? labelFn(value) : value;
+      return '<option value="' + esc(value) + '">' + esc(label) + '</option>';
+    }).join('');
+  }
+  function wvEvidenceForForm() {
+    var ed = wvEditor();
+    if (!ed) return null;
+    // 新建/重新签字都优先绑定当前 final-report 证据；没有当前报告时才复用旧豁免证据。
+    if (ed.evidence) return ed.evidence;
+    if (wvEditIndex >= 0 && ed.waivers[wvEditIndex] && ed.waivers[wvEditIndex].evidence) {
+      return ed.waivers[wvEditIndex].evidence;
+    }
+    return null;
+  }
+  function wvEvidenceText(evidence) {
+    if (!evidence) {
+      return '当前没有可用证据。schemaVersion=2 时必须先跑 finalize，再绑定构建/测试/扫描/修复四项指纹。';
+    }
+    return '构建 ' + wvShort(evidence.build) + ' · 测试 ' + wvShort(evidence.tests) +
+      ' · 扫描 ' + wvShort(evidence.scan) + ' · 修复 ' + wvShort(evidence.fixes);
+  }
+  function wvCoverValues() {
+    var boxes = document.querySelectorAll('#wv-covers input[data-cover]');
+    return Array.prototype.map.call(boxes, function (box) {
+      return box.checked ? box.getAttribute('data-cover') : '';
+    }).filter(Boolean);
+  }
+  function wvRenderCovers(selected, check) {
+    var ed = wvEditor();
+    var chosen = selected || [];
+    var values = ((ed && ed.waivableChecks) || []).filter(function (id) { return id !== check; });
+    wvEl('wv-covers').innerHTML = values.map(function (id) {
+      return '<label><input type="checkbox" data-cover="' + esc(id) + '"' +
+        (chosen.indexOf(id) >= 0 ? ' checked' : '') + ' /> ' + esc(wvCheckLabel(id)) + '</label>';
+    }).join('');
+  }
+  function wvRenderList() {
+    var ed = wvEditor();
+    var list = wvEl('wv-list');
+    if (!ed || !ed.waivers || ed.waivers.length === 0) {
+      list.innerHTML = '<div class="wv-note">当前没有豁免。豁免默认关闭也必须绑定证据和不同批准人。</div>';
+      return;
+    }
+    list.innerHTML = ed.waivers.map(function (item, index) {
+      var checks = [item.check].concat(item.covers || []).join(' + ');
+      return '<div class="wv-item"><div class="wv-main"><strong>' + esc(checks) + '</strong>' +
+        '<div class="wv-sub">' + esc(item.reasonCode) + ' · ' + esc(item.owner) + ' → ' +
+        esc(item.approvedBy) + ' · 到期 ' + esc(item.expiresAt) + '</div></div>' +
+        '<button data-wv-edit="' + index + '">编辑</button>' +
+        '<button data-wv-del="' + index + '">删除</button></div>';
+    }).join('');
+  }
+  function wvChanged() {
+    wvPreviewKey = '';
+    wvLastPreview = null;
+    wvEl('wv-save').disabled = true;
+    wvEl('wv-diff').textContent = '表单已变化：重新点“预览 diff”，确认变更后再写入。';
+    wvEl('wv-status').textContent = '';
+    wvEl('wv-status').className = 'wv-status';
+  }
+  function wvBuildDraft() {
+    var evidence = wvEvidenceForForm();
+    return {
+      check: wvEl('wv-check').value,
+      covers: wvCoverValues(),
+      maxCount: Number(wvEl('wv-max').value),
+      reasonCode: wvEl('wv-reason').value,
+      control: wvEl('wv-control').value,
+      owner: wvEl('wv-owner').value.trim(),
+      approvedBy: wvEl('wv-approver').value.trim(),
+      expiresAt: wvEl('wv-expiry').value.trim(),
+      evidence: evidence || undefined
+    };
+  }
+  function wvShowResult(result) {
+    var lines = [];
+    (result.errors || []).forEach(function (item) { lines.push('✗ ' + item); });
+    (result.warnings || []).forEach(function (item) { lines.push('! ' + item); });
+    wvEl('wv-status').textContent = lines.join('\\n') || (result.ok ? '校验通过，可以写入。' : '校验未通过。');
+    wvEl('wv-status').className = 'wv-status' + (result.ok ? '' : ' bad');
+    wvEl('wv-diff').textContent = (result.diff || []).length
+      ? result.diff.join('\\n')
+      : '没有可展示的 diff。';
+  }
+  function openWaiverEditor(index) {
+    var ed = wvEditor();
+    if (!ed) {
+      vscode.postMessage({ type: 'scan' });
+      return;
+    }
+    wvEditIndex = index >= 0 && ed.waivers && ed.waivers[index] ? index : -1;
+    var waiver = wvEditIndex >= 0 ? ed.waivers[wvEditIndex] : null;
+    wvEl('wv-hint').textContent =
+      '配置：' + (ed.exists ? '.quality-center/release-gate.json' : '尚未生成，保存时创建') +
+      ' · schemaVersion=' + ed.schemaVersion + ' · 门禁' + (ed.enabled ? '已启用' : '关闭') +
+      '。硬检查永远不能被豁免。';
+    if (ed.errors && ed.errors.length) {
+      wvEl('wv-hint').textContent = '配置文件无法解析，结构化编辑器已停用：' + ed.errors.join('；');
+    }
+    wvRenderList();
+    wvFillSelect(wvEl('wv-check'), ed.waivableChecks || [], wvCheckLabel);
+    wvFillSelect(wvEl('wv-reason'), ed.reasons || []);
+    wvFillSelect(wvEl('wv-control'), ed.controls || []);
+    wvEl('wv-form-title').textContent = waiver ? '编辑 waivers[' + wvEditIndex + ']' : '新增豁免';
+    wvEl('wv-delete').style.display = waiver ? '' : 'none';
+
+    var check = waiver ? waiver.check : ((ed.waivableChecks || [])[0] || 'high');
+    wvEl('wv-check').value = check;
+    var checkMeta = (ed.checks || []).filter(function (item) { return item.id === check; })[0];
+    var actual = checkMeta && Number(checkMeta.actual);
+    wvEl('wv-max').value = waiver ? waiver.maxCount : (isFinite(actual) && actual > 0 ? actual : 0);
+    wvEl('wv-reason').value = waiver ? waiver.reasonCode : (ed.reasons || [])[0] || '';
+    wvEl('wv-control').value = waiver ? waiver.control : (ed.controls || [])[0] || '';
+    wvEl('wv-owner').value = waiver ? waiver.owner : '';
+    wvEl('wv-approver').value = waiver ? waiver.approvedBy : '';
+    if (waiver) {
+      wvEl('wv-expiry').value = waiver.expiresAt;
+    } else {
+      var nextYear = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000);
+      wvEl('wv-expiry').value = nextYear.toISOString();
+    }
+    wvRenderCovers(waiver ? waiver.covers || [] : [], check);
+    wvEl('wv-evidence').textContent = wvEvidenceText(wvEvidenceForForm());
+    wvEl('wv-diff').textContent = '先点“预览 diff”，确认变更后再写入。';
+    wvEl('wv-status').textContent = '';
+    wvEl('wv-status').className = 'wv-status';
+    wvEl('wv-save').disabled = true;
+    wvPreviewKey = '';
+    wvLastPreview = null;
+    if (ed.errors && ed.errors.length) {
+      wvEl('wv-status').textContent = ed.errors.join('\\n');
+      wvEl('wv-status').className = 'wv-status bad';
+    }
+    wvEl('wv-mask').classList.add('on');
+  }
+  function closeWaiverEditor() {
+    wvEl('wv-mask').classList.remove('on');
+    wvEditIndex = -1;
+    wvPreviewKey = '';
+    wvLastPreview = null;
+  }
+  function wvPostPreview() {
+    var ed = wvEditor();
+    if (ed && ed.errors && ed.errors.length) {
+      wvShowResult({ ok: false, errors: ed.errors, warnings: [], diff: [] });
+      return;
+    }
+    var draft = wvBuildDraft();
+    wvCurrentRequest = ++wvRequestSeq;
+    vscode.postMessage({
+      type: 'previewReleaseWaiver',
+      requestId: wvCurrentRequest,
+      index: wvEditIndex >= 0 ? wvEditIndex : undefined,
+      waiver: draft
+    });
+    wvEl('wv-status').textContent = '正在校验并生成 diff…';
+    wvEl('wv-status').className = 'wv-status';
+    wvEl('wv-diff').textContent = '正在生成 diff…';
+    wvEl('wv-save').disabled = true;
+  }
+  function wvPostSave() {
+    if (wvPreviewKey !== JSON.stringify(wvBuildDraft()) || !wvLastPreview || !wvLastPreview.ok) {
+      wvEl('wv-status').textContent = '请先预览 diff，并在预览通过后立即写入；表单再改过会重新要求预览。';
+      wvEl('wv-status').className = 'wv-status bad';
+      return;
+    }
+    var draft = wvBuildDraft();
+    wvCurrentRequest = ++wvRequestSeq;
+    vscode.postMessage({
+      type: 'saveReleaseWaiver',
+      requestId: wvCurrentRequest,
+      index: wvEditIndex >= 0 ? wvEditIndex : undefined,
+      waiver: draft
+    });
+    wvEl('wv-save').disabled = true;
+  }
+
+  document.querySelectorAll('#wv-check, #wv-max, #wv-reason, #wv-control, #wv-owner, #wv-approver, #wv-expiry')
+    .forEach(function (el) {
+      el.addEventListener('input', wvChanged);
+      el.addEventListener('change', wvChanged);
+    });
+  wvEl('wv-check').addEventListener('change', function () {
+    var check = wvEl('wv-check').value;
+    var meta = ((wvEditor() && wvEditor().checks) || []).filter(function (item) { return item.id === check; })[0];
+    var actual = meta && Number(meta.actual);
+    if (isFinite(actual) && actual > 0) {
+      wvEl('wv-max').value = actual;
+    }
+    wvRenderCovers(wvCoverValues(), check);
+  });
+  wvEl('wv-covers').addEventListener('change', wvChanged);
+  wvEl('wv-cancel').addEventListener('click', closeWaiverEditor);
+  wvEl('wv-openjson').addEventListener('click', function () {
+    closeWaiverEditor();
+    vscode.postMessage({ type: 'openReleaseGate' });
+  });
+  wvEl('wv-preview').addEventListener('click', wvPostPreview);
+  wvEl('wv-save').addEventListener('click', wvPostSave);
+  wvEl('wv-delete').addEventListener('click', function () {
+    if (wvEditIndex < 0) return;
+    if (!confirm('删除 waivers[' + wvEditIndex + ']？撤销台账会在下一次 finalize 写入。')) return;
+    wvCurrentRequest = ++wvRequestSeq;
+    vscode.postMessage({ type: 'deleteReleaseWaiver', requestId: wvCurrentRequest, index: wvEditIndex });
+  });
+  wvEl('wv-list').addEventListener('click', function (event) {
+    var edit = event.target && event.target.getAttribute ? event.target.getAttribute('data-wv-edit') : null;
+    if (edit !== null) {
+      openWaiverEditor(Number(edit));
+      return;
+    }
+    var del = event.target && event.target.getAttribute ? event.target.getAttribute('data-wv-del') : null;
+    if (del !== null) {
+      if (!confirm('删除 waivers[' + del + ']？')) return;
+      wvCurrentRequest = ++wvRequestSeq;
+      vscode.postMessage({ type: 'deleteReleaseWaiver', requestId: wvCurrentRequest, index: Number(del) });
+    }
+  });
+  wvEl('wv-mask').addEventListener('click', function (event) {
+    if (event.target === wvEl('wv-mask')) {
+      closeWaiverEditor();
+    }
+  });
+
+  function handleWaiverServerMessage(data) {
+    if (data.type === 'releaseWaiverPreview' && data.requestId === wvCurrentRequest) {
+      wvLastPreview = data.result;
+      wvShowResult(data.result || { ok: false, errors: ['没有返回校验结果'], warnings: [], diff: [] });
+      wvPreviewKey = data.result && data.result.ok ? JSON.stringify(wvBuildDraft()) : '';
+      wvEl('wv-save').disabled = !(data.result && data.result.ok);
+      return true;
+    }
+    if (data.type === 'releaseWaiverSaved' && data.requestId === wvCurrentRequest) {
+      if (data.result && data.result.saved) {
+        closeWaiverEditor();
+      } else {
+        wvLastPreview = data.result;
+        wvShowResult(data.result || { ok: false, errors: ['没有返回保存结果'], warnings: [], diff: [] });
+      }
+      return true;
+    }
+    if (data.type === 'releaseWaiverDeleted') {
+      if (data.result && data.result.saved) {
+        closeWaiverEditor();
+      } else {
+        wvShowResult(data.result || { ok: false, errors: ['没有返回删除结果'], warnings: [], diff: [] });
+      }
+      return true;
+    }
+    return false;
+  }
+
   window.addEventListener('message', function (event) {
     if (event.data && event.data.type === 'state') {
       state = event.data;
       render();
+      return;
     }
+    handleWaiverServerMessage(event.data);
   });
   setInterval(function () {
     if (state.run) {

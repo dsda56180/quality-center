@@ -44,12 +44,18 @@ export async function runCiGate(
 
   let build;
   try {
-    log('CI 门禁：构建 package 并记录测试');
-    build = await buildProject(root, (line) => {
-      if (line.trim()) {
-        log(line);
-      }
-    });
+    log('CI 门禁：强制构建 package（忽略本地计划状态）并记录测试');
+    build = await buildProject(
+      root,
+      (line) => {
+        if (line.trim()) {
+          log(line);
+        }
+      },
+      // CI 的证据必须来自当前提交的 package 产物；不能被项目 buildGate=compile
+      // 或本地 upgrade-plan.json 的 partial/drift 状态改写。
+      { forceGate: 'package', ignorePlan: true }
+    );
     steps.push({
       step: 'build',
       ok: build.ok,

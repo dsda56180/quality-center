@@ -145,6 +145,8 @@ integrate 选项:
   --all                  为 Trae / Cursor / VS Code / Copilot 全量生成适配器
   --fallback             额外生成 AGENTS.md 与根 .mcp.json（默认关闭，保持仓库干净）
   --check                只比对不写；生成物与策略不一致时退出码 1
+  --ci github            生成 GitHub Actions 门禁工作流
+  --vsix-sha256 <hash>   配合 --ci github：把已发布 VSIX 的 sha256 锁进工作流
 
 退出码:
   0 通过    1 有达到阈值的问题    2 执行失败 / 工具缺失    3 用法错误
@@ -161,7 +163,7 @@ interface Args {
 function parseArgs(argv: string[]): Args {
   const flags: Record<string, string | true> = {};
   const positional: string[] = [];
-  const takesValue = new Set(['--only', '--fail-on', '--out', '--path', '--plan', '--hash', '--group', '--detail', '--top', '--log', '--mute', '--sarif', '--failure', '--scope', '--rebase', '--file', '--by', '--batch', '--status', '--evidence', '--limit', '--eligible-remaining', '--ci']);
+  const takesValue = new Set(['--only', '--fail-on', '--out', '--path', '--plan', '--hash', '--group', '--detail', '--top', '--log', '--mute', '--sarif', '--failure', '--scope', '--rebase', '--file', '--by', '--batch', '--status', '--evidence', '--limit', '--eligible-remaining', '--ci', '--vsix-sha256']);
   for (let i = 0; i < argv.length; i += 1) {
     const item = argv[i];
     if (item.startsWith('--')) {
@@ -862,11 +864,19 @@ function integrateCommand(args: Args): number {
     progress(`目录不存在：${root}`);
     return 2;
   }
+  const vsixSha256 = typeof args.flags['--vsix-sha256'] === 'string'
+    ? String(args.flags['--vsix-sha256']).trim()
+    : undefined;
+  if (vsixSha256 && !/^[a-f0-9]{64}$/i.test(vsixSha256)) {
+    progress('--vsix-sha256 必须是 64 位十六进制 sha256');
+    return 3;
+  }
   const result = integrate(root, {
     mode: args.flags['--all'] === true ? 'all' : 'auto',
     check: args.flags['--check'] === true,
     fallback: args.flags['--fallback'] === true,
-    ...(args.flags['--ci'] === 'github' ? { ci: 'github' as const } : {})
+    ...(args.flags['--ci'] === 'github' ? { ci: 'github' as const } : {}),
+    ...(vsixSha256 ? { vsixSha256: vsixSha256.toLowerCase() } : {})
   });
   const lines: string[] = [];
   for (const item of result.files) {
@@ -1286,11 +1296,15 @@ async function releaseGateCommand(args: ReturnType<typeof parseArgs>): Promise<n
 
   if (sub === 'history') {
     // 由 T65 的门禁历史模块提供，保持 CLI 与 finalize 同一份事实。
-    const { readReleaseGateHistory } = await import('./releaseGateHistory');
+    const { readReleaseGateHistory, releaseGateHistoryStats } = await import('./releaseGateHistory');
     const limit = typeof args.flags['--limit'] === 'string' ? Number(args.flags['--limit']) : 20;
     const history = readReleaseGateHistory(root, limit);
+    const stats = releaseGateHistoryStats(root);
     if (args.flags['--json'] === true) {
       process.stdout.write(`${JSON.stringify(history, null, 2)}\n`);
+      if (stats.warning) {
+        process.stderr.write(`${stats.warning}\n`);
+      }
     } else {
       if (history.length === 0) {
         process.stdout.write('还没有门禁决策历史；启用门禁并 finalize 后才会写入。\n');
@@ -1303,6 +1317,9 @@ async function releaseGateCommand(args: ReturnType<typeof parseArgs>): Promise<n
             process.stdout.write(`  - ${reason}\n`);
           }
         }
+      }
+      if (stats.warning) {
+        process.stdout.write(`! ${stats.warning}\n`);
       }
     }
     return 0;

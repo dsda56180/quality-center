@@ -24,6 +24,8 @@ export interface IntegrateOptions {
   fallback?: boolean;
   /** 生成 CI 门禁工作流；目前只支持 GitHub Actions。 */
   ci?: 'github';
+  /** 发布后的 VSIX sha256；提供时写死到 QC_SHA256，空则只校验版本。 */
+  vsixSha256?: string;
 }
 
 export interface IntegrateFile {
@@ -47,8 +49,9 @@ const CI_WORKFLOW_REL = path.join('.github', 'workflows', 'quality-center-gate.y
  * CI 模板刻意只做“跑真门禁”：不自动修源码、不自动豁免、不把失败吞成成功。
  * 版本固定为当前扩展版本；sha256 可通过 QC_SHA256 环境变量补上。
  */
-function ciWorkflowDocument(): string {
+function ciWorkflowDocument(vsixSha256 = ''): string {
   const version = packageVersion();
+  const sha = /^[a-f0-9]{64}$/i.test(vsixSha256) ? vsixSha256.toLowerCase() : '';
   return [
     '# 由 quality-center integrate --ci github 生成：固定顺序 build package → scan(onlyFixed=false) → finalize → gate',
     'name: quality-center gate',
@@ -67,7 +70,7 @@ function ciWorkflowDocument(): string {
     '    env:',
     `      QC_VERSION: "${version}"`,
     '      # 发布后把 VSIX 的 sha256 填在这里；为空时只校验版本，不校验哈希',
-    '      QC_SHA256: ""',
+    `      QC_SHA256: "${sha}"`,
     '    steps:',
     '      - uses: actions/checkout@v4',
     '        with:',
@@ -469,10 +472,14 @@ export function integrate(root: string, options: IntegrateOptions): IntegrateRes
   if (options.ci === 'github') {
     record(
       path.join(root, CI_WORKFLOW_REL),
-      writeManaged(path.join(root, CI_WORKFLOW_REL), ciWorkflowDocument(), check)
+      writeManaged(path.join(root, CI_WORKFLOW_REL), ciWorkflowDocument(options.vsixSha256), check)
     );
     notes.push(
-      `CI 模板已指向 quality-center ${packageVersion()}；发布后把 VSIX sha256 填到 QC_SHA256，未填时只校验版本`
+      `CI 模板已指向 quality-center ${packageVersion()}；${
+        options.vsixSha256
+          ? '已锁定 VSIX sha256'
+          : '发布后把 VSIX sha256 填到 QC_SHA256，未填时只校验版本'
+      }`
     );
   }
 

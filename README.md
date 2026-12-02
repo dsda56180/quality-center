@@ -191,14 +191,14 @@ code --install-extension dsda56180.quality-center
 - `facts` 要求 critical/high/密钥来自未静音、未基线化、未聚合的 `gateFacts`；旧扫描没有该字段时必须重扫，不能拿展示层过滤后的 0 当结论。
 - 豁免必须写明 `reasonCode`、`control`、`owner`、不同的 `approvedBy`、`expiresAt`、`maxCount`；v2 还必须带构建/测试/扫描/修复四类 `evidence` 摘要，证据变化后自动失效。
 - 豁免状态变化写入 `.quality-center/release-waiver-ledger.jsonl`：`granted/invalid/invalidated/revoked`，重复 finalize 不重复写；撤销事件保留原豁免元数据。
-- 人工切换：命令面板执行「质量中心：切换生产准入门禁（默认关闭）」；「质量中心：打开生产准入配置」查看/编辑豁免 JSON。AI/MCP 不提供写入口。
+- 人工切换：命令面板执行「质量中心：切换生产准入门禁（默认关闭）」；面板「编辑豁免」打开结构化表单（check/covers 多选、reasonCode/control、owner/approver、到期、证据预览、写前 diff），「JSON」入口仅保留给高级排障。AI/MCP 不提供写入口。
 - 配置生命周期：`quality-center release-gate init [目录]` 只生成 `schemaVersion=2 + enabled=false`，已有配置不覆盖；`release-gate validate` 校验字段、枚举、owner/approver、到期时间、v2 evidence；`release-gate preflight` 在 finalize 前检查 `onlyFixed=true`、构建门阶、测试来源、Trivy/DB、旧报告等阻塞项，显式 `--fix-settings` 才把 `qualityCenter.trivy.onlyFixed` 写为 `false`。
 - 豁免覆盖：一条 waiver 可用 `covers: ["jdk-blocked"]` 同时覆盖 `high` 与 JDK 阻断；每个 check 仍独立校验计数、owner/approver、到期与 evidence，硬检查禁止出现在 `covers`，台账按被覆盖的 check 分别记 `granted/revoked`。
-- 门禁历史：每次 finalize 追加 `.quality-center/release-gate-history.jsonl`（只追加、按证据去重），`release-gate history [目录] --limit N --json` 可读；历史只用于观测，不替代当前报告，`STALE` 不会被当作最近 PASS。
+- 门禁历史：每次 finalize 追加 `.quality-center/release-gate-history.jsonl`（只追加、按证据去重），`release-gate history [目录] --limit N --json` 可读；历史只用于观测，不替代当前报告，`STALE` 不会被当作最近 PASS；超过 500 条只提示归档，不自动删除。
 - 结果面统一：`status --json` 有独立 `releaseGate` 摘要；`release-gate --explain` 为每个失败检查给出修复动作与命令；MCP `quality_finalize` 在坏配置时返回 `releaseGate.status=invalid` 与 `nextAction`，不会误报 PASS。
 - 面板卡逐项展开 14 项检查、显示证据短哈希、豁免状态、失败修复动作与最近 10 次决策；关闭态不渲染。
 - CI 查看：`quality-center release-gate <目录> --json`；`DENY` 退出 1；配置损坏或报告早于当前 pom/git/工作区输出 `STALE`/`invalid` 退出 2；`--require-pass` 时 `WAIVER` 也退出 1。
-- CI 一体化：`quality-center ci gate <目录> --json` 固定顺序 **build package → scan（onlyFixed=false）→ finalize → release-gate**；PASS 退出 0，WAIVER/DENY 退出 1，stale/invalid/missing 退出 2。`integrate --ci github` 生成 `.github/workflows/quality-center-gate.yml`，从 Open VSX 下载固定版本 VSIX 解包运行 CLI，不依赖已安装 IDE，也不自动改源码或自动豁免。
+- CI 一体化：`quality-center ci gate <目录> --json` 固定顺序 **build package → scan（onlyFixed=false）→ finalize → release-gate**；CI 会强制 package 并忽略本地计划漂移，不受项目 `buildGate=compile` 影响。PASS 退出 0，WAIVER/DENY 退出 1，stale/invalid/missing 退出 2。`integrate --ci github` 生成 `.github/workflows/quality-center-gate.yml`，从 Open VSX 下载固定版本 VSIX 解包运行 CLI，不依赖已安装 IDE；发布后可用 `--vsix-sha256 <hash>` 锁死 VSIX 哈希。
 - 密钥数直接来自当前 gitleaks 扫描，不依赖是否生成升级计划；没有计划也不会把真实泄露误判为 0。
 - CVE 只在本轮包含 Trivy、基于构建产物、`qualityCenter.trivy.onlyFixed=false`、漏洞库 7 天内更新且构建至少到 package 时作为清零证据。生产准入项目应显式关闭 `onlyFixed`，否则无修复版本的高危漏洞会被隐藏并判 `cve-fresh` 失败。
 - 构建证据绑定 jar 的 sha256（`build-result.json.artifactDigest`），扫描证据绑定 `gateFacts` 与 Trivy 工具/DB 事实；报告不能绑定当前代码时 CLI 会拒绝放行。

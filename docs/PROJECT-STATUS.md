@@ -1,14 +1,14 @@
 # Quality Center 项目现状归档
 
 > 快照日期：2026-12-02
-> 插件版本：0.32.20
-> 主分支代码基线：见 `git log`（0.32.20 + T62–T66；第 1–6 波与门禁事实硬化已收口）
+> 插件版本：0.32.21
+> 主分支代码基线：`0.32.21` T67 收口（T62–T66 在 `0.32.20` / `5d66144`）
 > 用途：本文件是“系统当前状况”的唯一归档入口；**唯一设计方案文档是 `docs/OPTIMIZATION-PLAN.md`**（本文件只记录现状，不复述设计）；**合并任务清单是 `docs/TASK-LIST.md`**。后续每次优化、发版、验证结论变化，都在文末“变更记录”追加条目，不覆盖历史快照。
 
 ## 1. 结论摘要
 
 - **0.32.13 历史快照**：批次 4（T14–T18）与面板系列（0.32.1–0.32.13）已落地，`npm run verify:all` **186 通过 0 失败**；Trae CN 已安装 0.32.13；当时 Open VSX 仍是 0.28.21、无 `v0.32.x` Release，分发未闭环。
-- **授权批次（2026-12-01）**：T24–T28、T30、T31、T25 面板入口、T33 断言已落地并推送；`verify:authorization` 覆盖 schema/指纹/一授权一 run/写穿/非 TTY 拒绝/环境分类/同线优先。干净 sms 已跑通“一次授权 → 清单内自动落盘 → 终态报告并消费授权”；终态 `blocked`（跨线 companion 不兼容 + 静态项未修）。T29 的“样本 diff”前置、T32 小 fixture 仍未完成。
+- **授权批次（2026-12-01）**：T24–T28、T30、T31、T25 面板入口、T33 断言已落地并推送；`verify:authorization` 覆盖 schema/指纹/一授权一 run/写穿/非 TTY 拒绝/环境分类/同线优先。干净 sms 已跑通“一次授权 → 清单内自动落盘 → 终态报告并消费授权”；终态 `blocked`（跨线 companion 不兼容 + 静态项未修）。T29 的“样本 diff”前置已并入 T36；T32 小 fixture 与干净 sms 验收已由 T37 三场景与 T46 r5 严格复测覆盖，T32 关闭。
 - **覆盖范围复测（2026-12-01）**：在全新 sms r4 上授权 framework+independent+19 DM+serial，实际完成 23 个依赖候选与 46 个静态项，`fixed=69`、`package` 构建通过；但终态仍有 4 个 `eligible`，没有达到一次到底。根因已定位为 `fixedVersion` ≠ 仓库已发布版本，T40 仓库预检已落地（`amqp 5.36.1` 降级到存在的 `5.36.0`，`guava 33.7.2` 转 manual）；严格复测 T46 仍为 blocked。
 - **T43/T44 账本收口（2026-12-01）**：仓库预检不可用项标记 `decision=unavailable-fix`，终态新增 `counts.unavailableFix` 与 `remaining.unavailableFix`，只进人工账本、不进 `eligible`；计划中授权快照外的间接依赖候选按 `plan-dependency-management` 计入 `awaiting-authorization`。r4 最新计划重跑 `finalize` 后 old 4 → 3 个 eligible，剩余 3 个是授权内但未落盘的 `amqp-client` / `commons-lang3` / `ognl`，属于真实未完成任务。
 - **T41/T42/T45 可重复性收口（2026-12-01）**：`plan.json` 候选新增 `toSource`（advisory/repo-lower/preserved）与 `versionStatus`（published/unverified），CLI/面板同步展示；仓库元数据写入 `.quality-center/repo-cache.json`（24h TTL，`--refresh-repo` 强制刷新），404 缓存空结果、超时/403 短 TTL 记 unknown，不误杀候选；新增 `doctor repos [--json]`，输出仓库状态、缓存新鲜度与 `unavailable-fix` 清单，异常退出 1。
@@ -29,20 +29,21 @@
 - 0.29.0–0.31.1 已关闭上述三个缺口（完成契约、P0 风险门禁、三级就绪度），并落地规则族/构建检查点/续跑/测试与风险到期；0.31.0 把计划过期与扫描过期拆开；0.31.1 再把规则族决定、可执行项账本、授权范围覆盖与发布策略落盘。
 - 0.31.2–0.31.4 把批次 5 收口：T19 运行续跑守门（未 finalize 不显示完成、空闲复用 runId/基线）、T20 发布策略全字段生效、T21 账本/计数/范围覆盖同源、T22 规则族未知 ID 拒绝落盘、T23 全量扫描的 compile/Trivy 新鲜度标记。
 - 0.32.0 把批次 4 收口：计划 `counts {total,eligible,blocked}` 与进度分母同源、`stale/drift` 差异摘要、`upgrade plan --rebase`、`active/superseded` 计划生命周期、扫描复用原因可见。
-- **T62–T66 体验与流程自动化（2026-12-02）**：新增 `release-gate init/validate/preflight`、`ci gate`、豁免 `covers`、门禁历史与结果面统一。CI 顺序实测修正为 **build package → scan（onlyFixed=false）→ finalize → gate**；PASS 夹具 `ci gate` 退出 0、`preflight` 0 阻塞。`verify:all` 全绿（`verify:upgrade` 217、`verify:release-pass` 20、`verify:gate-ux` 新增断言）。T64 的 `covers` 与严格校验已完成；面板仍打开 JSON 编辑，结构化表单拆为 T67。
-- **证据闭环（T58–T60 已完成）**：`gateFacts` 使用未静音/未基线化原始计数；`release.basis` 与 `release-gate` 时效复核阻止旧 PASS；CVE 证据绑定构建产物、全量 Trivy 与 7 天内漏洞库；构建产物记录 jar sha256；损坏配置 fail-closed。生产准入结构层已收口，后续只做体验与流程自动化：T62 配置预检、T63 CI 一体化、T64 豁免 covers、T65 门禁历史、T66 结果面统一（见 §16.21.10）。
+- **T62–T66 体验与流程自动化（2026-12-02）**：新增 `release-gate init/validate/preflight`、`ci gate`、豁免 `covers`、门禁历史与结果面统一。CI 顺序实测修正为 **build package → scan（onlyFixed=false）→ finalize → gate**；PASS 夹具 `ci gate` 退出 0、`preflight` 0 阻塞。`verify:all` 全绿（`verify:upgrade` 217、`verify:release-pass` 20、`verify:gate-ux` 新增断言）。T64 的 `covers` 与严格校验已完成；T67 已交付面板结构化豁免编辑器（check/covers 多选、枚举下拉、owner/approver、到期、证据预览、写前 diff）。
+- **T67 面板结构化豁免（0.32.21，2026-12-02）**：面板不再默认打开 JSON，新增结构化表单与写前 diff；服务端复用 `validateReleaseGateDocument`，非法 covers、硬检查、owner/approver 同人、过期、缺 evidence 均在保存前拦截。`ci gate` 改为强制 package 且忽略本地计划漂移，`buildGate=compile` 的 PASS 夹具实测仍为 `PASS/current` 退出 0；`integrate --ci github --vsix-sha256` 可锁定发布 VSIX 哈希；门禁历史 `historyCount` 改为全量并给出 500 条阈值提示。
+- **证据闭环（T58–T60 已完成）**：`gateFacts` 使用未静音/未基线化原始计数；`release.basis` 与 `release-gate` 时效复核阻止旧 PASS；CVE 证据绑定构建产物、全量 Trivy 与 7 天内漏洞库；构建产物记录 jar sha256；损坏配置 fail-closed。生产准入结构层已收口；T62–T67 的体验、CI、覆盖、历史、结果面与结构化编辑已全部交付。
 
 ## 2. 插件侧现状
 
 | 项目 | 当前值 | 证据 |
 | --- | --- | --- |
-| 版本 | `0.32.20` | `package.json` |
+| 版本 | `0.32.21` | `package.json` |
 | 主分支 | `main` | `git branch --show-current` |
-| 代码最新提交 | `2ea1271`（AOCI 文档认知）+ 本轮 T62–T66 收口提交 | `git log` |
+| 代码最新提交 | `0.32.21` T67 收口（T62–T66 基线 `5d66144`） | `git log` |
 | 远端 | `https://github.com/dsda56180/quality-center.git` | `git remote -v` |
-| 验证 | `npm run verify:all` 全绿；`verify:upgrade` 217、`verify:release-pass` 20、`verify:gate-ux` 全过 | 2026-12-02 收尾记录 |
+| 验证 | `npm run verify:all` 全绿；`verify:upgrade` 217、`verify:release-pass` 20、`verify:gate-ux` 全过；`buildGate=compile` 夹具 `ci gate` 仍 `PASS/current` | 2026-12-02 收尾记录 |
 | 本机安装 | 待复核（上一轮记录为 `0.31.1`） | 安装日志 |
-| 发版产物 | `v0.32.19` GitHub Release + VSIX（16,891,026 bytes、sha256 `8f685328…`）；Open VSX 0.32.19 已上线 | GitHub Releases / Open VSX |
+| 发版产物 | 0.32.19 已发布；0.32.21 发布后回填 VSIX 大小与 sha256 | GitHub Releases / Open VSX |
 
 ### 2.1 已完成的流程能力
 
@@ -361,5 +362,6 @@ SpotBugs 结构：
 | 2026-12-02 | `0.32.19` / T58–T60 | `gateFacts` + `facts` 硬检查；`release.basis` + CLI STALE/退出 2；`cve-fresh` 全量产物 + onlyFixed=false + DB 7 天；jar sha256/artifactDigest；配置 fail-closed；台账撤销元数据；打包排除 AOCI | `verify:upgrade` 217、`verify:release-pass` 20、`verify:release-gate` 全过 |
 | 2026-12-02 | `v0.32.19` 发版 / `b13087d` | GitHub Release 与 Open VSX 0.32.19 上线；`Publish Extension` 成功 | 资产 16,891,026 bytes、sha256 `8f685328…`；Open VSX timestamp `2026-12-02T02:22:42Z` |
 | 2026-12-02 | T62–T66 落地 / `0.32.20` | `release-gate init/validate/preflight`；`ci gate` build→scan→finalize→gate；豁免 `covers`；门禁历史；status/MCP/explain/面板结果面统一 | `verify:all` 全绿；PASS 夹具 `ci gate` 退出 0、preflight 0 阻塞；T64 面板表单转 T67 |
+| 2026-12-02 | T67 收口 / `0.32.21` | 结构化豁免编辑器（多选/下拉/证据预览/diff）；`ci gate` 强制 package + ignorePlan；`--vsix-sha256`；history 全量计数与阈值提示；T32 关闭 | `verify:all` 全绿；`buildGate=compile` 夹具 `ci gate=PASS/current` 退出 0；结构化豁免保存/删除/非法同人拦截均通过 |
 | 2026-12-02 | T62–T66 规划 | 登记配置生命周期、CI 一体化、豁免 covers、门禁历史、结果面统一 | 设计见 `docs/OPTIMIZATION-PLAN.md` §16.21.10；任务状态 planned |
 

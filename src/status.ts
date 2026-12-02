@@ -11,7 +11,7 @@ import { checkUpgradePlan, hashText, readUpgradePlan } from './upgradePlanFile';
 import { readDigest } from './scanDigest';
 import { readRunState, runSnapshot } from './runState';
 import { readReleaseGateConfig } from './releaseGate';
-import { readReleaseGateHistory } from './releaseGateHistory';
+import { readReleaseGateHistory, releaseGateHistoryStats } from './releaseGateHistory';
 import { sameScanInputs, type ScanInputs } from './scanInputs';
 
 export interface ProjectStatus {
@@ -37,6 +37,8 @@ export interface ProjectStatus {
     ageSeconds?: number;
     freshness?: 'current' | 'stale' | 'unknown';
     historyCount: number;
+    historyWarnAt: number;
+    historyWarning?: string;
   };
   nextStep: string;
 }
@@ -152,13 +154,16 @@ export function projectStatus(
   let releaseGate: ProjectStatus['releaseGate'];
   const gateConfig = readReleaseGateConfig(root);
   const history = readReleaseGateHistory(root, 10);
+  const historyStats = releaseGateHistoryStats(root);
   if (gateConfig.errors.length > 0 || gateConfig.value.enabled) {
     releaseGate = {
       enabled: gateConfig.value.enabled,
       configured: gateConfig.exists,
       invalid: gateConfig.errors.length > 0,
       errors: gateConfig.errors,
-      historyCount: history.length
+      historyCount: historyStats.count,
+      historyWarnAt: historyStats.warnAt,
+      ...(historyStats.warning ? { historyWarning: historyStats.warning } : {})
     };
   }
   const finalFile = path.join(root, '.quality-center', 'final-report.json');

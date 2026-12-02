@@ -9,9 +9,18 @@ const extension = fs.readFileSync(path.join(__dirname, '..', 'src', 'extension.t
 const nextAction = fs.readFileSync(path.join(__dirname, '..', 'src', 'nextAction.ts'), 'utf8');
 const planFile = fs.readFileSync(path.join(__dirname, '..', 'src', 'upgradePlanFile.ts'), 'utf8');
 const planReport = fs.readFileSync(path.join(__dirname, '..', 'src', 'panel', 'planDiffReport.ts'), 'utf8');
+let panelScriptOk = true;
+try {
+  const tagStart = h.indexOf('<script nonce="');
+  const bodyStart = h.indexOf('>', tagStart) + 1;
+  const scriptEnd = h.lastIndexOf('</script>');
+  new Function(h.slice(bodyStart, scriptEnd));
+} catch {
+  panelScriptOk = false;
+}
 const checks = {
-  aiBusy: h.includes('body.ai-busy'),
-  aiStatus: h.includes('id="aistatus"'),
+  panelScriptSyntax: panelScriptOk,
+  aiBusy: h.includes('body.ai-busy'),  aiStatus: h.includes('id="aistatus"'),
   aiBeforeSummary: h.indexOf('id="aistatus"') >= 0 && h.indexOf('id="aistatus"') < h.indexOf('id="summary"'),
   mcpButton: h.includes('id="mcpbtn"') && h.includes('>MCP</button>'),
   mcpOnRight: h.indexOf('class="spacer"') >= 0 && h.indexOf('class="spacer"') < h.indexOf('id="mcpbtn"'),
@@ -237,8 +246,15 @@ const checks = {
     provider.includes("rebasePlanId=' + check.planId") && provider.includes('绝不要 apply 旧计划'),
   releaseDetail: h.includes('逐项检查（') && h.includes('shortHash') &&
     h.includes('evidenceText') && h.includes('waiverStateRows'),
-  releaseEditEntry: h.includes('data-wz="openReleaseGate"') && h.includes('编辑豁免') &&
-    provider.includes("case 'openReleaseGate'") && extension.includes("'qualityCenter.openReleaseGate'"),
+  releaseEditEntry: h.includes('data-wz="editReleaseWaiver"') && h.includes('编辑豁免') &&
+    provider.includes("case 'previewReleaseWaiver'") && provider.includes("case 'saveReleaseWaiver'") &&
+    extension.includes("'qualityCenter.openReleaseGate'"),
+  releaseEditorForm: h.includes('id="wv-mask"') && h.includes('id="wv-check"') &&
+    h.includes('id="wv-covers"') && h.includes('id="wv-diff"') &&
+    h.includes("type: 'previewReleaseWaiver'") && h.includes("type: 'saveReleaseWaiver'") &&
+    h.includes('wvPreviewKey') && h.includes('wvPostPreview') && h.includes('wvPostSave'),
+  releaseEditorGuard: h.includes('wvEditIndex') && h.includes('确认写入') &&
+    provider.includes('releaseWaiverInput') && provider.includes('deleteReleaseWaiver'),
   releaseLegacyHint: h.includes("schemaVersion === '1'") && h.includes('旧配置 v1'),
   releaseProviderEvidence: provider.includes('waiverStates') && provider.includes('raw.release.evidence') &&
     provider.includes("schemaVersion: raw.release.schemaVersion === '1'"),
