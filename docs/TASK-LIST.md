@@ -1,9 +1,9 @@
 # Quality Center 任务清单（合并版）
 
 > 快照：2026-12-02
-> 当前插件版本：0.32.21
-> 当前 main：`7156828`（v0.32.21）；0.32.20 的 `5d66144` 已包含 T62–T66
-> 版本与发布：0.32.21 已发布 GitHub Release 与 Open VSX；当前最新 tag `v0.32.21`
+> 当前插件版本：0.32.22
+> 当前 main：v0.32.22 提交（T63 CI 自包含修复）；0.32.21 已发布
+> 版本与发布：0.32.22 发布后回填；0.32.21 已发布 GitHub Release 与 Open VSX
 > 验证基线：`npm run verify:all` 通过；`verify:upgrade` 217 通过 0 失败；`verify:release-pass` 20 通过 0 失败；`verify:e2e` ready/incompatible/no-auth 三场景通过
 > 设计源：`docs/OPTIMIZATION-PLAN.md` 第 16 节（生产门禁见 §16.21）；现状源：`docs/PROJECT-STATUS.md`；证据源：`docs/E2E-VERIFICATION-20261201.md`
 
@@ -140,7 +140,7 @@ T47 用 Maven Resolver 替换 `curl`，支持认证仓库/镜像/离线缓存；
 | 任务 | 目标 | 优先级 | 依赖 | 验收 | 状态 |
 | --- | --- | --- | --- | --- | --- |
 | T62 | `release-gate init/validate/preflight`：v2 模板、严格结构校验、finalize 前检查 `onlyFixed=true`/buildGate/tests/Trivy/过期报告；显式 `--fix-settings` 才写设置 | P0 | T60 | PASS 夹具 preflight 0 阻塞；普通项目 `onlyFixed=true` 返回带修复命令的阻塞；`init` 不自动开启；坏 JSON 退出 2 | done |
-| T63 | `quality-center ci gate`：无 IDE 的 CI 顺序 **`build package` → `scan --all`（onlyFixed=false）→ `finalize` → `release-gate --require-pass`**；Open VSX 下载固定版本 VSIX，解包运行 CLI；生成 GitHub Actions 模板 | P0 | T62 | PASS 夹具 `PASS/current` 退出 0；上传 final-report/SARIF；版本固定、发布后可填 sha256；不自动修源码 | done（`ci gate` 强制 package 并忽略计划漂移；`--vsix-sha256` 可锁哈希） |
+| T63 | `quality-center ci gate`：无 IDE 的 CI 顺序 **`build package` → `scan --all`（onlyFixed=false）→ `finalize` → `release-gate --require-pass`**；Open VSX 下载固定版本 VSIX，解包运行 CLI；生成 GitHub Actions 模板 | P0 | T62 | PASS 夹具 `PASS/current` 退出 0；上传 final-report/SARIF；版本固定、发布后可填 sha256；不自动修源码 | done（`ci gate` 强制 package 并忽略计划漂移；模板显式安装 gitleaks；`--vsix-sha256` 可锁哈希） |
 | T64 | 豁免 `covers` 与结构化校验：一条依赖风险豁免覆盖 `high` + `jdk-blocked`；逐 check 校验计数/证据/期限；硬检查禁止覆盖；台账按覆盖项分别记 grant/revoke | P1 | T62 | 一条豁免覆盖两项；少计数/证据仍 DENY；硬检查出现在 covers 直接拒绝；撤销两项各写 ledger | done（核心） |
 | T65 | 门禁历史 `release-gate-history.jsonl`：append-only、按证据去重、`history --json` 与面板趋势；`STALE` 不计入 PASS 序列 | P1 | T63 | 重复 finalize 不重复写；DENY→PASS 可追溯；面板显示最近 10 次 | done（含全量 count 与 500 条阈值提示） |
 | T66 | 结果面统一：`status --json` 独立 `releaseGate` 摘要、`release-gate --explain` 修复映射、MCP `quality_finalize` 返回 `invalid` 与 `nextAction`，不误报 PASS | P1 | T63 | 坏配置在 CLI/status/MCP/面板均为 invalid 且无 PASS；每个失败 check 有可执行命令 | done |

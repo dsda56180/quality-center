@@ -285,6 +285,8 @@ async function main() {
     const locked = fs.readFileSync(workflow, 'utf8');
     assert.ok(locked.includes(`QC_SHA256: "${sha}"`), '提供 sha256 时必须锁进工作流');
     assert.ok(locked.includes("if [ -n \"$QC_SHA256\" ]"), '工作流必须执行 sha256 校验');
+    assert.ok(locked.includes('Install gitleaks'), '无 IDE runner 必须显式安装 gitleaks');
+    assert.ok(locked.includes('gitleaks version'), '安装后必须验证 gitleaks 可执行');
 
     console.log('gate-ux: all assertions passed');
   } finally {

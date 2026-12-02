@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.32.22
+
+- CI 模板新增显式安装并校验 gitleaks：GitHub 托管 runner 不预装密钥扫描器，缺少时 `scan --all` 会让门禁直接 DENY；模板现在自包含，仍不自动修源码或自动豁免
+- `verify:gate-ux` 新增“安装 gitleaks / 可执行校验”断言；`verify:all` 全绿
+
 ## 0.32.21
 
 - 面板新增结构化豁免编辑器（T67）：check/covers 多选、reasonCode/control 下拉、owner/approver、到期时间、当前证据预览与写前 diff；写入前复用 `validateReleaseGateDocument`，硬检查、非法 covers、同人审批、过期、缺 evidence 都在表单外被拦截。原始 JSON 入口保留给高级排障

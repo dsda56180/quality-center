@@ -198,7 +198,7 @@ code --install-extension dsda56180.quality-center
 - 结果面统一：`status --json` 有独立 `releaseGate` 摘要；`release-gate --explain` 为每个失败检查给出修复动作与命令；MCP `quality_finalize` 在坏配置时返回 `releaseGate.status=invalid` 与 `nextAction`，不会误报 PASS。
 - 面板卡逐项展开 14 项检查、显示证据短哈希、豁免状态、失败修复动作与最近 10 次决策；关闭态不渲染。
 - CI 查看：`quality-center release-gate <目录> --json`；`DENY` 退出 1；配置损坏或报告早于当前 pom/git/工作区输出 `STALE`/`invalid` 退出 2；`--require-pass` 时 `WAIVER` 也退出 1。
-- CI 一体化：`quality-center ci gate <目录> --json` 固定顺序 **build package → scan（onlyFixed=false）→ finalize → release-gate**；CI 会强制 package 并忽略本地计划漂移，不受项目 `buildGate=compile` 影响。PASS 退出 0，WAIVER/DENY 退出 1，stale/invalid/missing 退出 2。`integrate --ci github` 生成 `.github/workflows/quality-center-gate.yml`，从 Open VSX 下载固定版本 VSIX 解包运行 CLI，不依赖已安装 IDE；发布后可用 `--vsix-sha256 <hash>` 锁死 VSIX 哈希。
+- CI 一体化：`quality-center ci gate <目录> --json` 固定顺序 **build package → scan（onlyFixed=false）→ finalize → release-gate**；CI 会强制 package 并忽略本地计划漂移，不受项目 `buildGate=compile` 影响。PASS 退出 0，WAIVER/DENY 退出 1，stale/invalid/missing 退出 2。`integrate --ci github` 生成 `.github/workflows/quality-center-gate.yml`，从 Open VSX 下载固定版本 VSIX 解包运行 CLI，显式安装 Trivy 与 gitleaks，不依赖已安装 IDE；发布后可用 `--vsix-sha256 <hash>` 锁死 VSIX 哈希。
 - 密钥数直接来自当前 gitleaks 扫描，不依赖是否生成升级计划；没有计划也不会把真实泄露误判为 0。
 - CVE 只在本轮包含 Trivy、基于构建产物、`qualityCenter.trivy.onlyFixed=false`、漏洞库 7 天内更新且构建至少到 package 时作为清零证据。生产准入项目应显式关闭 `onlyFixed`，否则无修复版本的高危漏洞会被隐藏并判 `cve-fresh` 失败。
 - 构建证据绑定 jar 的 sha256（`build-result.json.artifactDigest`），扫描证据绑定 `gateFacts` 与 Trivy 工具/DB 事实；报告不能绑定当前代码时 CLI 会拒绝放行。
