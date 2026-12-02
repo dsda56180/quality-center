@@ -54,6 +54,10 @@ const checks = {
     !h.includes('wz-choice-full'),
   choiceCardsFitContent: h.includes('align-items: stretch') &&
     h.includes('min-height: 2.8em; margin-top: 3px'),
+  // 卡片内按钮不能被全局 button 的 flex:1 拉起变形，标题也不能被压成竖排
+  choiceButtonsNoGrow: h.includes('flex: 0 0 auto') && h.includes('.wz-choice .secondary'),
+  choiceTitleKeepsOneLine: h.includes('.wz-choice-title > span:first-child') &&
+    h.includes('white-space: nowrap'),
   choiceNoWrap: h.includes('flex-wrap: nowrap') &&
     h.includes('white-space: nowrap') &&
     h.includes("'安全修复 ' + fixableCount"),

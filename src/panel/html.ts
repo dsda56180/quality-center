@@ -252,7 +252,7 @@ export interface Snapshot {
   /** 普通扫描后的深度预演结果；只记录可改文件数，不自动应用 */
   deepScan?: { status: 'running' | 'done' | 'empty' | 'failed' | 'unavailable'; files: number; at: number } | null;
   /** 安装外部工具 / 构建 jar 等长任务的实时进度 */
-  task?: { label: string; stage: string; startedAt: number } | null;
+  task?: { label: string; stage: string; startedAt: number; cancellable?: boolean } | null;
   scanStartedAt?: number | null;
   scanProgress?: { done: number; total: number; active: string[] };
   /** 扫描卡：上次结果是否直接复用，以及重扫原因 */
@@ -745,7 +745,9 @@ export function getHtml(nonce: string): string {
   }
   .wz-choice.recommend { border-color: var(--vscode-focusBorder, #007acc); }
   .wz-choice.risk { border-color: var(--vscode-editorWarning-foreground, #d29922); }
-  .wz-choice-title { display: flex; flex-wrap: nowrap; align-items: baseline; gap: 3px 5px; font-size: 11px; font-weight: 600; }
+  /* 标题本身不参与收缩，空间不足时让标签换行，避免中文被压成一列竖排 */
+  .wz-choice-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 5px; font-size: 11px; font-weight: 600; }
+  .wz-choice-title > span:first-child { flex: 0 0 auto; white-space: nowrap; }
   .wz-choice-title .wz-choice-count { margin-left: auto; flex: none; font-size: 9px; font-weight: 400; color: var(--vscode-descriptionForeground); white-space: nowrap; }
   .wz-choice-tag {
     flex: none; font-size: 8px; font-weight: 400; padding: 0 4px; border-radius: 7px;
@@ -755,13 +757,14 @@ export function getHtml(nonce: string): string {
     color: var(--vscode-editorWarning-foreground, #d29922);
     background: rgba(210,153,34,.14);
   }
-  .wz-choice-note { flex: 0 0 auto; min-height: 2.8em; margin-top: 3px; font-size: 9px; line-height: 1.4; color: var(--vscode-descriptionForeground); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .wz-choice-note { flex: 0 0 auto; min-height: 2.8em; margin-top: 3px; margin-bottom: 4px; font-size: 9px; line-height: 1.4; color: var(--vscode-descriptionForeground); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  /* 卡片内按钮必须 flex: 0 0 auto：否则全局 button 的 flex:1 1 auto 会在纵向容器里把按钮拉高变形 */
   .wz-choice .wz-primary {
-    display: inline-flex; align-self: flex-start; width: auto; margin-top: 4px; padding: 3px 8px;
+    display: inline-flex; flex: 0 0 auto; align-self: flex-start; width: auto; margin-top: auto; padding: 3px 8px;
     font-size: 10px; font-weight: 500; line-height: 1.2; text-align: left; white-space: nowrap;
   }
   .wz-choice .secondary {
-    display: inline-flex; align-self: flex-start; width: auto; margin-top: 4px; padding: 3px 8px;
+    display: inline-flex; flex: 0 0 auto; align-self: flex-start; width: auto; margin-top: auto; padding: 3px 8px;
     font-size: 10px; line-height: 1.2; text-align: left; cursor: pointer; white-space: nowrap;
     border: 1px solid var(--vscode-panel-border); border-radius: 4px;
     background: var(--vscode-button-secondaryBackground, transparent);
@@ -1483,6 +1486,11 @@ export function getHtml(nonce: string): string {
   }
 
   function catTipText() {
+    if (state.task) {
+      var tSec = Math.max(0, Math.floor((Date.now() - state.task.startedAt) / 1000));
+      var tStage = state.task.stage ? '：' + state.task.stage : '';
+      return '猫咪正在' + state.task.label + tStage + ' · 已用 ' + tSec + ' 秒';
+    }
     if (state.deepFix) {
       var sec = Math.max(0, Math.floor((Date.now() - state.deepFix.startedAt) / 1000));
       var total = state.deepFix.total || 0;
@@ -1777,6 +1785,16 @@ export function getHtml(nonce: string): string {
         action('一键接入', 'setupMcp', '生成项目 MCP 配置'));
     }
 
+    // 构建 / 安装等面板长任务：在消息栏常驻一条带阶段与计时的进度，可从这里取消
+    if (state.task) {
+      var taskSec = Math.max(0, Math.floor((Date.now() - state.task.startedAt) / 1000));
+      add('info',
+        '⏳ ' + esc(state.task.label) + '（' + esc(state.task.stage || '准备中') + '）· 已用 ' + taskSec + ' 秒',
+        state.task.cancellable
+          ? action('取消', 'cancelTask', '取消当前任务，不继续执行后续步骤')
+          : '');
+    }
+
     // AI 执行情况：执行中/阻塞/待确认/未收尾时给一条可回溯到状态卡的摘要
     var run = state.run;
     if (run && (run.needsContinue || run.status === 'running' || run.status === 'blocked' || run.status === 'needs_confirm')) {
@@ -1901,7 +1919,7 @@ export function getHtml(nonce: string): string {
     var scanInputText = state.scanInputNote
       ? (scanAtText ? scanAtText + ' · ' : '') + state.scanInputNote
       : scanAtText;
-    var busy = !!state.scanning || !!state.deepFix;
+    var busy = !!state.scanning || !!state.deepFix || !!state.task;
     // 新扫描回到“总览 → 选路线”；旧计划做了一半则直接留在依赖升级路线，避免丢掉上下文
     var scanKey = (n.scan && n.scan.generatedAt) || (state.finishedAt ? String(state.finishedAt) : '');
     if (scanKey && scanKey !== routeScanKey) {
@@ -3053,10 +3071,11 @@ export function getHtml(nonce: string): string {
     updateTabs();
     renderWizard();
     var deep = state.deepFix;
+    var task = state.task;
     var runBusy = !!state.run && state.run.status === 'running' &&
       (!state.run.updatedAt || Date.now() - Date.parse(state.run.updatedAt) < 30 * 60 * 1000);
-    // AI 执行只锁操作，不驱动猫咪进度条：进度条只跟随面板扫描/深度修复，避免 run-state 抖动导致面板闪烁
-    var progressBusy = !!state.scanning || !!deep;
+    // AI 执行只锁操作，不驱动猫咪进度条：进度条只跟随面板扫描/深度修复/构建安装等长任务，避免 run-state 抖动导致面板闪烁
+    var progressBusy = !!state.scanning || !!deep || !!task;
     var busy = progressBusy || runBusy;
     document.body.classList.toggle('ai-busy', runBusy);
     ['scan'].forEach(function (id) {
@@ -3119,7 +3138,7 @@ export function getHtml(nonce: string): string {
     document.getElementById('resume').style.display = paused ? '' : 'none';
     document.getElementById('pause').style.display = scanning && !paused ? '' : 'none';
     document.getElementById('stop').style.display = scanning ? '' : 'none';
-    // 扫描按扫描器数量、深度修复/依赖升级按阶段数展示猫咪
+    // 扫描按扫描器数量、深度修复/依赖升级/构建按阶段数展示猫咪
     var catTotal = 0;
     var catDone = 0;
     if (state.scanning) {
@@ -3128,6 +3147,9 @@ export function getHtml(nonce: string): string {
     } else if (deep && deep.total) {
       catTotal = deep.total;
       catDone = deep.done || 0;
+    } else if (task) {
+      catTotal = 1;
+      catDone = 0;
     }
     if (progressBusy) {
       renderCats(catTotal, catDone);
@@ -3910,10 +3932,11 @@ export function getHtml(nonce: string): string {
       renderAiStatus();
     }
     if (state.task || (state.run && ['running', 'blocked', 'needs_confirm'].indexOf(state.run.status) >= 0)) {
-      var busy = !!state.scanning || !!state.deepFix || !!(state.run && state.run.status === 'running');
+      var busy = !!state.scanning || !!state.deepFix || !!state.task ||
+        !!(state.run && state.run.status === 'running');
       renderMessages(busy);
     }
-    if (!state.scanning && !state.deepFix) {
+    if (!state.scanning && !state.deepFix && !state.task) {
       return;
     }
     var tip = document.getElementById('cattip');

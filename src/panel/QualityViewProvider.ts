@@ -939,7 +939,7 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
     const readOnly = new Set([
       'copy', 'copyIssue', 'openAgent', 'copySuggestion', 'explainBuild', 'openHandoff',
       'copyDrivePrompt', 'copyScope', 'copyScopes', 'copyRemaining', 'copyReportOnly', 'analyzeStalePlan', 'checkMcp', 'openMcpConfig', 'open', 'openLink', 'openReport', 'openPlanDiff', 'saveSettings',
-      'pauseScan', 'stopScan', 'openReleaseGate', 'previewReleaseWaiver'
+      'pauseScan', 'stopScan', 'cancelTask', 'openReleaseGate', 'previewReleaseWaiver'
     ]);
     if (message.type && !readOnly.has(message.type) && this.runLocked()) {
       void vscode.window.showWarningMessage(
@@ -998,6 +998,12 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
         break;
       case 'buildAndScan':
         await this.buildAndScan();
+        break;
+      case 'cancelTask':
+        if (this.taskCancel) {
+          this.log('面板请求取消当前任务');
+          this.taskCancel();
+        }
         break;
       case 'deepFix':
         await this.deepFix();
@@ -1370,13 +1376,16 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
   }
 
   /** 包装一个长任务的进度状态：同步到通知栏与面板提示行 */
-  private taskState: { label: string; stage: string; startedAt: number } | null = null;
+  private taskState: { label: string; stage: string; startedAt: number; cancellable?: boolean } | null = null;
 
-  private taskReporter(label: string, startedAt: number, initialStage: string) {
+  /** 面板「取消」按钮触发的当前长任务取消入口（通知栏 token 之外的第二个入口） */
+  private taskCancel: (() => void) | null = null;
+
+  private taskReporter(label: string, startedAt: number, initialStage: string, cancellable = false) {
     let stage = initialStage;
     let lastPush = 0;
     const touch = (): void => {
-      this.taskState = { label, stage, startedAt };
+      this.taskState = { label, stage, startedAt, cancellable };
       const now = Date.now();
       if (now - lastPush >= 400) {
         lastPush = now;
@@ -1614,7 +1623,7 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
     }
 
     const startedAt = Date.now();
-    const reporter = this.taskReporter('构建 jar 包', startedAt, '准备构建');
+    const reporter = this.taskReporter('构建 jar 包', startedAt, '准备构建', true);
     let cancelled = false;
     let outcome = { code: 1, stdout: '', stderr: '' };
     try {
@@ -1648,6 +1657,11 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
             this.log('构建已取消');
             handle.kill('取消构建');
           });
+          this.taskCancel = () => {
+            cancelled = true;
+            this.log('构建已取消（面板）');
+            handle.kill('取消构建');
+          };
           try {
             return await handle.result;
           } finally {
@@ -1657,6 +1671,7 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
         }
       );
     } finally {
+      this.taskCancel = null;
       reporter.finish();
     }
 
