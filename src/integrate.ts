@@ -13,7 +13,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { defaultPolicyDocument } from './upgradePolicy';
-import { PACKAGE_ROOT } from './agentOps';
+import { packageVersion, PACKAGE_ROOT } from './agentOps';
 
 export type IntegrateMode = 'auto' | 'all';
 
@@ -22,6 +22,8 @@ export interface IntegrateOptions {
   check: boolean;
   /** 是否额外生成 AGENTS.md / 根 .mcp.json 这类兜底文件（默认否，保持仓库干净） */
   fallback?: boolean;
+  /** 生成 CI 门禁工作流；目前只支持 GitHub Actions。 */
+  ci?: 'github';
 }
 
 export interface IntegrateFile {
@@ -39,6 +41,67 @@ const SKILL_REL = path.join('.quality-center', 'skills', 'quality-center-java-up
 const POLICY_REL = path.join('.quality-center', 'upgrade-policy.json');
 const RELEASE_POLICY_REL = path.join('.quality-center', 'release-policy.json');
 const CLI_REL = path.join('.quality-center', 'bin', 'qc.cjs');
+const CI_WORKFLOW_REL = path.join('.github', 'workflows', 'quality-center-gate.yml');
+
+/**
+ * CI 模板刻意只做“跑真门禁”：不自动修源码、不自动豁免、不把失败吞成成功。
+ * 版本固定为当前扩展版本；sha256 可通过 QC_SHA256 环境变量补上。
+ */
+function ciWorkflowDocument(): string {
+  const version = packageVersion();
+  return [
+    '# 由 quality-center integrate --ci github 生成：固定顺序 build package → scan(onlyFixed=false) → finalize → gate',
+    'name: quality-center gate',
+    '',
+    'on:',
+    '  push:',
+    '    branches: [main]',
+    '  pull_request:',
+    '',
+    'permissions:',
+    '  contents: read',
+    '',
+    'jobs:',
+    '  quality-gate:',
+    '    runs-on: ubuntu-latest',
+    '    env:',
+    `      QC_VERSION: "${version}"`,
+    '      # 发布后把 VSIX 的 sha256 填在这里；为空时只校验版本，不校验哈希',
+    '      QC_SHA256: ""',
+    '    steps:',
+    '      - uses: actions/checkout@v4',
+    '        with:',
+    '          fetch-depth: 0',
+    '      - uses: actions/setup-java@v4',
+    '        with:',
+    '          distribution: temurin',
+    "          java-version: '17'",
+    '          cache: maven',
+    '      - uses: aquasecurity/setup-trivy@v0.2.0',
+    '        with:',
+    "          version: 'v0.58.1'",
+    '      - name: Install quality-center CLI',
+    '        run: |',
+    '          curl -fsSL -o qc.vsix "https://open-vsx.org/api/dsda56180/quality-center/${QC_VERSION}/file/dsda56180.quality-center-${QC_VERSION}.vsix"',
+    '          if [ -n "$QC_SHA256" ]; then echo "$QC_SHA256  qc.vsix" | sha256sum -c -; fi',
+    '          unzip -q qc.vsix -d qc-ext',
+    '          test -f qc-ext/extension/out/cli.js',
+    '      - name: Run production gate',
+    '        run: node qc-ext/extension/out/cli.js ci gate . --json > ci-gate.json',
+    '      - name: Upload gate evidence',
+    '        if: always()',
+    '        uses: actions/upload-artifact@v4',
+    '        with:',
+    '          name: quality-center-gate',
+    '          path: |',
+    '            .quality-center/final-report.json',
+    '            .quality-center/final-report.md',
+    '            .quality-center/report.sarif',
+    '            .quality-center/release-gate-history.jsonl',
+    '            ci-gate.json',
+    ''
+  ].join('\n');
+}
 
 const BEGIN = '<!-- quality-center:begin (generated, do not edit inside) -->';
 const END = '<!-- quality-center:end -->';
@@ -73,6 +136,7 @@ const NESTED_GITIGNORE = [
   'build-result.json',
   'final-report.json',
   'final-report.md',
+  'release-gate-history.jsonl',
   'fix-result.json',
   'fix/',
   'handoff.md',
@@ -86,6 +150,7 @@ const NESTED_GITIGNORE = [
   '# 需要提交的内容（显式放行）',
   '!upgrade-policy.json',
   '!release-policy.json',
+  '!release-gate.json',
   '!bin/',
   '!bin/**',
   '!skills/',
@@ -397,6 +462,17 @@ export function integrate(root: string, options: IntegrateOptions): IntegrateRes
     record(
       path.join(root, '.github', 'instructions', 'quality-center.instructions.md'),
       writeManaged(path.join(root, '.github', 'instructions', 'quality-center.instructions.md'), instructionsDocument(), check)
+    );
+  }
+
+  // 2.5 CI 门禁：只生成工作流，不替用户决定何时启用门禁
+  if (options.ci === 'github') {
+    record(
+      path.join(root, CI_WORKFLOW_REL),
+      writeManaged(path.join(root, CI_WORKFLOW_REL), ciWorkflowDocument(), check)
+    );
+    notes.push(
+      `CI 模板已指向 quality-center ${packageVersion()}；发布后把 VSIX sha256 填到 QC_SHA256，未填时只校验版本`
     );
   }
 

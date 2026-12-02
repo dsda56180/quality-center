@@ -76,6 +76,8 @@ export interface ScanRequest {
   mute?: string[];
   /** 同文件聚合（medium 及以下） */
   aggregate?: boolean;
+  /** 覆盖项目设置的 Trivy onlyFixed；CI 生产门禁必须显式传 false。 */
+  onlyFixed?: boolean;
   /** 内部预检（例如修复前只扫 checkstyle）不要记录运行状态/基线 */
   recordRun?: boolean;
   onProgress?: (event: AgentScanEvent) => void;
@@ -104,6 +106,7 @@ export async function scanProject(request: ScanRequest): Promise<ScanOutcome> {
     exportFiles: request.exportFiles ?? true,
     mute: request.mute,
     aggregate: request.aggregate,
+    ...(request.onlyFixed === undefined ? {} : { trivy: { onlyFixed: request.onlyFixed } }),
     onProgress: request.onProgress
   });
 
@@ -164,6 +167,8 @@ export interface BuildOutcome {
   logFile?: string;
   /** 本次实际使用的门禁（compile / package / test） */
   gate?: string;
+  /** 构建产物摘要：绑定 sha256，防止测试/扫描的不是上线产物 */
+  artifactDigest?: string;
   /** 测试是否真的执行；skipped 时不能把构建成功当作测试通过 */
   tests?: TestSummary;
   /** pom 已偏离活动计划时拒绝构建，防止手工改 pom 被“构建成功”洗白 */

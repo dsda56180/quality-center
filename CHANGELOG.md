@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.32.20
+
+- 新增 `release-gate init/validate/preflight`：默认只生成关闭态 v2 模板、不覆盖已有配置；`validate` 校验 schema/枚举/owner/approver/到期/v2 evidence；`preflight` 在 finalize 前拦截 `onlyFixed=true`、构建门阶不足、测试未执行、Trivy/DB 不新鲜、旧报告过期等问题，`--fix-settings` 才写设置
+- 新增 `quality-center ci gate`：固定顺序 **build package → scan（onlyFixed=false）→ finalize → release-gate**；PASS 退出 0，WAIVER/DENY 退出 1，stale/invalid/missing 退出 2；`integrate --ci github` 生成无 IDE 依赖的 GitHub Actions 模板
+- 豁免新增 `covers: string[]`：一条依赖风险豁免可同时覆盖 `high` 与 `jdk-blocked`；每个 check 仍独立校验计数/证据/期限，硬检查禁止覆盖；台账按覆盖项分别记 grant/revoke，旧单 check waiverId 保持兼容
+- 新增 append-only `.quality-center/release-gate-history.jsonl`：记录 decision/freshness/checkSummary/basis/evidence，按证据去重；`release-gate history --limit N --json` 可读，`status.releaseGate` 暴露历史条数
+- 结果面统一：`status --json` 增加独立 `releaseGate` 摘要；`release-gate --explain` 输出 14 项检查的修复动作/命令/责任面；MCP `quality_finalize` 坏配置返回 `status=invalid` 与 `nextAction`；面板展示失败修复动作与最近 10 次决策
+- `integrate` 生成目录忽略 `release-gate-history.jsonl`，但显式放行团队共享的 `release-gate.json`
+- 修正 CI 设计顺序：Trivy 必须先看到 package 产物，`scan → build` 会让 `cve-fresh` 误判“未基于构建产物”
+- 验证：新增 `verify:gate-ux`，覆盖 init 不覆盖、硬检查 covers 拒绝、covers 双生效+双台账、preflight 修复设置、历史去重、explain、CI 模板
+
 ## 0.32.19
 
 - 新增 `gateFacts`：在 `rules.mute`、聚合、baseline 之前计算原始计数；生产门禁 critical/high/密钥改用未过滤事实，新增硬检查 `facts`

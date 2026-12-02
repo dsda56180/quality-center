@@ -50,9 +50,15 @@ import { writeCompatEvidence } from './compatibility';
 import { probeCompanionVersions } from './compatibility';
 import { loadAuthorization } from './authorization';
 import { ensureWorkQueue, readWorkQueue, recordBatchResult, workQueueMarkdown } from './workQueue';
-import { readReleaseGateConfig } from './releaseGate';
-import { currentScanInputs, describeInputsChange, sameScanInputs } from './scanInputs';
-
+import {
+  initReleaseGate,
+  preflightReleaseGate,
+  validateReleaseGate
+} from './releaseGateSetup';
+import { evaluateReleaseGate, explainReleaseChecks } from './releaseGateReport';
+import { currentScanInputs } from './scanInputs';
+import { finalizeRun } from './finalize';
+import { runCiGate } from './ciGate';
 const HELP = `质量中心（quality-center）命令行 —— 给 AI agent 与 CI 用的无界面接口
 
 用法:
@@ -62,12 +68,24 @@ const HELP = `质量中心（quality-center）命令行 —— 给 AI agent 与 
   quality-center explain [目录] [--json] 翻译构建失败：原因/影响/建议
   quality-center prompt [目录] [--drive] 输出可复制给 AI 的执行指令（--drive 为全权推进循环）
   quality-center build [目录]            执行策略门禁构建（默认 mvn package）
+  quality-center finalize [目录] [--json] [--allow-partial] [--eligible-remaining N]
+                                         生成 final-report；不依赖 IDE，供 CI 调用
+  quality-center ci gate [目录] [--json] [--allow-waiver]
+                                         固化 scan → build → finalize → release-gate；默认只接受 PASS
   quality-center fix [目录] [--write]    应用确定性修复（默认只预览）
   quality-center tools status [--json]   查看外部工具安装状态
   quality-center tools install <id>      自动安装 mvn / gitleaks / trivy
   quality-center doctor repos [目录]     查看仓库可达性、元数据缓存新鲜度与无法自动升级的包（--json 给 CI）
-  quality-center release-gate [目录] [--json] [--require-pass]
+  quality-center release-gate [目录] [--json] [--require-pass] [--explain]
                                          查看生产准入门禁；关闭时不显示不限制；--require-pass 连 WAIVER 也判失败
+  quality-center release-gate init [目录] [--json]
+                                         生成默认关闭的 v2 配置；已存在不覆盖
+  quality-center release-gate validate [目录] [--json]
+                                         校验 release-gate.json；坏配置/硬检查豁免退出 2
+  quality-center release-gate preflight [目录] [--json] [--fix-settings]
+                                         finalize 前检查 onlyFixed/build/tests/Trivy 等矛盾；--fix-settings 才写项目设置
+  quality-center release-gate history [目录] [--json] [--limit N]
+                                         查看最近的门禁决策历史
   quality-center report [--json|--md]    复用 .quality-center/issues.json 输出结果
   quality-center upgrade plan [目录]     生成升级计划（plan.json + pom.diff），不改 pom；--reuse 复用同 hash 的计划，--replace 覆盖进行中计划，--refresh-repo 强制刷新仓库元数据，--resolver maven 用 Maven Resolver
   quality-center upgrade compat <pkg@ver> 授权前生成兼容证据（--evidence 依赖树/API/冒烟；--check 用临时 pom 跑 dependency:tree）
@@ -79,7 +97,7 @@ const HELP = `质量中心（quality-center）命令行 —— 给 AI agent 与 
   quality-center queue [目录] [--json]   查看/生成一次性授权的工作队列与下一批
   quality-center batch-result [目录] --batch <id> --status verified|failed (--evidence <文本>)
                                          批次执行完写回证据；verified 必须带证据
-  quality-center integrate [目录]        写入策略/启动器/Skill 与各编辑器适配器
+  quality-center integrate [目录]        写入策略/启动器/Skill 与各编辑器适配器；--ci github 额外生成 CI 门禁工作流
   quality-center mcp                     以 MCP(stdio) 服务端运行，供 agent 直接调用
   quality-center help | version
 
@@ -143,7 +161,7 @@ interface Args {
 function parseArgs(argv: string[]): Args {
   const flags: Record<string, string | true> = {};
   const positional: string[] = [];
-  const takesValue = new Set(['--only', '--fail-on', '--out', '--path', '--plan', '--hash', '--group', '--detail', '--top', '--log', '--mute', '--sarif', '--failure', '--scope', '--rebase', '--file', '--by', '--batch', '--status', '--evidence']);
+  const takesValue = new Set(['--only', '--fail-on', '--out', '--path', '--plan', '--hash', '--group', '--detail', '--top', '--log', '--mute', '--sarif', '--failure', '--scope', '--rebase', '--file', '--by', '--batch', '--status', '--evidence', '--limit', '--eligible-remaining', '--ci']);
   for (let i = 0; i < argv.length; i += 1) {
     const item = argv[i];
     if (item.startsWith('--')) {
@@ -847,7 +865,8 @@ function integrateCommand(args: Args): number {
   const result = integrate(root, {
     mode: args.flags['--all'] === true ? 'all' : 'auto',
     check: args.flags['--check'] === true,
-    fallback: args.flags['--fallback'] === true
+    fallback: args.flags['--fallback'] === true,
+    ...(args.flags['--ci'] === 'github' ? { ci: 'github' as const } : {})
   });
   const lines: string[] = [];
   for (const item of result.files) {
@@ -1028,7 +1047,7 @@ async function statusCommand(args: Args): Promise<number> {
     progress(`目录不存在：${root}`);
     return 2;
   }
-  const status = projectStatus(root);
+  const status = projectStatus(root, { currentInputs: await currentScanInputs(root) });
   if (args.flags['--json'] === true) {
     process.stdout.write(`${JSON.stringify(status, null, 2)}\n`);
     return 0;
@@ -1141,67 +1160,217 @@ async function authorizeCommand(args: Args): Promise<number> {
   }
 }
 
-async function releaseGateCommand(args: ReturnType<typeof parseArgs>): Promise<number> {
+async function finalizeCommand(args: ReturnType<typeof parseArgs>): Promise<number> {
   const root = targetRoot(args);
-  const config = readReleaseGateConfig(root);
-  // 文件存在但损坏/版本未知时不能静默当作“关闭”：生产门禁的 fail-open 等于没有门禁。
-  if (config.errors.length > 0) {
-    const message = `生产准入门禁配置无效：${config.errors.join('；')}`;
+  if (!fs.existsSync(root)) {
+    progress(`目录不存在：${root}`);
+    return 2;
+  }
+  const eligibleRaw = typeof args.flags['--eligible-remaining'] === 'string'
+    ? Number(args.flags['--eligible-remaining'])
+    : undefined;
+  const result = finalizeRun(root, {
+    ...(Number.isFinite(eligibleRaw) ? { eligibleRemaining: Number(eligibleRaw) } : {}),
+    allowPartial: args.flags['--allow-partial'] === true
+  });
+  if (args.flags['--json'] === true) {
+    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+  } else if (result.ok) {
+    process.stdout.write(
+      `finalize 完成：status=${result.status ?? 'unknown'}，release=${result.release?.decision ?? '未启用'}\n`
+    );
+    if (result.releaseConfigError) {
+      process.stdout.write(`生产准入配置无效：${result.releaseConfigError}\n`);
+    }
+  } else {
+    process.stdout.write(`finalize 未完成：${result.reason ?? '未知原因'}\n`);
+  }
+  return result.ok ? 0 : 1;
+}
+
+async function ciGateCommand(args: ReturnType<typeof parseArgs>): Promise<number> {
+  const sub = args.positionals[0];
+  if (sub !== 'gate') {
+    process.stdout.write('用法：quality-center ci gate [目录] [--json] [--allow-waiver]\n');
+    return 3;
+  }
+  const dirArg = args.positionals[1];
+  const root = dirArg && !dirArg.startsWith('-') ? path.resolve(dirArg) : args.root;
+  if (!fs.existsSync(root)) {
+    progress(`目录不存在：${root}`);
+    return 2;
+  }
+  const requirePass = args.flags['--allow-waiver'] !== true;
+  const result = await runCiGate(root, {
+    requirePass,
+    onProgress: (line) => log(args, line)
+  });
+  if (args.flags['--json'] === true) {
+    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+  } else {
+    for (const step of result.steps) {
+      process.stdout.write(`${step.ok ? '✓' : '✗'} ${step.step}：${step.detail}\n`);
+    }
+    process.stdout.write(`CI 门禁：${result.ok ? '通过' : '失败'}\n`);
+  }
+  return result.exitCode;
+}
+
+async function releaseGateCommand(args: ReturnType<typeof parseArgs>): Promise<number> {
+  const subcommands = new Set(['init', 'validate', 'preflight', 'history']);
+  const first = args.positionals[0];
+  const sub = first && subcommands.has(first) ? first : 'status';
+  const dirArg = sub === 'status' ? first : args.positionals[1];
+  const root = dirArg && !dirArg.startsWith('-') ? path.resolve(dirArg) : args.root;
+
+  if (sub === 'init') {
+    const result = initReleaseGate(root);
     if (args.flags['--json'] === true) {
       process.stdout.write(
-        `${JSON.stringify({ enabled: false, configured: true, invalid: true, errors: config.errors, decision: null }, null, 2)}\n`
+        `${JSON.stringify({ ...result, file: path.relative(root, result.file) || result.file }, null, 2)}\n`
       );
+    } else if (result.created) {
+      process.stdout.write(
+        `已生成 ${path.relative(root, result.file) || result.file}（schemaVersion=2，enabled=false）。\n` +
+          '门禁仍关闭：确认配置并显式启用后，finalize 才会计算生产准入。\n'
+      );
+    } else {
+      process.stdout.write(
+        `${path.relative(root, result.file) || result.file} 已存在，未覆盖；先 validate 再决定是否修改。\n`
+      );
+    }
+    return 0;
+  }
+
+  if (sub === 'validate') {
+    const result = validateReleaseGate(root);
+    if (args.flags['--json'] === true) {
+      process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    } else {
+      process.stdout.write(
+        `${result.ok ? '配置有效' : '配置无效'}：${path.relative(root, result.file) || result.file}\n`
+      );
+      for (const item of result.errors) {
+        process.stdout.write(`  ✗ [${item.code}] ${item.message}${item.fix ? `\n      修复：${item.fix}` : ''}\n`);
+      }
+      for (const item of result.warnings) {
+        process.stdout.write(`  ! [${item.code}] ${item.message}${item.fix ? `\n      建议：${item.fix}` : ''}\n`);
+      }
+    }
+    return result.ok ? 0 : 2;
+  }
+
+  if (sub === 'preflight') {
+    const result = await preflightReleaseGate(root, {
+      fixSettings: args.flags['--fix-settings'] === true
+    });
+    if (args.flags['--json'] === true) {
+      process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    } else {
+      process.stdout.write(`门禁预检：${result.ok ? '通过' : '有阻塞'}（enabled=${result.enabled}）\n`);
+      for (const item of result.blockers) {
+        process.stdout.write(`  ✗ [${item.code}] ${item.message}${item.fix ? `\n      修复：${item.fix}` : ''}\n`);
+      }
+      for (const item of result.warnings) {
+        process.stdout.write(`  ! [${item.code}] ${item.message}${item.fix ? `\n      建议：${item.fix}` : ''}\n`);
+      }
+      if (result.settingsFix?.changed) {
+        process.stdout.write(`  已写入 ${path.relative(root, result.settingsFix.file)}：\n`);
+        for (const line of result.settingsFix.diff) {
+          process.stdout.write(`    ${line}\n`);
+        }
+      }
+    }
+    return result.ok ? 0 : 2;
+  }
+
+  if (sub === 'history') {
+    // 由 T65 的门禁历史模块提供，保持 CLI 与 finalize 同一份事实。
+    const { readReleaseGateHistory } = await import('./releaseGateHistory');
+    const limit = typeof args.flags['--limit'] === 'string' ? Number(args.flags['--limit']) : 20;
+    const history = readReleaseGateHistory(root, limit);
+    if (args.flags['--json'] === true) {
+      process.stdout.write(`${JSON.stringify(history, null, 2)}\n`);
+    } else {
+      if (history.length === 0) {
+        process.stdout.write('还没有门禁决策历史；启用门禁并 finalize 后才会写入。\n');
+      } else {
+        for (const item of history) {
+          process.stdout.write(
+            `${item.at} ${item.decision} ${item.freshness} · ${item.checkSummary.pass} pass / ${item.checkSummary.fail} fail / ${item.checkSummary.waived} waived\n`
+          );
+          for (const reason of item.whyNotPass.slice(0, 3)) {
+            process.stdout.write(`  - ${reason}\n`);
+          }
+        }
+      }
+    }
+    return 0;
+  }
+
+  const evaluation = await evaluateReleaseGate(root);
+  // 文件存在但损坏/版本未知时不能静默当作“关闭”：生产门禁的 fail-open 等于没有门禁。
+  if (evaluation.invalid) {
+    const message = `生产准入门禁配置无效：${(evaluation.errors ?? []).join('；')}`;
+    if (args.flags['--json'] === true) {
+      process.stdout.write(`${JSON.stringify(evaluation, null, 2)}\n`);
     } else {
       process.stdout.write(`${message}。修复 .quality-center/release-gate.json 后再试。\n`);
     }
     return 2;
   }
-  if (!config.value.enabled) {
+  if (!evaluation.enabled) {
     if (args.flags['--json'] === true) {
-      process.stdout.write(`${JSON.stringify({ enabled: false, configured: config.exists, decision: null }, null, 2)}\n`);
+      process.stdout.write(
+        `${JSON.stringify({ enabled: false, configured: evaluation.configured, decision: null }, null, 2)}\n`
+      );
     } else {
       process.stdout.write('生产准入门禁未启用：不计算、不显示、不限制。\n');
     }
     return 0;
   }
-  const finalFile = path.join(root, '.quality-center', 'final-report.json');
-  let release: Record<string, unknown> | undefined;
-  if (fs.existsSync(finalFile)) {
-    try {
-      const payload = JSON.parse(fs.readFileSync(finalFile, 'utf8')) as Record<string, unknown>;
-      release = payload.release as Record<string, unknown> | undefined;
-    } catch {
-      release = undefined;
-    }
-  }
-  if (!release) {
-    process.stdout.write('生产准入门禁已启用，但还没有 final-report.json 的 release 结论：先完成一次 finalize。\n');
+  if (evaluation.freshness === 'missing') {
+    process.stdout.write(
+      `${evaluation.reason ?? '生产准入门禁已启用，但还没有 final-report.json 的 release 结论：先完成一次 finalize。'}\n`
+    );
     return 2;
   }
-  // 结论必须绑定到扫描时的 pom/git/工作区。只读旧报告会把“改完代码再 PASS”变成放行。
-  const basis = release.basis as { inputs?: Record<string, unknown> } | undefined;
-  const previousInputs = basis?.inputs as Parameters<typeof sameScanInputs>[0];
-  let freshness: 'current' | 'stale' = 'current';
-  let staleReason = '';
-  if (!previousInputs) {
-    freshness = 'stale';
-    staleReason = 'release 没有登记扫描输入，无法证明报告对应当前代码';
-  } else {
-    const nowInputs = await currentScanInputs(root);
-    if (!sameScanInputs(previousInputs, nowInputs)) {
-      freshness = 'stale';
-      staleReason = describeInputsChange(previousInputs, nowInputs);
+  const decision = String(evaluation.decision ?? 'DENY');
+  const why = evaluation.whyNotPass ?? [];
+  if (args.flags['--explain'] === true) {
+    const checks = explainReleaseChecks(evaluation.checks ?? [], root);
+    if (args.flags['--json'] === true) {
+      process.stdout.write(
+        `${JSON.stringify({ enabled: true, decision, freshness: evaluation.freshness, ...(evaluation.staleReason ? { staleReason: evaluation.staleReason } : {}), checks }, null, 2)}\n`
+      );
+    } else {
+      process.stdout.write(`生产准入：${evaluation.freshness === 'stale' ? 'STALE' : decision}\n`);
+      for (const check of checks) {
+        process.stdout.write(`  [${check.status}] ${check.id} · ${check.label}\n`);
+        if (check.status !== 'pass') {
+          process.stdout.write(`    ${check.detail}\n    下一步：${check.remedy.action}\n`);
+          if (check.remedy.command) {
+            process.stdout.write(`    命令：${check.remedy.command}\n`);
+          }
+        }
+      }
+      if (evaluation.staleReason) {
+        process.stdout.write(`  报告过期：${evaluation.staleReason}；重新 finalize 后再看解释。\n`);
+      }
     }
+    return evaluation.freshness === 'stale' || decision === 'DENY'
+      ? evaluation.freshness === 'stale'
+        ? 2
+        : 1
+      : 0;
   }
-  const decision = String(release.decision ?? 'DENY');
-  const why = Array.isArray(release.whyNotPass) ? release.whyNotPass.map(String) : [];
   if (args.flags['--json'] === true) {
     process.stdout.write(
-      `${JSON.stringify({ enabled: true, decision, freshness, ...(staleReason ? { staleReason } : {}), whyNotPass: why }, null, 2)}\n`
+      `${JSON.stringify({ enabled: true, decision, freshness: evaluation.freshness, ...(evaluation.staleReason ? { staleReason: evaluation.staleReason } : {}), whyNotPass: why, checks: evaluation.checks ?? [] }, null, 2)}\n`
     );
   } else {
-    if (freshness === 'stale') {
-      process.stdout.write(`生产准入：STALE（${staleReason}）\n`);
+    if (evaluation.freshness === 'stale') {
+      process.stdout.write(`生产准入：STALE（${evaluation.staleReason}）\n`);
       process.stdout.write('  这份 final-report.json 已过期，不能作为当前代码的生产准入结论；请重新 finalize。\n');
     } else {
       process.stdout.write(`生产准入：${decision}\n`);
@@ -1210,7 +1379,7 @@ async function releaseGateCommand(args: ReturnType<typeof parseArgs>): Promise<n
       }
     }
   }
-  if (freshness === 'stale') {
+  if (evaluation.freshness === 'stale') {
     return 2;
   }
   if (decision === 'DENY') {
@@ -1236,6 +1405,10 @@ async function dispatch(args: ReturnType<typeof parseArgs>): Promise<number> {
       return promptCommand(args);
     case 'build':
       return buildCommand(args);
+    case 'finalize':
+      return finalizeCommand(args);
+    case 'ci':
+      return ciGateCommand(args);
     case 'fix':
       return fixCommand(args);
     case 'tools':

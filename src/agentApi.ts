@@ -47,7 +47,7 @@ export interface AgentScanOptions {
   enabled?: Partial<Record<IssueSource, boolean>>;
   checkstyle?: { config?: string; mvn?: string };
   gitleaks?: { path?: string };
-  trivy?: TrivyOptions;
+  trivy?: Partial<TrivyOptions>;
   /** 中间报告目录，缺省 <root>/.quality-center/scans */
   outDir?: string;
   /** 是否写 .quality-center/issues.json 与 report.md，默认 true */

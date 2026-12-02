@@ -177,6 +177,7 @@ export interface Snapshot {
       whyNotPass: string[];
       waived: {
         check: string;
+        covers?: string[];
         reasonCode: string;
         control: string;
         owner: string;
@@ -203,6 +204,12 @@ export interface Snapshot {
       }[];
       schemaVersion?: '1' | '2';
     };
+    releaseHistory?: {
+      at: string;
+      decision: 'PASS' | 'WAIVER' | 'DENY';
+      checkSummary: { pass: number; fail: number; waived: number; total: number };
+    }[];
+    releaseRemedies?: { id: string; action: string; command: string; owner: string }[];
     ruleFamilies?: {
       id: string;
       label: string;
@@ -2197,7 +2204,8 @@ export function getHtml(nonce: string): string {
           : f.release.waived.length
             ? '已生效豁免 ' + f.release.waived.length + ' 项；' +
               f.release.waived.map(function (item) {
-                return item.check + '（' + item.reasonCode + '，' + item.approvedBy + ' 批准，' + item.expiresAt + ' 到期）';
+                return item.check + (item.covers && item.covers.length ? '（覆盖 ' + item.covers.join('、') + '）' : '') +
+                  '（' + item.reasonCode + '，' + item.approvedBy + ' 批准，' + item.expiresAt + ' 到期）';
               }).join('；')
             : '所有生产准入检查通过。';
         var shortHash = function (hash) {
@@ -2221,6 +2229,15 @@ export function getHtml(nonce: string): string {
         var legacyHint = f.release.schemaVersion === '1'
           ? '旧配置 v1：豁免不强制绑定证据；建议升级到 v2 后再签字。'
           : '';
+        var historyRows = (f.releaseHistory || []).slice(0, 10).map(function (item) {
+          return '<div class="wz-result-why">· ' + esc(item.at) + ' · ' + esc(item.decision) +
+            ' · ' + item.checkSummary.pass + ' pass / ' + item.checkSummary.fail + ' fail / ' +
+            item.checkSummary.waived + ' waived</div>';
+        }).join('');
+        var remedyRows = (f.releaseRemedies || []).slice(0, 5).map(function (item) {
+          return '<div class="wz-result-why">· ' + esc(item.id) + '：' + esc(item.action) +
+            ' · ' + esc(item.owner) + ' · ' + esc(item.command) + '</div>';
+        }).join('');
         releaseHtml = '<div class="wz-result-row"><div class="wz-result-row-head">' +
           '<strong>生产准入 · ' + releaseLabel + '</strong><span class="wz-result-tag">release-gate</span></div>' +
           '<div class="wz-result-why">' + esc(releaseWhy) + '</div>' +
@@ -2231,6 +2248,8 @@ export function getHtml(nonce: string): string {
           (legacyHint ? '<div class="wz-result-more">' + esc(legacyHint) + '</div>' : '') +
           '<details class="wz-result-more"><summary>逐项检查（' + f.release.checks.length + ' 项）</summary>' +
           checkRows + (waiverStateRows ? '<div class="wz-result-why">豁免状态：</div>' + waiverStateRows : '') +
+          (remedyRows ? '<div class="wz-result-why">修复动作：</div>' + remedyRows : '') +
+          (historyRows ? '<div class="wz-result-why">最近决策：</div>' + historyRows : '') +
           '</details>' +
           '<button class="wz-result-btn wz-result-inline" data-wz="openReleaseGate">编辑豁免</button>' +
           '</div>';

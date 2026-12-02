@@ -133,19 +133,20 @@ T47 用 Maven Resolver 替换 `curl`，支持认证仓库/镜像/离线缓存；
 
 状态：**done**（T58–T60）；`verify:release-gate` 全过，`verify:upgrade` 217 通过，`verify:release-pass` 20 通过。
 
-### 第 7 波：体验与流程自动化（planned）
+### 第 7 波：体验与流程自动化（done）
 
 设计见 `docs/OPTIMIZATION-PLAN.md` §16.21.10。原则：不改门禁判定语义、不把硬检查降级、不新增 MCP 写开关、不自动改业务代码。
 
 | 任务 | 目标 | 优先级 | 依赖 | 验收 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| T62 | `release-gate init/validate/preflight`：v2 模板、JSON Schema 校验、finalize 前检查 `onlyFixed=true`/buildGate/tests/Trivy/过期报告；显式 `--fix-settings` 才写设置 | P0 | T60 | PASS 夹具 preflight 0 阻塞；普通项目 `onlyFixed=true` 返回带修复命令的阻塞；`init` 不自动开启；坏 JSON 退出 2 | planned |
-| T63 | `quality-center ci gate`：无 IDE 的 CI 顺序 `scan --all` → `build package` → `finalize` → `release-gate --require-pass`；Open VSX 下载固定版本 VSIX，解包运行 CLI；生成 GitHub Actions 模板 | P0 | T62 | 无 VS Code runner 跑通 SMS `DENY` 1 与 PASS 夹具 0；上传 final-report/SARIF；版本与 sha256 锁定；不自动修源码 | planned |
-| T64 | 豁免 `covers` 与结构化编辑：一条依赖风险豁免覆盖 `high` + `jdk-blocked`；逐 check 校验计数/证据/期限；硬检查禁止覆盖 | P1 | T62 | 一条豁免覆盖两项；少计数/证据仍 DENY；硬检查出现在 covers 直接拒绝；撤销两项各写 ledger | planned |
-| T65 | 门禁历史 `release-gate-history.jsonl`：append-only、按 basis 去重、`history --json` 与面板趋势；`STALE` 不计入 PASS 序列 | P1 | T63 | 重复 finalize 不重复写；DENY→PASS 可追溯；面板显示最近 10 次 | planned |
-| T66 | 结果面统一：`status --json` 独立 `releaseGate` 摘要、`release-gate --explain` 修复映射、MCP `quality_finalize` 返回 `invalid` 与 `nextAction`，不误报 PASS | P1 | T63 | 坏配置在 CLI/status/MCP/面板均为 invalid 且无 PASS；每个失败 check 有可执行命令 | planned |
+| T62 | `release-gate init/validate/preflight`：v2 模板、严格结构校验、finalize 前检查 `onlyFixed=true`/buildGate/tests/Trivy/过期报告；显式 `--fix-settings` 才写设置 | P0 | T60 | PASS 夹具 preflight 0 阻塞；普通项目 `onlyFixed=true` 返回带修复命令的阻塞；`init` 不自动开启；坏 JSON 退出 2 | done |
+| T63 | `quality-center ci gate`：无 IDE 的 CI 顺序 **`build package` → `scan --all`（onlyFixed=false）→ `finalize` → `release-gate --require-pass`**；Open VSX 下载固定版本 VSIX，解包运行 CLI；生成 GitHub Actions 模板 | P0 | T62 | PASS 夹具 `PASS/current` 退出 0；上传 final-report/SARIF；版本固定、发布后可填 sha256；不自动修源码 | done |
+| T64 | 豁免 `covers` 与结构化校验：一条依赖风险豁免覆盖 `high` + `jdk-blocked`；逐 check 校验计数/证据/期限；硬检查禁止覆盖；台账按覆盖项分别记 grant/revoke | P1 | T62 | 一条豁免覆盖两项；少计数/证据仍 DENY；硬检查出现在 covers 直接拒绝；撤销两项各写 ledger | done（核心） |
+| T65 | 门禁历史 `release-gate-history.jsonl`：append-only、按证据去重、`history --json` 与面板趋势；`STALE` 不计入 PASS 序列 | P1 | T63 | 重复 finalize 不重复写；DENY→PASS 可追溯；面板显示最近 10 次 | done |
+| T66 | 结果面统一：`status --json` 独立 `releaseGate` 摘要、`release-gate --explain` 修复映射、MCP `quality_finalize` 返回 `invalid` 与 `nextAction`，不误报 PASS | P1 | T63 | 坏配置在 CLI/status/MCP/面板均为 invalid 且无 PASS；每个失败 check 有可执行命令 | done |
+| T67 | 面板结构化豁免编辑器：check 多选、reasonCode/control 下拉、owner/approver、expiry、证据预览、写前 diff | P2 | T64 | 不手写 JSON 即可生成合法 covers；非法组合在提交前被表单拦截 | planned |
 
-建议顺序：**T62 → T63 → T66 → T64 → T65**。两项 P0 完成前，不对外宣称“生产门禁可一键接入 CI”。
+建议顺序：**T62 → T63 → T66 → T64 → T65**。两项 P0 已落地，CI 模板可生成；T64 的 `covers` 已交付，面板结构化表单拆为 T67。
 
 
 

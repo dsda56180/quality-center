@@ -306,3 +306,18 @@ POI 处置：按推荐永久排除该跨线，`pom.xml` 的 `poi.version` 从 5.
 | 开启态 PASS | `fixtures/release-pass`：14 项全 pass，`PASS / freshness=current`，退出 0；`verify:release-pass` 20 通过 |
 | 开启态 STALE | 旧 PASS 报告在 HEAD 变化后返回 `freshness=stale`、退出 2；重新 finalize 后恢复 `current` |
 | 目标结论 | “可开关生产准入门禁”已达成；剩余为体验/流程自动化项（T62–T66），不是判定正确性缺口 |
+
+## 0.32.20 门禁体验自动化验证（2026-12-02）
+
+对象：`0.32.20`（T62–T66）。所有命令在 `D:\Idea_workspace\quality-center` 本地 Windows 执行。
+
+| 验证项 | 命令 | 结果 |
+| --- | --- | --- |
+| 全量回归 | `npm run verify:all` | 全绿；`verify:upgrade` 217、`verify:release-pass` 20、`verify:gate-ux` 全过 |
+| 预检 | `node out/cli.js release-gate preflight fixtures/release-pass --json` | `ok=true`、0 blocker、0 warning |
+| CI 一体化 | `node out/cli.js ci gate fixtures/release-pass --json` | build → scan → finalize → gate 全部 ok，`exitCode=0`、`decision=PASS`、`freshness=current` |
+| 状态面 | `node out/cli.js status fixtures/release-pass --json` | `releaseGate.lastDecision=PASS`、`freshness=current`、`historyCount=4` |
+| 历史 | `node out/cli.js release-gate history fixtures/release-pass --limit 3 --json` | 最近 3 条均为 PASS/current，14 项检查全 pass |
+| 修复指引 | `node out/cli.js release-gate fixtures/release-pass --json --explain` | 14 项均输出 `action/command/owner`；PASS 时也保留可执行修复动作 |
+
+关键修正：CI 初版设计为 `scan → build → finalize`，实测在 PASS 夹具上得到 `DENY`，原因 `cve-fresh: Trivy 未基于构建产物`。改为 `build package → scan（onlyFixed=false）→ finalize → gate` 后得到 `PASS/current`。该顺序已同步到代码、CLI 帮助、文档与 GitHub Actions 模板。

@@ -33,6 +33,7 @@ import {
 import { digestScan } from './scanDigest';
 import { scanFreshness } from './scanFreshness';
 import { projectStatus } from './status';
+import { currentScanInputs } from './scanInputs';
 import { defaultPolicyDocument } from './upgradePolicy';
 import { buildNextAction } from './nextAction';
 import { buildAgentFacts, buildAgentPrompt, type AgentScope } from './agentPrompt';
@@ -619,7 +620,7 @@ async function callTool(name: string, params: Record<string, unknown>): Promise<
       if (!fs.existsSync(root)) {
         return asText({ error: `目录不存在：${root}` }, true);
       }
-      return asText(projectStatus(root));
+      return asText(projectStatus(root, { currentInputs: await currentScanInputs(root) }));
     }
     case 'quality_agent_brief': {
       if (!fs.existsSync(root)) {
@@ -1373,7 +1374,24 @@ async function callTool(name: string, params: Record<string, unknown>): Promise<
           typeof params.eligibleRemaining === 'number' ? Number(params.eligibleRemaining) : undefined,
         allowPartial: params.allowPartial === true
       });
-      return asText(result, !result.ok);
+      const releaseGate = result.releaseConfigError
+        ? {
+            status: 'invalid',
+            errors: [result.releaseConfigError],
+            nextAction:
+              '修复 .quality-center/release-gate.json，再 quality_finalize；当前不能把本轮收尾当成生产准入通过'
+          }
+        : result.release
+          ? {
+              status: result.release.decision.toLowerCase(),
+              freshness: 'current',
+              nextAction:
+                result.release.decision === 'PASS'
+                  ? '生产准入通过；仍需在最后一次提交后重新 finalize，才能用于发布'
+                  : '查看 final-report.json 的 whyNotPass；逐项修复或登记 v2 豁免后重新 finalize'
+            }
+          : { status: 'disabled' };
+      return asText({ ...result, releaseGate }, !result.ok);
     }
     default:
       return asText({ error: `未知工具：${name}` }, true);

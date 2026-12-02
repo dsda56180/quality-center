@@ -2,7 +2,7 @@
   "name": "quality-center",
   "displayName": "Quality Center 质量中心",
   "description": "聚合代码质量、密钥泄露、依赖漏洞(CVE)、字节码静态缺陷与配置安全的统一面板，支持一键导出给 AI 修复",
-  "version": "0.32.19",
+  "version": "0.32.20",
   "publisher": "dsda56180",
   "license": "MIT",
   "engines": {
@@ -330,8 +330,9 @@
     "verify:freshness": "node scripts/check-scan-freshness.cjs",
     "verify:authorization": "node scripts/check-authorization.cjs",
     "verify:release-gate": "node scripts/check-release-gate.cjs",
+    "verify:gate-ux": "node scripts/check-gate-ux.cjs",
     "verify:release-pass": "node scripts/verify-release-pass.cjs",
-    "verify:all": "npm run compile && npm run verify:panel && npm run verify:duplicates && npm run verify:scope && npm run verify:runstate && npm run verify:report && npm run verify:families && npm run verify:projects && npm run verify:freshness && npm run verify:upgrade && npm run verify:e2e && npm run verify:authorization && npm run verify:release-gate && npm run verify:release-pass && npm run verify:prompt",
+    "verify:all": "npm run compile && npm run verify:panel && npm run verify:duplicates && npm run verify:scope && npm run verify:runstate && npm run verify:report && npm run verify:families && npm run verify:projects && npm run verify:freshness && npm run verify:upgrade && npm run verify:e2e && npm run verify:authorization && npm run verify:release-gate && npm run verify:gate-ux && npm run verify:release-pass && npm run verify:prompt",
     "pack": "node scripts/pack.mjs",
     "deploy": "node scripts/deploy.mjs",
     "verify:e2e": "node scripts/verify-e2e.mjs"

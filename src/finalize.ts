@@ -27,6 +27,7 @@ import {
   loadAuthorization
 } from './authorization';
 import { readReleasePolicy, type ReleasePolicy } from './releasePolicy';
+import { appendReleaseGateHistory } from './releaseGateHistory';
 import {
   computeRelease,
   readReleaseGateConfig,
@@ -1337,6 +1338,12 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
       syncReleaseWaiverLedger(root, releaseGateConfig.value.waivers, release.waiverStates ?? []);
     } catch {
       // 审计写入失败不应把 PASS 变 DENY；报告仍会展示本次 waiverStates。
+    }
+    // 历史只追加、不覆盖；失败不影响门禁结论，下一次 finalize 仍会尝试写入。
+    try {
+      appendReleaseGateHistory(root, release);
+    } catch {
+      // 历史是观测能力，不是放行证据。
     }
   }
 

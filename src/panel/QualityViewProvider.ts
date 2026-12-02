@@ -62,6 +62,8 @@ import {
   requiredPluginVersion
 } from '../recipes';
 import { getHtml, Snapshot, SnapshotIssue } from './html';
+import { readReleaseGateHistory } from '../releaseGateHistory';
+import { explainReleaseChecks } from '../releaseGateReport';
 
 interface RuleRecipe {
   recipe: string;
@@ -263,6 +265,21 @@ function readFinalSummary(
     const build = (raw.build as Record<string, any> | undefined) ?? {};
     const tests = build.tests as { state?: string } | string | undefined;
     const planId = plan.planId ? String(plan.planId) : undefined;
+    const releaseHistory = readReleaseGateHistory(root, 10).map((item) => ({
+      at: item.at,
+      decision: item.decision,
+      checkSummary: item.checkSummary
+    }));
+    const releaseRemedies = raw.release && Array.isArray(raw.release.checks)
+      ? explainReleaseChecks(raw.release.checks, root)
+          .filter((item) => item.status === 'fail')
+          .map((item) => ({
+            id: item.id,
+            action: item.remedy.action,
+            command: item.remedy.command ?? '',
+            owner: item.remedy.owner
+          }))
+      : undefined;
     // 报告里已经算好的剩余项优先；老报告没有 remaining 时再回读计划文件
     const remainingRaw = (raw.remaining as Record<string, any> | undefined) ?? {};
     let planSkipped: NonNullable<Snapshot['final']>['planSkipped'] = Array.isArray(remainingRaw.policyDenied)
@@ -432,6 +449,9 @@ function readFinalSummary(
             waived: Array.isArray(raw.release.waived)
               ? raw.release.waived.map((item: Record<string, any>) => ({
                   check: String(item.check ?? ''),
+                  covers: Array.isArray(item.covers)
+                    ? item.covers.map((cover: unknown) => String(cover))
+                    : undefined,
                   reasonCode: String(item.reasonCode ?? ''),
                   control: String(item.control ?? ''),
                   owner: String(item.owner ?? ''),
@@ -481,6 +501,8 @@ function readFinalSummary(
         : undefined,
       buildOk: build.ok === undefined ? undefined : build.ok === true,
       tests: typeof tests === 'string' ? tests : tests?.state,
+      releaseHistory,
+      releaseRemedies,
       reportFile: raw.reportFile ? String(raw.reportFile) : '.quality-center/final-report.json',
       bySource:
         delta.bySource && typeof delta.bySource === 'object'

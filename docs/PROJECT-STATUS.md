@@ -1,8 +1,8 @@
 # Quality Center 项目现状归档
 
 > 快照日期：2026-12-02
-> 插件版本：0.32.19
-> 主分支代码基线：见 `git log`（0.32.19 + T58–T60；第 1–6 波及门禁事实硬化已收口）
+> 插件版本：0.32.20
+> 主分支代码基线：见 `git log`（0.32.20 + T62–T66；第 1–6 波与门禁事实硬化已收口）
 > 用途：本文件是“系统当前状况”的唯一归档入口；**唯一设计方案文档是 `docs/OPTIMIZATION-PLAN.md`**（本文件只记录现状，不复述设计）；**合并任务清单是 `docs/TASK-LIST.md`**。后续每次优化、发版、验证结论变化，都在文末“变更记录”追加条目，不覆盖历史快照。
 
 ## 1. 结论摘要
@@ -29,17 +29,18 @@
 - 0.29.0–0.31.1 已关闭上述三个缺口（完成契约、P0 风险门禁、三级就绪度），并落地规则族/构建检查点/续跑/测试与风险到期；0.31.0 把计划过期与扫描过期拆开；0.31.1 再把规则族决定、可执行项账本、授权范围覆盖与发布策略落盘。
 - 0.31.2–0.31.4 把批次 5 收口：T19 运行续跑守门（未 finalize 不显示完成、空闲复用 runId/基线）、T20 发布策略全字段生效、T21 账本/计数/范围覆盖同源、T22 规则族未知 ID 拒绝落盘、T23 全量扫描的 compile/Trivy 新鲜度标记。
 - 0.32.0 把批次 4 收口：计划 `counts {total,eligible,blocked}` 与进度分母同源、`stale/drift` 差异摘要、`upgrade plan --rebase`、`active/superseded` 计划生命周期、扫描复用原因可见。
+- **T62–T66 体验与流程自动化（2026-12-02）**：新增 `release-gate init/validate/preflight`、`ci gate`、豁免 `covers`、门禁历史与结果面统一。CI 顺序实测修正为 **build package → scan（onlyFixed=false）→ finalize → gate**；PASS 夹具 `ci gate` 退出 0、`preflight` 0 阻塞。`verify:all` 全绿（`verify:upgrade` 217、`verify:release-pass` 20、`verify:gate-ux` 新增断言）。T64 的 `covers` 与严格校验已完成；面板仍打开 JSON 编辑，结构化表单拆为 T67。
 - **证据闭环（T58–T60 已完成）**：`gateFacts` 使用未静音/未基线化原始计数；`release.basis` 与 `release-gate` 时效复核阻止旧 PASS；CVE 证据绑定构建产物、全量 Trivy 与 7 天内漏洞库；构建产物记录 jar sha256；损坏配置 fail-closed。生产准入结构层已收口，后续只做体验与流程自动化：T62 配置预检、T63 CI 一体化、T64 豁免 covers、T65 门禁历史、T66 结果面统一（见 §16.21.10）。
 
 ## 2. 插件侧现状
 
 | 项目 | 当前值 | 证据 |
 | --- | --- | --- |
-| 版本 | `0.32.19` | `package.json` |
+| 版本 | `0.32.20` | `package.json` |
 | 主分支 | `main` | `git branch --show-current` |
-| 代码最新提交 | `434ca25`（T60 文档口径校正）；T58–T60 代码 `b13087d` | `git log` |
+| 代码最新提交 | `2ea1271`（AOCI 文档认知）+ 本轮 T62–T66 收口提交 | `git log` |
 | 远端 | `https://github.com/dsda56180/quality-center.git` | `git remote -v` |
-| 验证 | `npm run verify:all` 全绿；`verify:upgrade` 217 通过 0 失败；`verify:release-pass` 20 通过 0 失败 | 2026-12-02 收尾记录 |
+| 验证 | `npm run verify:all` 全绿；`verify:upgrade` 217、`verify:release-pass` 20、`verify:gate-ux` 全过 | 2026-12-02 收尾记录 |
 | 本机安装 | 待复核（上一轮记录为 `0.31.1`） | 安装日志 |
 | 发版产物 | `v0.32.19` GitHub Release + VSIX（16,891,026 bytes、sha256 `8f685328…`）；Open VSX 0.32.19 已上线 | GitHub Releases / Open VSX |
 
@@ -359,5 +360,6 @@ SpotBugs 结构：
 | 2026-12-02 | `v0.32.18` 发版 / `358ec33` | 打 tag 并创建 GitHub Release；`Publish Extension` 工作流成功，VSIX 附回 Release，Open VSX latest 更新到 0.32.18 | 资产 16,940,973 bytes、sha256 `7ca2d262…`；Release 与 Open VSX 均已核对 |
 | 2026-12-02 | `0.32.19` / T58–T60 | `gateFacts` + `facts` 硬检查；`release.basis` + CLI STALE/退出 2；`cve-fresh` 全量产物 + onlyFixed=false + DB 7 天；jar sha256/artifactDigest；配置 fail-closed；台账撤销元数据；打包排除 AOCI | `verify:upgrade` 217、`verify:release-pass` 20、`verify:release-gate` 全过 |
 | 2026-12-02 | `v0.32.19` 发版 / `b13087d` | GitHub Release 与 Open VSX 0.32.19 上线；`Publish Extension` 成功 | 资产 16,891,026 bytes、sha256 `8f685328…`；Open VSX timestamp `2026-12-02T02:22:42Z` |
+| 2026-12-02 | T62–T66 落地 / `0.32.20` | `release-gate init/validate/preflight`；`ci gate` build→scan→finalize→gate；豁免 `covers`；门禁历史；status/MCP/explain/面板结果面统一 | `verify:all` 全绿；PASS 夹具 `ci gate` 退出 0、preflight 0 阻塞；T64 面板表单转 T67 |
 | 2026-12-02 | T62–T66 规划 | 登记配置生命周期、CI 一体化、豁免 covers、门禁历史、结果面统一 | 设计见 `docs/OPTIMIZATION-PLAN.md` §16.21.10；任务状态 planned |
 

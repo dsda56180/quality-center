@@ -10,6 +10,9 @@ import { toolsStatusPayload } from './agentOps';
 import { checkUpgradePlan, hashText, readUpgradePlan } from './upgradePlanFile';
 import { readDigest } from './scanDigest';
 import { readRunState, runSnapshot } from './runState';
+import { readReleaseGateConfig } from './releaseGate';
+import { readReleaseGateHistory } from './releaseGateHistory';
+import { sameScanInputs, type ScanInputs } from './scanInputs';
 
 export interface ProjectStatus {
   tools: { id: string; found: boolean; path: string; installable: boolean }[];
@@ -23,10 +26,25 @@ export interface ProjectStatus {
     whyNotPass: string[];
     waived: number;
   };
+  /** 门禁自身的状态摘要：即使没有 final-report 或配置无效也能读到，不伪造 PASS。 */
+  releaseGate?: {
+    enabled: boolean;
+    configured: boolean;
+    invalid: boolean;
+    errors: string[];
+    lastDecision?: 'PASS' | 'WAIVER' | 'DENY';
+    finalizedAt?: string;
+    ageSeconds?: number;
+    freshness?: 'current' | 'stale' | 'unknown';
+    historyCount: number;
+  };
   nextStep: string;
 }
 
-export function projectStatus(root: string): ProjectStatus {
+export function projectStatus(
+  root: string,
+  options: { currentInputs?: ScanInputs } = {}
+): ProjectStatus {
   const tools = toolsStatusPayload().tools.map((tool) => ({
     id: tool.id,
     found: tool.found,
@@ -131,10 +149,23 @@ export function projectStatus(root: string): ProjectStatus {
 
 
   let release: ProjectStatus['release'];
+  let releaseGate: ProjectStatus['releaseGate'];
+  const gateConfig = readReleaseGateConfig(root);
+  const history = readReleaseGateHistory(root, 10);
+  if (gateConfig.errors.length > 0 || gateConfig.value.enabled) {
+    releaseGate = {
+      enabled: gateConfig.value.enabled,
+      configured: gateConfig.exists,
+      invalid: gateConfig.errors.length > 0,
+      errors: gateConfig.errors,
+      historyCount: history.length
+    };
+  }
   const finalFile = path.join(root, '.quality-center', 'final-report.json');
   if (fs.existsSync(finalFile)) {
     try {
       const finalReport = JSON.parse(fs.readFileSync(finalFile, 'utf8')) as Record<string, unknown>;
+      const verifiedAt = typeof finalReport.verifiedAt === 'string' ? finalReport.verifiedAt : '';
       const raw = finalReport.release as Record<string, unknown> | undefined;
       if (raw && typeof raw === 'object') {
         release = {
@@ -145,6 +176,31 @@ export function projectStatus(root: string): ProjectStatus {
             : [],
           waived: Array.isArray(raw.waived) ? raw.waived.length : 0
         };
+        if (releaseGate) {
+          const basis = raw.basis as { inputs?: ScanInputs; finalizedAt?: string } | undefined;
+          releaseGate.lastDecision = release.decision;
+          if (basis?.finalizedAt) {
+            releaseGate.finalizedAt = basis.finalizedAt;
+            const age = Date.parse(basis.finalizedAt);
+            if (Number.isFinite(age)) {
+              releaseGate.ageSeconds = Math.max(0, Math.round((Date.now() - age) / 1000));
+            }
+          }
+          releaseGate.freshness = 'unknown';
+          if (basis?.inputs) {
+            const currentInputs = options.currentInputs ?? readCurrentInputs(root);
+            releaseGate.freshness = currentInputs && sameScanInputs(basis.inputs, currentInputs)
+              ? 'current'
+              : 'stale';
+          }
+        }
+      }
+      // 报告损坏时不把 releaseGate 当成 PASS；保持 invalid/unknown 更安全。
+      if (verifiedAt && releaseGate && !releaseGate.finalizedAt) {
+        const age = Date.parse(verifiedAt);
+        if (Number.isFinite(age)) {
+          releaseGate.ageSeconds = Math.max(0, Math.round((Date.now() - age) / 1000));
+        }
       }
     } catch {
       // final-report.json 损坏时不让 status 失败；发布结论宁可缺失，也不伪造。
@@ -158,6 +214,18 @@ export function projectStatus(root: string): ProjectStatus {
     run,
     pom: { file: 'pom.xml', hash: pomHash },
     ...(release ? { release } : {}),
+    ...(releaseGate ? { releaseGate } : {}),
     nextStep
   };
+}
+
+function readCurrentInputs(root: string): ScanInputs | undefined {
+  try {
+    const raw = JSON.parse(
+      fs.readFileSync(path.join(root, '.quality-center', 'issues.json'), 'utf8')
+    ) as { inputs?: ScanInputs };
+    return raw.inputs;
+  } catch {
+    return undefined;
+  }
 }

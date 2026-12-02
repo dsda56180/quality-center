@@ -42,6 +42,8 @@ export interface ReleaseEvidence {
 
 export interface ReleaseWaiver {
   check: string;
+  /** 同一风险可覆盖的重叠检查（如 high + jdk-blocked）；硬检查永远不会被覆盖。 */
+  covers?: string[];
   maxCount: number;
   reasonCode: string;
   control: string;
@@ -179,8 +181,19 @@ function sanitizeWaiver(raw: unknown): ReleaseWaiver | undefined {
   if (!check) {
     return undefined;
   }
+  const covers = Array.isArray(item.covers)
+    ? Array.from(
+        new Set(
+          item.covers
+            .filter((value): value is string => typeof value === 'string')
+            .map((value) => value.trim().slice(0, 64))
+            .filter((value) => Boolean(value) && value !== check)
+        )
+      )
+    : [];
   return {
     check,
+    ...(covers.length > 0 ? { covers } : {}),
     maxCount: count(item.maxCount),
     reasonCode: text(item.reasonCode, 64),
     control: text(item.control, 64),
@@ -267,6 +280,7 @@ function waiverId(waiver: ReleaseWaiver): string {
     .update(
       JSON.stringify({
         check: waiver.check,
+        ...(waiver.covers && waiver.covers.length > 0 ? { covers: waiver.covers } : {}),
         maxCount: waiver.maxCount,
         reasonCode: waiver.reasonCode,
         control: waiver.control,
@@ -276,6 +290,26 @@ function waiverId(waiver: ReleaseWaiver): string {
         evidence: waiver.evidence ?? null
       })
     )
+    .digest('hex');
+}
+
+/** 主 check + covers，去重并保持主 check 在第一位。 */
+export function releaseWaiverChecks(waiver: ReleaseWaiver): string[] {
+  const covers = Array.isArray(waiver.covers) ? waiver.covers : [];
+  return Array.from(new Set([waiver.check, ...covers].filter(Boolean)));
+}
+
+/**
+ * 单 check 的历史 ID 保持不变；covers 的附加 check 用派生 ID，
+ * 这样已有台账不会因为升级 covers 而全部重写 granted/revoked。
+ */
+export function releaseWaiverStateId(waiver: ReleaseWaiver, check: string): string {
+  if (check === waiver.check) {
+    return waiverId(waiver);
+  }
+  return crypto
+    .createHash('sha256')
+    .update(`${waiverId(waiver)}|cover|${check}`)
     .digest('hex');
 }
 
@@ -340,11 +374,13 @@ export function computeRelease(input: ReleaseGateInput, now: Date = new Date()):
   const checks: ReleaseCheck[] = [];
   const whyNotPass: string[] = [];
   const waived: AppliedReleaseWaiver[] = [];
-  const waiverStates: ReleaseWaiverState[] = input.waivers.map((waiver) => ({
-    id: waiverId(waiver),
-    check: waiver.check,
-    status: 'unused'
-  }));
+  const waiverStates: ReleaseWaiverState[] = input.waivers.flatMap((waiver) =>
+    releaseWaiverChecks(waiver).map((check) => ({
+      id: releaseWaiverStateId(waiver, check),
+      check,
+      status: 'unused' as const
+    }))
+  );
 
   const add = (check: Omit<ReleaseCheck, 'status'> & { pass: boolean }): void => {
     const { pass, ...rest } = check;
@@ -445,7 +481,7 @@ export function computeRelease(input: ReleaseGateInput, now: Date = new Date()):
       checks.push({ id, label, status: 'pass', actual, limit: 0, detail, waivable: true });
       return;
     }
-    const matching = input.waivers.filter((waiver) => waiver.check === id);
+    const matching = input.waivers.filter((waiver) => releaseWaiverChecks(waiver).includes(id));
     if (matching.length === 0) {
       checks.push({ id, label, status: 'fail', actual, limit: 0, detail, waivable: true });
       whyNotPass.push(`${label}：${detail}；没有找到对应豁免`);
@@ -453,6 +489,7 @@ export function computeRelease(input: ReleaseGateInput, now: Date = new Date()):
     }
     const checked = matching.map((waiver) => ({
       waiver,
+      stateId: releaseWaiverStateId(waiver, id),
       reason: waiverInvalidReason(
         waiver,
         actual,
@@ -464,7 +501,7 @@ export function computeRelease(input: ReleaseGateInput, now: Date = new Date()):
     const invalid = checked.find((item) => item.reason !== undefined);
     if (invalid) {
       for (const item of checked) {
-        const state = waiverStates.find((stateItem) => stateItem.id === waiverId(item.waiver));
+        const state = waiverStates.find((stateItem) => stateItem.id === item.stateId);
         if (state) {
           state.status = 'invalid';
           state.reason = item.reason;
@@ -476,21 +513,21 @@ export function computeRelease(input: ReleaseGateInput, now: Date = new Date()):
     }
     const chosen = checked
       .slice()
-      .sort((a, b) => b.waiver.maxCount - a.waiver.maxCount)[0].waiver;
-    const chosenState = waiverStates.find((stateItem) => stateItem.id === waiverId(chosen));
+      .sort((a, b) => b.waiver.maxCount - a.waiver.maxCount)[0];
+    const chosenState = waiverStates.find((stateItem) => stateItem.id === chosen.stateId);
     if (chosenState) {
       chosenState.status = 'applied';
     }
     checks.push({ id, label, status: 'waived', actual, limit: 0, detail, waivable: true });
     waived.push({
       check: id,
-      reasonCode: chosen.reasonCode,
-      control: chosen.control,
-      owner: chosen.owner,
-      approvedBy: chosen.approvedBy,
-      expiresAt: chosen.expiresAt,
-      maxCount: chosen.maxCount,
-      ...(chosen.evidence ? { evidence: chosen.evidence } : {})
+      reasonCode: chosen.waiver.reasonCode,
+      control: chosen.waiver.control,
+      owner: chosen.waiver.owner,
+      approvedBy: chosen.waiver.approvedBy,
+      expiresAt: chosen.waiver.expiresAt,
+      maxCount: chosen.waiver.maxCount,
+      ...(chosen.waiver.evidence ? { evidence: chosen.waiver.evidence } : {})
     });
   };
 
@@ -594,20 +631,27 @@ export function syncReleaseWaiverLedger(
   const last = readLastWaiverStatuses(root);
   const activeIds = new Set(states.map((state) => state.id));
   const events: ReleaseWaiverLedgerEvent[] = [];
-  const byId = new Map(waivers.map((waiver) => [waiverId(waiver), waiver]));
+  const byId = new Map<string, { waiver: ReleaseWaiver; check: string }>();
+  for (const waiver of waivers) {
+    for (const check of releaseWaiverChecks(waiver)) {
+      byId.set(releaseWaiverStateId(waiver, check), { waiver, check });
+    }
+  }
 
   for (const state of states) {
     const previous = last.get(state.id)?.last;
-    const waiver = byId.get(state.id);
-    if (!waiver) {
+    const bound = byId.get(state.id);
+    if (!bound) {
       continue;
     }
+    const { waiver } = bound;
+    const check = state.check || bound.check;
     if (state.status === 'invalid' && previous !== 'invalid' && previous !== 'invalidated') {
       events.push({
         at: now.toISOString(),
         event: previous === 'granted' ? 'invalidated' : 'invalid',
         waiverId: state.id,
-        check: waiver.check,
+        check,
         reasonCode: waiver.reasonCode,
         control: waiver.control,
         owner: waiver.owner,
@@ -622,7 +666,7 @@ export function syncReleaseWaiverLedger(
         at: now.toISOString(),
         event: 'granted',
         waiverId: state.id,
-        check: waiver.check,
+        check,
         reasonCode: waiver.reasonCode,
         control: waiver.control,
         owner: waiver.owner,
@@ -637,7 +681,7 @@ export function syncReleaseWaiverLedger(
     if (activeIds.has(id) || !status.granted || status.last === 'revoked') {
       continue;
     }
-    const waiver = byId.get(id);
+    const waiver = byId.get(id)?.waiver;
     const previous = status.details;
     const priorEvidence = waiver?.evidence ?? previous?.evidence;
     events.push({
