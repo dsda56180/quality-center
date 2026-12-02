@@ -1,13 +1,13 @@
 # Quality Center 项目现状归档
 
-> 快照日期：2026-12-01
+> 快照日期：2026-12-02
 > 插件版本：0.32.18
 > 主分支代码基线：见 `git log`（0.32.18 + T24–T57；第 1–6 波已收口）
 > 用途：本文件是“系统当前状况”的唯一归档入口；**唯一设计方案文档是 `docs/OPTIMIZATION-PLAN.md`**（本文件只记录现状，不复述设计）；**合并任务清单是 `docs/TASK-LIST.md`**。后续每次优化、发版、验证结论变化，都在文末“变更记录”追加条目，不覆盖历史快照。
 
 ## 1. 结论摘要
 
-- **0.32.13 现状**：批次 4（T14–T18）与面板系列（0.32.1–0.32.13）已落地，`npm run verify:all` **186 通过 0 失败**；Trae CN 已安装 0.32.13；Open VSX 仍是 0.28.21、无 `v0.32.x` Release，分发未闭环。
+- **0.32.13 历史快照**：批次 4（T14–T18）与面板系列（0.32.1–0.32.13）已落地，`npm run verify:all` **186 通过 0 失败**；Trae CN 已安装 0.32.13；当时 Open VSX 仍是 0.28.21、无 `v0.32.x` Release，分发未闭环。
 - **授权批次（2026-12-01）**：T24–T28、T30、T31、T25 面板入口、T33 断言已落地并推送；`verify:authorization` 覆盖 schema/指纹/一授权一 run/写穿/非 TTY 拒绝/环境分类/同线优先。干净 sms 已跑通“一次授权 → 清单内自动落盘 → 终态报告并消费授权”；终态 `blocked`（跨线 companion 不兼容 + 静态项未修）。T29 的“样本 diff”前置、T32 小 fixture 仍未完成。
 - **覆盖范围复测（2026-12-01）**：在全新 sms r4 上授权 framework+independent+19 DM+serial，实际完成 23 个依赖候选与 46 个静态项，`fixed=69`、`package` 构建通过；但终态仍有 4 个 `eligible`，没有达到一次到底。根因已定位为 `fixedVersion` ≠ 仓库已发布版本，T40 仓库预检已落地（`amqp 5.36.1` 降级到存在的 `5.36.0`，`guava 33.7.2` 转 manual）；严格复测 T46 仍为 blocked。
 - **T43/T44 账本收口（2026-12-01）**：仓库预检不可用项标记 `decision=unavailable-fix`，终态新增 `counts.unavailableFix` 与 `remaining.unavailableFix`，只进人工账本、不进 `eligible`；计划中授权快照外的间接依赖候选按 `plan-dependency-management` 计入 `awaiting-authorization`。r4 最新计划重跑 `finalize` 后 old 4 → 3 个 eligible，剩余 3 个是授权内但未落盘的 `amqp-client` / `commons-lang3` / `ognl`，属于真实未完成任务。
@@ -15,6 +15,7 @@
 - **T46 一次到底达成（2026-12-01，r5）**：全新 worktree `nfdh-sms-backend-e2e-20261201-r5`（基线 `9d4abfe`），宽授权 `auth-e2e-r3-1796107667280`；落盘 23 个依赖候选 + 46 个 `serialVersionUID`，CLI `package` 构建成功；`strict finalize` 不传 `allowPartial`，终态 `completed`、`eligibleRemaining=0`、授权 `consumed`，批次五态全 0；`awaiting=187`、`manual=394`、`unavailableFix=2` 全部有独立归属。
 - **T47 Maven Resolver（opt-in，2026-12-01）**：`--resolver maven` 用 `mvn dependency:get` 自身解析器核对 advisory 版本，继承 `~/.m2/settings.xml` 的镜像/认证/本地仓库，`--offline-repo` 映射 `mvn -o`；结果写 `.quality-center/maven-resolve-cache.json`。默认仍走 metadata 以保持速度。
 - **T49/T50 范围覆盖修正（2026-12-01）**：`scopeCoverage` 改以 `authorization.scopes` 为准，新增 `authorizationLevel/executableOpen/awaitingCount/manualCount`；未授权静态族从 `not-run` 改为 `awaiting-authorization`，code 87 项改记 `manual`，不再把 `run-state.scopes` 为空回退成 `all` 并硬编码 `authorized=true`。r5 只读重算：static 规则族 `1/12`、可执行 0、待授权 143、人工 151；终态仍 `completed` + `conditional`，明确 `completed` 只代表本轮收尾。授权摘要同步展示静态族/DM/跨线覆盖。
+- **v0.32.18 GitHub Release（2026-12-02）**：`v0.32.18` 标签指向 `358ec33`，GitHub Release 已发布，`Publish Extension` 工作流成功；Release 资产 `quality-center-0.32.18.vsix` 为 16,940,973 bytes、sha256 `7ca2d262702025b9f8c3d589f791c2937e4157e87d37afe15b115440cd136474`；Open VSX `dsda56180.quality-center` latest 已更新到 0.32.18。
 - **v0.32.16 GitHub Release（2026-12-01）**：`v0.32.16` 标签指向 `84313a0`，GitHub Release 已发布；`Publish Extension` 工作流成功并把最终 VSIX 附加为 `quality-center-0.32.16.vsix`（16,925,113 bytes、sha256 `161c98ef…`）。此前本地/GitHub 只到 `v0.28.21`，本轮把 0.29–0.32 的分发缺口补齐。
 - **T52–T55 可开关生产门禁（2026-12-01）**：新增项目级 `.quality-center/release-gate.json`，默认关闭；关闭时 `finalize` 不计算、不追加 blockers/conditions，`release` 字段完全不存在，报告/面板/status/MCP 均不出现“生产准入”。开启后独立计算 `PASS/WAIVER/DENY`：构建、构建新鲜度、测试、可执行未完成、密钥、critical 为硬检查；high/awaiting/manual/unavailable-fix/accepted-risk 可逐项豁免，豁免必须有 reason/control/owner/不同 approver/到期时间。`release-gate` CLI 只读，DENY 退出 1，`--require-pass` 时 WAIVER 退出 1；开关只能由人工面板命令或配置文件切换，AI/MCP 无写入口。
 - **T57 证据与审计闭环（2026-12-01）**：生产门禁升到 `schemaVersion=2`，`release.evidence` 绑定构建/测试/扫描/修复四类 sha256，证据变化后旧豁免自动失效；新增 `cve-fresh` 硬检查（只有本轮含 Trivy 且构建至少到 package 才承认 CVE 清零）和独立 `jdk-blocked` 可豁免项，共 13 项检查。豁免状态变化写入 `.quality-center/release-waiver-ledger.jsonl`（granted/invalid/invalidated/revoked），重复 finalize 不重复写；`issues.json` 落盘 `scanSources`，避免部分扫描误判。面板卡可逐项展开、显示证据短哈希与豁免状态，新增“编辑豁免”入口和 `qualityCenter.openReleaseGate` 命令。关闭态仍完全不渲染。验证：`verify:upgrade` 215 通过、`verify:release-pass` 16 通过、`verify:release-gate` 全过。
@@ -27,7 +28,7 @@
 - 0.29.0–0.31.1 已关闭上述三个缺口（完成契约、P0 风险门禁、三级就绪度），并落地规则族/构建检查点/续跑/测试与风险到期；0.31.0 把计划过期与扫描过期拆开；0.31.1 再把规则族决定、可执行项账本、授权范围覆盖与发布策略落盘。
 - 0.31.2–0.31.4 把批次 5 收口：T19 运行续跑守门（未 finalize 不显示完成、空闲复用 runId/基线）、T20 发布策略全字段生效、T21 账本/计数/范围覆盖同源、T22 规则族未知 ID 拒绝落盘、T23 全量扫描的 compile/Trivy 新鲜度标记。
 - 0.32.0 把批次 4 收口：计划 `counts {total,eligible,blocked}` 与进度分母同源、`stale/drift` 差异摘要、`upgrade plan --rebase`、`active/superseded` 计划生命周期、扫描复用原因可见。
-- 当前仍未解决：**证据闭环**——T23 已返回 `cveEvidenceValid`，但 `finalize` 尚未消费，stale Trivy 仍可能被当作 CVE 验收证据；批次 4 已在 0.32.0 完成真实项目复扫（495 项、`errors=[]`），真实计数为 `total 39 / eligible 22 / blocked 17 / pendingConfirm 5`，差异摘要与计划生命周期已按真实数据收敛；Redis P0 已按用户选择 A 接受（`accepted`，到期 2027-02-28），不再等待三选一，但验证项目仍有 59 个文件未提交、未上线，不能标“已修复”。
+- **证据闭环（T57 已完成）**：`finalize` 已消费 `scanFreshness`，`cve-fresh` 只有本轮包含 Trivy 且构建至少到 package 才通过；四类 evidence 指纹与 v2 豁免绑定，旧豁免随证据变化失效。后续硬化集中在“未静音/未基线化/全量 Trivy 计数、报告时效复核、产物与漏洞库指纹”，尚未作为任务落地。
 
 ## 2. 插件侧现状
 
@@ -39,7 +40,7 @@
 | 远端 | `https://github.com/dsda56180/quality-center.git` | `git remote -v` |
 | 验证 | `npm run verify:all` 全绿；`verify:upgrade` 215 通过 0 失败；`verify:release-pass` 16 通过 0 失败 | 2026-12-01 收尾记录 |
 | 本机安装 | 待复核（上一轮记录为 `0.31.1`） | 安装日志 |
-| 发版产物 | `v0.32.16` GitHub Release + VSIX；0.32.18 尚未发版 | GitHub Releases |
+| 发版产物 | `v0.32.18` GitHub Release + VSIX（16,940,973 bytes、sha256 `7ca2d262…`）；Open VSX latest 0.32.18 | GitHub Releases / Open VSX |
 
 ### 2.1 已完成的流程能力
 
@@ -354,4 +355,5 @@ SpotBugs 结构：
 | 2026-12-01 | `0.32.16` / T49+T50 | `scopeCoverage` 以授权为准，新增授权级别与可执行/待授权/人工拆分；授权摘要展示静态族/DM/跨线覆盖 | r5 只读重算 static 1/12、可执行 0、待授权 143、人工 151；`verify:upgrade` 201 通过 |
 | 2026-12-01 | `0.32.17` / T52–T56 | 项目级 opt-in 生产门禁 `release-gate.json`，默认关闭；`PASS/WAIVER/DENY`、硬检查与结构化豁免；干净 SMS 开启 DENY/关闭无 release；真实 Maven PASS 夹具；修复无 plan 密钥误判 | `verify:upgrade` 208、`verify:release-pass` 12；关闭态报告/面板/status/CLI 均无生产准入 |
 | 2026-12-01 | `0.32.18` / T57 | `schemaVersion=2` + 四类 evidence；13 项检查（cve-fresh、jdk-blocked）；豁免台账；面板逐项/证据短哈希/编辑入口；`scanSources` 落盘 | `verify:upgrade` 215、`verify:release-pass` 16、`verify:release-gate` 全过；关闭态回归通过 |
+| 2026-12-02 | `v0.32.18` 发版 / `358ec33` | 打 tag 并创建 GitHub Release；`Publish Extension` 工作流成功，VSIX 附回 Release，Open VSX latest 更新到 0.32.18 | 资产 16,940,973 bytes、sha256 `7ca2d262…`；Release 与 Open VSX 均已核对 |
 
