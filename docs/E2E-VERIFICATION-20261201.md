@@ -270,7 +270,7 @@ POI 处置：按推荐永久排除该跨线，`pom.xml` 的 `poi.version` 从 5.
 
 | 项 | 结果 |
 | --- | --- |
-| schema v2 | 默认写 `schemaVersion=2`；v1 旧配置可读；`schemaVersion=3` 等未知版本按关闭 |
+| schema v2 | 默认写 `schemaVersion=2`；v1 旧配置可读；`schemaVersion=3` 等未知版本在 T60 起改为 fail-closed |
 | 证据指纹 | PASS 夹具 `release.evidence` 四类 sha256 齐全；报告同时渲染 8 位短哈希与完整 sha256 |
 | CVE 新鲜度 | 只扫 `checkstyle`（不含 Trivy）且构建到 package 时 finalize 为 `DENY`，原因“Trivy 未覆盖当前构建” |
 | 豁免绑定证据 | v2 无 evidence 拒绝；scan 摘要不匹配拒绝；同一批 evidence 生效 `WAIVER` |

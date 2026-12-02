@@ -55,7 +55,7 @@
 | T49 | 范围覆盖账本：以 `authorization.scopes` 为准，拆分可执行/待授权/人工，修正 static/code 误判 | P0 | T43/T44 | `scopeCoverage` 有 `authorizationLevel/executableOpen/awaitingCount/manualCount`；空 `run-state.scopes` 不再回退掩盖授权；未授权静态项不误判 `not-run` | done `701fb3a` |
 | T50 | 授权覆盖摘要：`all` 不等于全族全 DM，授权摘要展示静态族/DM/跨线覆盖 | P0 | T49 | `quality-center authorize --show`/摘要能看到“静态族 1/12、DM N、跨线 M，未列项待授权” | done `701fb3a` |
 | T51 | 验证与收口：198→201 断言、r5 只读重算、四文档一致性 | P0 | T49/T50 | `verify:all` 全绿；r5 覆盖重算不改原报告；文档记录 completed≠releaseReady | done（本文件） |
-| T52 | 生产准入门禁开关：项目级 `release-gate.json`，默认关闭，关闭时结果层完全省略 | P0 | T48 | 默认无 `release`；文件缺失按关闭；损坏按关闭；面板命令可人工切换；MCP/CLI 无写开关入口 | done（本轮提交） |
+| T52 | 生产准入门禁开关：项目级 `release-gate.json`，默认关闭，关闭时结果层完全省略 | P0 | T48 | 默认无 `release`；文件缺失按关闭；损坏/未知版本 fail-closed（T60 起，CLI 退出 2）；面板命令可人工切换；MCP/CLI 无写开关入口 | done（本轮提交） |
 | T53 | 生产准入判定：硬检查（build/build-fresh/tests/eligible/secrets/critical）+ 可豁免（high/awaiting/manual/unavailable-fix/accepted-risk）+ `PASS/WAIVER/DENY` | P0 | T52 | 硬检查不可豁免；`WAIVER` 必须 owner/approver 不同、control/reason 合法、未过期、maxCount 够；`DENY` 有 whyNotPass | done（本轮提交） |
 | T54 | 结果面接线：`final-report.json/md`、面板、`status --json`、MCP `quality_finalize`、`release-gate` CLI | P0 | T53 | 关闭时四处均无 release/标题/占位；开启时 panel 有卡、md 有表、status 有 release、CLI DENY 退出 1 | done（本轮提交） |
 | T55 | 验证与文档：单元断言、finalize 开关端到端、`verify:all`、版本 0.32.17 | P0 | T52/T53/T54 | `verify:release-gate` 全过；`verify:upgrade` 207；文档 §16.21；提交并推送 main | done（本轮提交） |
