@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.32.26
+
+- 修复面板把「AI 还在工作」误报成「空闲、没有正在执行的任务」：面板原本只按 `run-state.json` 的更新时间判断，41 分钟没有 MCP 工具调用就直接断定空闲；实际 AI 可能仍在读代码、写文件、跑终端
+- 面板改为只陈述能观测到的事实：显示「距上次工具调用 N 分钟」，并区分「会话在线」与「MCP 离线」——会话在线时说明 AI 可能在思考或执行插件外的操作，离线时才提示可能已停止
+- 新增工具在跑判定：`run-state` 里 `lastToolStartedAt` 有值表示工具已开始未结束，快照新增 `toolRunning`；此时卡片显示「🛠 AI 正在执行 · 工具 · 已 N 分钟」，超过阈值只提示「没有新的进度事件，可能仍在跑或卡住」，不再被判成空闲
+- 快照新增 `sessionLive`/`sessionClient`（由面板按 `mcp-client.json` 的 pid 存活判断），`verify:panel` 的 `honestIdle` 断言同步改为校验这两条证据，并禁止出现「没有正在执行的任务」
+
 ## 0.32.25
 
 - 修复 SpotBugs 反复失败（`OutOfMemoryError: GC overhead limit exceeded`，面板显示「SpotBugs 未生成报告（退出码 1）」）：spotbugs-maven-plugin 的 `maxHeap` 默认只有 512MB，千级类项目在 `effort=Max` 下必然堆溢出，与代码无关

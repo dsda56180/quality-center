@@ -31,7 +31,7 @@ import { writeCompatEvidence } from '../compatibility';
 import { buildRuleFamilies } from '../ruleFamilies';
 import { readRuleFamilyDecisions } from '../ruleFamilyState';
 import { buildAgentPrompt, type AgentScope } from '../agentPrompt';
-import { McpStatus, probeMcp } from '../mcpStatus';
+import { McpStatus, mcpSession, probeMcp } from '../mcpStatus';
 import { beginRun, readRunState, runSnapshot, setRunActor } from '../runState';
 import {
   applyUpgradePlan,
@@ -4478,6 +4478,13 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       }
     }
     const run = root ? runSnapshot(root) : undefined;
+    if (run && root) {
+      // 面板只能看到“工具调用”，看不到 AI 在 IDE 里读代码/写文件/跑终端；
+      // 因此把 MCP 会话是否在线一并交给 webview，避免把“没调工具”说成“没有正在执行的任务”。
+      const session = mcpSession(root);
+      run.sessionLive = Boolean(session && session.alive);
+      run.sessionClient = session ? session.client : undefined;
+    }
     const finalRaw = root ? readFinalSummary(root, run) : undefined;
     // 收尾后又生成了新计划：旧验收不能代表当前计划，但仍然要能看到上一轮修了什么
     const final = finalRaw

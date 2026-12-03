@@ -97,6 +97,9 @@ export interface RunSnapshot {
   ageSeconds: number;
   stalled: boolean;
   lastTool?: string;
+  /** 最近一次工具的开始时间；有值表示该工具还没 end，正在执行 */
+  toolStartedAt?: string;
+  toolRunning: boolean;
   lastToolOk?: boolean;
   lastToolError?: string;
   planId?: string;
@@ -113,6 +116,10 @@ export interface RunSnapshot {
   /** 未收尾的 run：事实层面不能显示成“完成”，需要继续或显式收尾 */
   needsContinue: boolean;
   idleMinutes: number;
+  /** MCP 客户端会话是否仍在线（由面板按 mcp-client.json 的 pid 存活判断，MCP 进程自己写不出来） */
+  sessionLive?: boolean;
+  /** 在线会话的客户端名，例如 Trae */
+  sessionClient?: string;
   /** 空闲超过阈值时给面板/agent 的一句话，避免“看起来已经结束” */
   continueHint?: string;
   closedAt?: string;
@@ -559,6 +566,8 @@ export function runSnapshot(root: string): RunSnapshot | undefined {
     ageSeconds,
     stalled: state.status === 'running' && ageSeconds > stalledAfter,
     lastTool: state.lastTool,
+    toolStartedAt: state.lastToolStartedAt,
+    toolRunning: Boolean(state.lastToolStartedAt),
     lastToolOk: state.lastToolOk,
     lastToolError: state.lastToolError,
     planId: state.planId,

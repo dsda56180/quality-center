@@ -1673,9 +1673,12 @@ export function getHtml(nonce: string): string {
     var actor = (run && run.actor) || {};
     var age = run && run.updatedAt ? Math.max(0, Math.floor((Date.now() - Date.parse(run.updatedAt)) / 1000)) : 0;
     var liveTask = !!(state.scanning || state.deepFix);
+    // 有 toolStartedAt 说明工具已经开始但还没结束，这是“确实在跑”的硬证据，不能被空闲阈值判成空闲
+    var toolRunning = !!(run && run.toolRunning);
+    var sessionLive = !!(run && run.sessionLive);
     var terminalPhase = !!(run && ['done', 'idle', 'paused'].indexOf(run.phase) >= 0);
-    var working = !!(run && run.status === 'running' && age < 1800 &&
-      (liveTask || (!run.stalled && !terminalPhase)));
+    var working = !!(run && run.status === 'running' &&
+      (liveTask || toolRunning || (age < 1800 && !run.stalled && !terminalPhase)));
     var stale = !!(run && run.status === 'running' && !working && run.needsContinue);
     var blocked = !!(run && run.status === 'blocked');
     var confirm = !!(run && run.status === 'needs_confirm');
@@ -1696,9 +1699,13 @@ export function getHtml(nonce: string): string {
     })[phase] || phase || '执行中';
     var who = actor.kind === 'mcp' ? 'AI（' + (actor.client || 'MCP') + '）' : actor.kind === 'cli' ? 'CLI' : '外部';
     var idleText = age < 60 ? age + ' 秒' : Math.floor(age / 60) + ' 分钟';
+    var toolTail = run && run.lastTool ? ' · ' + esc(run.lastTool) : '';
     var title = blocked ? '⛔ AI 已阻塞' : confirm ? '⏸ 等待你确认' : done ? '✅ AI 已完成'
-      : stale ? '⏳ 本轮未收尾 · 空闲 ' + idleText
-        : '🤖 ' + who + '正在执行';
+      : toolRunning ? '🛠 AI 正在执行' + toolTail + ' · 已 ' + idleText
+        : stale
+          ? (sessionLive ? '⏳ 本轮未收尾 · ' + idleText + '无工具调用（会话在线）'
+            : '⏳ 本轮未收尾 · ' + idleText + '无工具调用（MCP 离线）')
+          : '🤖 ' + who + '正在执行';
     var current = AI_PHASES.findIndex(function (p) { return p[0] === phase; });
     var steps = AI_PHASES.map(function (p, i) {
       var cls = 'ai-step';
@@ -1710,8 +1717,17 @@ export function getHtml(nonce: string): string {
     if (run.phase === 'done' && working) meta += ' · 阶段未更新';
     if (run.lastTool) meta += ' · 最近工具 ' + esc(run.lastTool);
     var warnings = '';
-    if (stale) warnings += '<div class="ai-warn">⚠ 已 ' + idleText + ' 没有新的工具活动；本轮未收尾，但没有正在执行的任务。</div>';
-    if (run.stalled && working) warnings += '<div class="ai-warn">⚠ 已较长时间没有工具活动，AI 可能卡住。</div>';
+    if (stale) {
+      warnings += sessionLive
+        ? '<div class="ai-warn">ℹ 距上次工具调用 ' + idleText + '；MCP 会话仍在线（' + esc(run.sessionClient || 'AI') +
+          '），AI 可能正在思考，或正在做不经过插件的操作（读代码、终端命令、编辑文件）。本轮未收尾。</div>'
+        : '<div class="ai-warn">⚠ 距上次工具调用 ' + idleText +
+          '，MCP 会话已离线；AI 侧可能已停止。继续本轮会复用该 run 与基线，也可以显式收尾。</div>';
+    }
+    if (toolRunning) {
+      warnings += '<div class="ai-warn">ℹ ' + esc(run.lastTool || '工具') + ' 正在执行，已 ' + idleText +
+        (run.stalled ? '；期间没有新的进度事件，可能仍在跑（构建/扫描），也可能卡住。' : '。') + '</div>';
+    }    if (run.stalled && working) warnings += '<div class="ai-warn">⚠ 已较长时间没有工具活动，AI 可能卡住。</div>';
     if (run.lastToolError) warnings += '<div class="ai-warn">⚠ 最近一次工具失败：' + esc(shortError(run.lastToolError)) + '</div>';
     (run.blocked || []).slice(0, 3).forEach(function (b) {
       warnings += '<div class="ai-block">⛔ ' + esc(b.message) + (b.suggestion ? '（' + esc(b.suggestion) + '）' : '') + '</div>';
@@ -1800,8 +1816,10 @@ export function getHtml(nonce: string): string {
     if (run && (run.needsContinue || run.status === 'running' || run.status === 'blocked' || run.status === 'needs_confirm')) {
       var age = run.updatedAt ? Math.max(0, Math.floor((Date.now() - Date.parse(run.updatedAt)) / 1000)) : 0;
       var terminalPhase = !!(['done', 'idle', 'paused'].indexOf(run.phase) >= 0);
-      var working = run.status === 'running' && age < 1800 &&
-        (busy || (!run.stalled && !terminalPhase));
+      var toolRunning = !!run.toolRunning;
+      var sessionLive = !!run.sessionLive;
+      var working = run.status === 'running' &&
+        (busy || toolRunning || (age < 1800 && !run.stalled && !terminalPhase));
       var blockErr = run.lastToolError ? ' · ' + esc(shortError(run.lastToolError)) : '';
       var idleText = age < 60 ? age + ' 秒' : Math.floor(age / 60) + ' 分钟';
       var runTail = run.runId ? ' · run ' + esc(String(run.runId).slice(-8)) : '';
@@ -1816,7 +1834,8 @@ export function getHtml(nonce: string): string {
           : (run.actor && run.actor.kind === 'cli') ? 'CLI' : '外部';
         add('info',
           '🤖 ' + esc(actorName) + '正在执行 · ' + phaseText +
-          (run.lastTool ? ' · ' + esc(run.lastTool) : ''),
+          (run.lastTool ? ' · ' + esc(run.lastTool) : '') +
+          (toolRunning ? ' · 已 ' + idleText : ''),
           focus('查看详情', 'aistatus'));
       } else if (run.status === 'blocked') {
         add('error', '⛔ AI 已阻塞 · ' + esc(run.lastTool || '等待处理') + blockErr, focus('查看详情', 'aistatus'));
@@ -1824,7 +1843,9 @@ export function getHtml(nonce: string): string {
         add('warn', '⏸ AI 等待你确认 · ' + esc(run.lastTool || '继续执行'), focus('查看详情', 'aistatus'));
       } else if (run.needsContinue) {
         add('warn',
-          '⏳ 本轮未收尾 · 空闲 ' + idleText + runTail + '（没有正在执行的任务；继续会复用该 run 与基线）',
+          sessionLive
+            ? '⏳ 本轮未收尾 · ' + idleText + '无工具调用 · 会话在线' + runTail + '（AI 可能仍在思考或执行插件外的操作；继续会复用该 run 与基线）'
+            : '⏳ 本轮未收尾 · ' + idleText + '无工具调用 · MCP 离线' + runTail + '（继续会复用该 run 与基线）',
           action('继续本轮', 'continueRun', '复用当前 runId 与基线，不新建、不重建') + focus('查看详情', 'aistatus'));
       }
     }

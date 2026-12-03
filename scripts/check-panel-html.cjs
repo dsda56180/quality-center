@@ -219,8 +219,9 @@ const checks = {
     planFile.includes('export function planMismatchPatch'),
   scanInputNote: h.includes('scanInputText') && h.includes('wz-scan-input') &&
     h.includes("state.scanInputNote"),
-  honestIdle: h.includes('本轮未收尾 · 空闲') && h.includes('没有正在执行的任务') &&
-    h.includes('run.needsContinue') && h.includes('terminalPhase'),
+  honestIdle: h.includes('无工具调用（会话在线）') && h.includes('toolRunning') &&
+    h.includes('sessionLive') && h.includes('run.needsContinue') && h.includes('terminalPhase') &&
+    !h.includes('没有正在执行的任务'),
   actorAwareBusy: h.includes('actorName') && h.includes("run.actor.kind === 'mcp'"),
   staleNoDuplicatePurpose: !h.includes('pom 在计划生成后被改过，当前计划已过期；重新生成计划只写计划文件'),
   staleRebasePrimary: h.includes("'rebasePlan', '更新计划', true") &&

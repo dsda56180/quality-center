@@ -41,7 +41,16 @@ interface ClientHeartbeat {
   tools?: number;
 }
 
-function readClientHeartbeat(root: string): ClientHeartbeat | undefined {
+export interface McpSession {
+  client: string;
+  version?: string;
+  at?: number;
+  /** 记录里的 pid 是否还活着；false 表示客户端已退出，不能替它宣称“仍在执行” */
+  alive: boolean;
+}
+
+/** 只读 mcp-client.json，不做“已接入”判断；面板用它区分「AI 还在，只是没调工具」和「会话已断」 */
+export function mcpSession(root: string): McpSession | undefined {
   const file = path.join(root, '.quality-center', 'mcp-client.json');
   if (!fs.existsSync(file)) {
     return undefined;
@@ -51,17 +60,27 @@ function readClientHeartbeat(root: string): ClientHeartbeat | undefined {
     if (!data.client || /quality-center|panel/i.test(data.client)) {
       return undefined;
     }
+    let alive = false;
     if (typeof data.pid === 'number') {
       try {
         process.kill(data.pid, 0);
+        alive = true;
       } catch {
-        return undefined;
+        alive = false;
       }
     }
-    return data;
+    return { client: data.client, version: data.version, at: data.at, alive };
   } catch {
     return undefined;
   }
+}
+
+function readClientHeartbeat(root: string): ClientHeartbeat | undefined {
+  const session = mcpSession(root);
+  if (!session || !session.alive) {
+    return undefined;
+  }
+  return { client: session.client, version: session.version, at: session.at };
 }
 
 function inspectConfig(root: string): ConfigHit | undefined {
