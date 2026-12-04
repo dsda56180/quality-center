@@ -62,6 +62,7 @@ import {
   requiredPluginVersion
 } from '../recipes';
 import { getHtml, Snapshot, SnapshotIssue } from './html';
+import { getDecisionsHtml } from './decisionsPage';
 import { readReleaseGateHistory } from '../releaseGateHistory';
 import { explainReleaseChecks } from '../releaseGateReport';
 import {
@@ -541,7 +542,24 @@ interface AcceptedRiskHit {
   expiresAt?: string;
 }
 
-/** accepted-risks.json 是本轮之后用户新签的接受；面板要覆盖报告里写死时的 pending，否则签完还是“待接受” */
+/** 面板签过字的接受要立刻覆盖报告里的 pending，主面板和决策页共用 */
+function applyAcceptedRisks(
+  root: string,
+  final: Snapshot['final'] | undefined
+): Snapshot['final'] | undefined {
+  if (!final || !final.risks || !final.risks.length) {
+    return final;
+  }
+  const hits = readAcceptedRiskHits(root);
+  return {
+    ...final,
+    risks: final.risks.map((risk) => {
+      const hit = hits.get(risk.riskId);
+      return hit ? { ...risk, acceptance: { ...(risk.acceptance ?? {}), ...hit } } : risk;
+    })
+  };
+}
+
 function readAcceptedRiskHits(root: string): Map<string, AcceptedRiskHit> {
   const hits = new Map<string, AcceptedRiskHit>();
   try {
@@ -625,6 +643,7 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
   /** 观察 AI 运行态反转：running → done，只自动补扫一次，避免 AI 收尾后仍显示旧结果 */
   private lastRunObserved?: { runId: string; status: string };
   private autoRescannedRuns = new Set<string>();
+  private decisionsPanel: vscode.WebviewPanel | undefined;
   /** MCP 接入状态：面板只显示缓存，真正的检测由按钮/初始化触发 */
   private mcpStatus: McpStatus = {
     state: 'checking',
@@ -1074,7 +1093,8 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
   }): Promise<void> {
     const readOnly = new Set([
       'copy', 'copyIssue', 'openAgent', 'copySuggestion', 'explainBuild', 'openHandoff',
-      'copyDrivePrompt', 'copyScope', 'copyScopes', 'copyRemaining', 'copyReportOnly', 'analyzeStalePlan', 'checkMcp', 'openMcpConfig', 'open', 'openLink', 'openReport', 'openPlanDiff', 'saveSettings',
+      'copyDrivePrompt', 'copyFlowPrompt', 'askAiDecisions', 'openDecisions', 'refreshDecisions',
+      'closeDecisions', 'copyScope', 'copyScopes', 'copyRemaining', 'copyReportOnly', 'analyzeStalePlan', 'checkMcp', 'openMcpConfig', 'open', 'openLink', 'openReport', 'openPlanDiff', 'saveSettings',
       'pauseScan', 'stopScan', 'cancelTask', 'openReleaseGate', 'previewReleaseWaiver'
     ]);
     if (message.type && !readOnly.has(message.type) && this.runLocked()) {
@@ -1202,6 +1222,15 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
         break;
       case 'askAiDecisions':
         await this.askAiDecisions();
+        break;
+      case 'openDecisions':
+        await this.showDecisionsPage();
+        break;
+      case 'refreshDecisions':
+        await this.showDecisionsPage();
+        break;
+      case 'closeDecisions':
+        this.decisionsPanel?.dispose();
         break;
       case 'copyScope':
         await this.copyScopePrompt(message.scope);
@@ -3630,6 +3659,79 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
     void vscode.window.showInformationMessage('已复制：贴给 AI，它会列方案让你选，不会替你放行。');
   }
 
+  /** 在编辑器里开一页“待决策”：侧栏太窄时，把阻断和风险卡的全部字段摊开看 */
+  private async showDecisionsPage(): Promise<void> {
+    const root = this.runner.root();
+    if (!root) {
+      void vscode.window.showInformationMessage('还没有打开项目。');
+      return;
+    }
+    const run = runSnapshot(root);
+    const final = applyAcceptedRisks(root, readFinalSummary(root, run));
+    if (!this.decisionsPanel) {
+      this.decisionsPanel = vscode.window.createWebviewPanel(
+        'qualityCenterDecisions',
+        '质量中心 · 待决策',
+        vscode.ViewColumn.Active,
+        { enableScripts: true, retainContextWhenHidden: true }
+      );
+      this.decisionsPanel.onDidDispose(() => {
+        this.decisionsPanel = undefined;
+      });
+      this.decisionsPanel.webview.onDidReceiveMessage(
+        (message: { type?: string; riskId?: string; mitigation?: string; expiresAt?: string }) => {
+          void this.handleDecisionsPageMessage(message);
+        }
+      );
+    }
+    this.decisionsPanel.title = `质量中心 · 待决策（${path.basename(root)}）`;
+    this.decisionsPanel.webview.html = getDecisionsHtml({
+      project: path.basename(root),
+      nonce: createNonce(),
+      cspSource: this.decisionsPanel.webview.cspSource,
+      signer: os.userInfo().username || 'panel',
+      run: run
+        ? {
+            runId: run.runId,
+            phase: run.phase,
+            status: run.status,
+            lastTool: run.lastTool
+          }
+        : undefined,
+      final,
+      next: { blockers: final?.readiness?.blockers }
+    });
+    this.decisionsPanel.reveal(vscode.ViewColumn.Active, true);
+  }
+
+  private async handleDecisionsPageMessage(message: {
+    type?: string;
+    riskId?: string;
+    mitigation?: string;
+    expiresAt?: string;
+  }): Promise<void> {
+    switch (message.type) {
+      case 'closeDecisions':
+        this.decisionsPanel?.dispose();
+        break;
+      case 'refreshDecisions':
+        await this.showDecisionsPage();
+        break;
+      case 'copyFlowPrompt':
+        await this.copyFlowPrompt();
+        break;
+      case 'askAiDecisions':
+        await this.askAiDecisions();
+        break;
+      case 'acceptRisk':
+        if (message.riskId) {
+          this.acceptRisk(message.riskId, message.mitigation, message.expiresAt);
+          await this.showDecisionsPage();
+        }
+        break;
+    }
+  }
+
   /** 按范围复制给 AI：全面 / 只升级 / 收敛 / 代码 / 密钥 / 静态；scopes 支持多选组合 */
   private async copyScopePrompt(
     rawScope: unknown,
@@ -4726,21 +4828,14 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       run.sessionLive = Boolean(session && session.alive);
       run.sessionClient = session ? session.client : undefined;
     }
-    const finalRaw = root ? readFinalSummary(root, run) : undefined;
+    const finalBase = root ? readFinalSummary(root, run) : undefined;
     // 收尾后又生成了新计划：旧验收不能代表当前计划，但仍然要能看到上一轮修了什么
-    const final = finalRaw
-      ? finalRaw.planId && next?.plan?.planId && finalRaw.planId !== next.plan.planId
-        ? { ...finalRaw, stale: true as const, staleReason: 'new-plan' as const, currentPlanId: next.plan.planId }
-        : finalRaw
+    const finalStale = finalBase
+      ? finalBase.planId && next?.plan?.planId && finalBase.planId !== next.plan.planId
+        ? { ...finalBase, stale: true as const, staleReason: 'new-plan' as const, currentPlanId: next.plan.planId }
+        : finalBase
       : undefined;
-    if (root && final && final.risks && final.risks.length) {
-      // 用户在面板签过字的风险要立即生效，不能等下一次 finalize 才把“待接受”刷新掉
-      const acceptedHits = readAcceptedRiskHits(root);
-      final.risks = final.risks.map((risk) => {
-        const hit = acceptedHits.get(risk.riskId);
-        return hit ? { ...risk, acceptance: { ...(risk.acceptance ?? {}), ...hit } } : risk;
-      });
-    }
+    const final = root ? applyAcceptedRisks(root, finalStale) : finalStale;
     const activeProject = this.projects.find((project) => project.id === this.activeProjectId);
     const projectSummaries = this.projects.map((project) => {
       const summary = this.readProjectSummary(project);

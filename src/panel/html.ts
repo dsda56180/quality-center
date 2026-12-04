@@ -162,9 +162,12 @@ export interface Snapshot {
       level: 'P0' | 'P1' | 'P2';
       title: string;
       change: string;
+      impact?: string;
+      evidence?: string[];
       failureMode?: string;
       options?: string[];
       recommended?: string;
+      rollback?: string;
       verification?: string[];
       acceptance?: {
         status?: string;
@@ -1950,13 +1953,13 @@ export function getHtml(nonce: string): string {
     var actions = '';
     if (pendingRisks.length) {
       actions = '<div class="pipeline-actions">' +
-        '<button class="secondary" data-focus="decisions" title="先逐张接受或驳回风险卡">① 去决策（' + pendingRisks.length + ' 项）</button>' +
+        '<button class="secondary" data-open-decisions="1" title="在编辑器新页面展示全部阻断与风险卡细节">① 去决策（' + pendingRisks.length + ' 项）</button>' +
         '</div>' +
         '<div class="pipeline-alt">不想逐张判断？<button class="linklike" data-ask-ai="1" title="把阻断和风险交给 AI，让它列方案与推荐，你拍板后它再继续">让 AI 帮我列选项</button>（它不会替你放行）</div>';
     } else if (blockedNow) {
       actions = '<div class="pipeline-actions">' +
         '<button class="secondary" data-copy-flow="1" title="把当前阶段、阻断项和下一步拼成一段话，复制到剪贴板后贴给 Trae 的 AI">② 复制给 AI 继续</button>' +
-        '<button class="secondary" data-focus="decisions" title="看阻断详情">查看阻断</button>' +
+        '<button class="secondary" data-open-decisions="1" title="在编辑器查看阻断详情">查看阻断</button>' +
         '</div>';
     }
 
@@ -1977,6 +1980,10 @@ export function getHtml(nonce: string): string {
       }
       if (target.getAttribute('data-ask-ai')) {
         vscode.postMessage({ type: 'askAiDecisions' });
+        return;
+      }
+      if (target.getAttribute('data-open-decisions')) {
+        vscode.postMessage({ type: 'openDecisions' });
       }
     };
   }
@@ -2004,6 +2011,7 @@ export function getHtml(nonce: string): string {
     }
     var html = '<div class="decisions-head">⏸ 需要你决策' +
       (pending.length ? '<span class="decisions-count">' + pending.length + ' 张风险卡待接受</span>' : '') +
+      '<button class="linklike" data-open-decisions="1" title="在编辑器新页面查看全部阻断与风险卡细节">在编辑器打开完整页</button>' +
       '</div>';
     if (showBlockers) {
       html += '<div class="decisions-why">收尾阻断：' + esc(blockers.join('；')) + '</div>';
@@ -2024,7 +2032,7 @@ export function getHtml(nonce: string): string {
       } else {
         html += '<div class="decisions-actions">' +
           '<button class="secondary" data-risk-ask="' + esc(risk.riskId) + '" title="以你的名义接受该风险，写入 accepted-risks.json">接受</button>' +
-          '<button class="secondary" data-risk-open="1">看完整风险卡</button>' +
+          '<button class="secondary" data-risk-open="1" title="在编辑器新页面看完整风险卡">看完整风险卡</button>' +
           '</div>';
       }
       html += '</div>';
@@ -2057,7 +2065,8 @@ export function getHtml(nonce: string): string {
         return;
       }
       var accept = target.getAttribute('data-risk-accept');
-      if (accept) {        var risk = (risks || []).filter(function (item) { return item.riskId === accept; })[0];
+      if (accept) {
+        var risk = (risks || []).filter(function (item) { return item.riskId === accept; })[0];
         riskConfirmId = null;
         renderDecisions();
         vscode.postMessage({
@@ -2069,10 +2078,7 @@ export function getHtml(nonce: string): string {
         return;
       }
       if (target.getAttribute('data-risk-open')) {
-        var wizard = document.getElementById('wizard');
-        if (wizard) {
-          wizard.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        }
+        vscode.postMessage({ type: 'openDecisions' });
       }
     };
   }

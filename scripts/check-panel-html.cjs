@@ -11,6 +11,7 @@ const planFile = fs.readFileSync(path.join(__dirname, '..', 'src', 'upgradePlanF
 const planReport = fs.readFileSync(path.join(__dirname, '..', 'src', 'panel', 'planDiffReport.ts'), 'utf8');
 const agentApi = fs.readFileSync(path.join(__dirname, '..', 'src', 'agentApi.ts'), 'utf8');
 const agentOps = fs.readFileSync(path.join(__dirname, '..', 'src', 'agentOps.ts'), 'utf8');
+const decisionsPage = fs.readFileSync(path.join(__dirname, '..', 'src', 'panel', 'decisionsPage.ts'), 'utf8');
 let panelScriptOk = true;
 try {
   const tagStart = h.indexOf('<script nonce="');
@@ -234,6 +235,9 @@ const checks = {
   decisionBeforeHandoff: h.includes('① 去决策') && h.includes('② 复制给 AI 继续') &&
     h.includes('data-ask-ai') && h.includes('让 AI 帮我列选项') &&
     provider.includes('askAiDecisions'),
+  decisionFullPage: h.includes('data-open-decisions') && provider.includes('showDecisionsPage') &&
+    provider.includes('getDecisionsHtml') && decisionsPage.includes('getDecisionsHtml') &&
+    decisionsPage.includes('accepted-risks.json') && decisionsPage.includes('confirm[hidden]'),
   scanScopeHonest: agentApi.includes('本次扫描范围只包含') && agentApi.includes('skipDisabled') &&
     agentOps.includes('limitedTo:'),
   actorAwareBusy: h.includes('actorName') && h.includes("run.actor.kind === 'mcp'"),
