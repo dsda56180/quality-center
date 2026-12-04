@@ -19,7 +19,15 @@ export interface DecisionsPageInput {
   /** 用户已经确认的决策（来自 risk-decisions.json） */
   decisions?: Record<
     string,
-    { option?: string; text?: string; at?: string; custom?: boolean; confirmed?: boolean }
+    {
+      option?: string;
+      text?: string;
+      at?: string;
+      custom?: boolean;
+      confirmed?: boolean;
+      /** 已经复制给 AI 执行过：不再计入待决策、不重复提交 */
+      delivered?: boolean;
+    }
   >;
   /** 升级计划与当前 pom 不一致时的提示；提交时 AI 会先重算基线 */
   plan?: { state?: string; planId?: string };
@@ -74,7 +82,14 @@ function optionLetter(text: string, index: number): string {
 function riskCard(
   risk: RiskCard,
   signer: string,
-  decision?: { option?: string; text?: string; at?: string; custom?: boolean; confirmed?: boolean }
+  decision?: {
+    option?: string;
+    text?: string;
+    at?: string;
+    custom?: boolean;
+    confirmed?: boolean;
+    delivered?: boolean;
+  }
 ): string {
   const acceptance = risk.acceptance ?? {};
   const accepted = acceptance.status === 'accepted';
@@ -147,21 +162,34 @@ function riskCard(
 export function getDecisionsHtml(input: DecisionsPageInput): string {
   const final = input.final;
   const risks = final?.risks ?? [];
-  const pending = risks.filter((risk) => risk.acceptance?.status !== 'accepted');
+  // 只展示“现在还需要你拍板”的卡：已接受的、已复制给 AI 执行过的都不再重复出现
+  const open = risks.filter((risk) => {
+    if (risk.acceptance?.status === 'accepted') {
+      return false;
+    }
+    const decision = input.decisions?.[risk.riskId];
+    return !(decision?.confirmed && !decision.delivered);
+  });
+  const settled = risks.length - open.length;
   const blockers = final?.readiness?.blockers ?? input.next?.blockers ?? [];
   const conditions = final?.readiness?.conditions ?? [];
   const nextActions = final?.readiness?.nextActions ?? [];
   const phase = input.run?.phase ?? (final ? 'finalize' : '未开始');
   const status = input.run?.status ?? (final ? 'done' : 'idle');
-  const cards = risks
+  const cards = open
     .map((risk) => riskCard(risk, input.signer, input.decisions?.[risk.riskId]))
     .join('');
-  const unresolved = risks.filter(
+  const unresolved = open.filter(
     (risk) => risk.acceptance?.status !== 'accepted' && !input.decisions?.[risk.riskId]?.confirmed
   );
-  const confirmedCount = risks.length - unresolved.length;
-  const allDecided = risks.length > 0 && unresolved.length === 0;
-  const copyAllLabel = `一次性复制全部决策给 AI（已确认 ${confirmedCount}/${risks.length}）`;
+  const confirmedCount = open.length - unresolved.length;
+  const allDecided = open.length > 0 && unresolved.length === 0;
+  const copyAllLabel = open.length
+    ? `一次性复制新决策给 AI（已确认 ${confirmedCount}/${open.length}）`
+    : '没有新的决策要复制';
+  const settledLine = settled
+    ? `另有 <strong>${settled}</strong> 张已接受或已交付 AI 执行过，不再重复提交。`
+    : '';
   return `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -269,17 +297,17 @@ export function getDecisionsHtml(input: DecisionsPageInput): string {
   </div>
 
   <div class="block">
-    <h2>风险卡（${risks.length} 张，待接受 ${pending.length} 张）</h2>
-    ${pending.length ? '' : '<div class="empty">全部风险卡都已接受，可以把剩余阻断交给 AI 继续。</div>'}
-    ${cards || '<div class="empty">本轮没有风险卡。</div>'}
+    <h2>风险卡（待你处理 ${open.length} 张${settled ? `，另有 ${settled} 张已处理` : ''}）</h2>
+    ${open.length ? '' : '<div class="empty">没有新的风险卡需要决策。</div>'}
+    ${cards}
   </div>
 
   <div class="foot">
-    <div class="summary">已确认 <strong>${confirmedCount}/${risks.length}</strong> 张风险卡的决策${
+    <div class="summary">已确认 <strong>${confirmedCount}/${open.length}</strong> 张新决策${
       allDecided ? '，可以一次性交给 AI。' : `；还差 ${unresolved.length} 张：${unresolved
         .map((risk) => esc(risk.riskId))
         .join('、')}`
-    }</div>
+    }${settledLine ? ` ${settledLine}` : ''}</div>
     <div class="foot-actions">
       <button class="primary" data-copy-all="1">${copyAllLabel}</button>
       <button class="secondary" data-copy-flow="1">只复制流程状态</button>

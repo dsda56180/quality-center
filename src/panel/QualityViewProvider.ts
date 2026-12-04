@@ -542,17 +542,43 @@ interface AcceptedRiskHit {
   expiresAt?: string;
 }
 
+interface RiskDecisionRecord {
+  option?: string;
+  text?: string;
+  at?: string;
+  custom?: boolean;
+  confirmed?: boolean;
+  runId?: string;
+  signature?: string;
+  deliveredAt?: string;
+  deliveredRunId?: string;
+}
+
+/** 风险卡内容指纹：同 ID 的卡改过内容，旧决策就不能继续算“已执行” */
+function riskSignature(risk: Record<string, any>): string {
+  let hash = 2166136261;
+  const raw = JSON.stringify([
+    risk.riskId,
+    risk.title,
+    risk.change,
+    risk.impact,
+    risk.evidence,
+    risk.failureMode,
+    risk.options
+  ]);
+  for (let i = 0; i < raw.length; i += 1) {
+    hash ^= raw.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
 /** 用户在决策页确认的方案；和“接受残风险”分开记录 */
 function readRiskDecisions(
-  root: string
-): Record<
-  string,
-  { option?: string; text?: string; at?: string; custom?: boolean; confirmed?: boolean }
-> {
-  const result: Record<
-    string,
-    { option?: string; text?: string; at?: string; custom?: boolean; confirmed?: boolean }
-  > = {};
+  root: string,
+  runId?: string
+): Record<string, RiskDecisionRecord> {
+  const result: Record<string, RiskDecisionRecord> = {};
   try {
     const raw = JSON.parse(
       fs.readFileSync(path.join(root, '.quality-center', 'risk-decisions.json'), 'utf8')
@@ -562,12 +588,21 @@ function readRiskDecisions(
       if (!riskId) {
         continue;
       }
+      const recordRun = item.runId ? String(item.runId) : undefined;
+      // 旧 run 的决策不再参与本轮：留给审计，不参与展示与复制
+      if (recordRun && runId && recordRun !== runId) {
+        continue;
+      }
       result[riskId] = {
         option: item.option ? String(item.option) : undefined,
         text: item.text ? String(item.text) : undefined,
         at: item.chosenAt ? String(item.chosenAt) : item.at ? String(item.at) : undefined,
         custom: Boolean(item.custom),
-        confirmed: item.confirmed !== false
+        confirmed: item.confirmed !== false,
+        runId: recordRun,
+        signature: item.signature ? String(item.signature) : undefined,
+        deliveredAt: item.deliveredAt ? String(item.deliveredAt) : undefined,
+        deliveredRunId: item.deliveredRunId ? String(item.deliveredRunId) : undefined
       };
     }
   } catch {
@@ -576,12 +611,77 @@ function readRiskDecisions(
   return result;
 }
 
+/**
+ * 决策是否已经交付给 AI 执行过。
+ * 新记录看 deliveredAt；历史记录没有这个字段时，用审计里的 renewed/accepted
+ * （必须晚于决策 2 秒以上，排除面板确认时同一秒写入的接受）作为“AI 已执行”的证据。
+ */
+function markDeliveredDecisions(
+  root: string,
+  decisions: Record<string, RiskDecisionRecord>
+): Record<string, RiskDecisionRecord & { delivered?: boolean }> {
+  const later: Record<string, string> = {};
+  try {
+    const audit = fs.readFileSync(path.join(root, '.quality-center', 'risk-audit.jsonl'), 'utf8');
+    for (const line of audit.split(/\r?\n/)) {
+      if (!line.trim()) {
+        continue;
+      }
+      try {
+        const item = JSON.parse(line) as { at?: string; event?: string; riskId?: string };
+        if (!item.at || !item.riskId || (item.event !== 'renewed' && item.event !== 'accepted')) {
+          continue;
+        }
+        if (!later[item.riskId] || Date.parse(item.at) > Date.parse(later[item.riskId])) {
+          later[item.riskId] = item.at;
+        }
+      } catch {
+        // 单行坏掉不影响其它审计
+      }
+    }
+  } catch {
+    // 没有审计文件就只认 deliveredAt
+  }
+  const result: Record<string, RiskDecisionRecord & { delivered?: boolean }> = {};
+  for (const [riskId, record] of Object.entries(decisions)) {
+    const chosen = Date.parse(record.at ?? '');
+    const hit = later[riskId];
+    const inferred =
+      Boolean(record.deliveredAt) ||
+      Boolean(hit && Number.isFinite(chosen) && Date.parse(hit) > chosen + 2000);
+    result[riskId] = { ...record, delivered: inferred };
+  }
+  return result;
+}
+
+/** 这张卡是否已经不需要用户再决策：已接受，或已确认且风险内容没变 */
+function decisionClosesRisk(
+  risk: Record<string, any>,
+  decision?: RiskDecisionRecord & { delivered?: boolean }
+): boolean {
+  if (risk.acceptance?.status === 'accepted') {
+    return true;
+  }
+  if (!decision?.confirmed) {
+    return false;
+  }
+  // 同一 riskId 的卡改过内容（标题/改动/证据/方案变了）就要求重新决策
+  if (decision.signature && decision.signature !== riskSignature(risk)) {
+    return false;
+  }
+  return true;
+}
+
 /** 把已确认的决策叠加到侧栏快照：否则决策页做完了，侧栏还在按“未接受”数列风险卡 */
-function applyPanelDecisions(root: string, final: Snapshot['final']): Snapshot['final'] {
+function applyPanelDecisions(
+  root: string,
+  final: Snapshot['final'],
+  runId?: string
+): Snapshot['final'] {
   if (!final?.risks) {
     return final;
   }
-  const decisions = readRiskDecisions(root);
+  const decisions = markDeliveredDecisions(root, readRiskDecisions(root, runId));
   return {
     ...final,
     risks: final.risks.map((risk) => {
@@ -593,7 +693,8 @@ function applyPanelDecisions(root: string, final: Snapshot['final']): Snapshot['
               confirmed: true,
               option: decision.option,
               text: decision.text,
-              custom: decision.custom
+              custom: decision.custom,
+              delivered: decision.delivered
             }
           }
         : risk;
@@ -656,7 +757,7 @@ function defaultRiskExpiry(): string {
  */
 function keepsResidualRisk(option: string, text: string): boolean {
   const sentence = `${option} ${text}`;
-  const keep = /保留|接受|容忍|维持现状|暂不处理|延后处理/.test(sentence);
+  const keep = /保留|接受|容忍|维持现状|保持现状|暂不处理|延后处理|仍|放行/.test(sentence);
   const fix = /回退|修复|移除|替换|删除|迁移|重构/.test(sentence);
   return keep && !fix;
 }
@@ -1127,6 +1228,7 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       return;
     }
     const signer = os.userInfo().username || 'panel';
+    const run = runSnapshot(root);
     const file = path.join(root, '.quality-center', 'risk-decisions.json');
     let existing: Array<Record<string, any>> = [];
     try {
@@ -1144,6 +1246,8 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       text,
       custom: Boolean(custom),
       confirmed: true,
+      runId: run?.runId,
+      signature: riskSignature(risk),
       chosenBy: signer,
       chosenAt: new Date().toISOString()
     });
@@ -1203,7 +1307,7 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
     }
   }
 
-  /** 一次性把用户确认的全部决策交给 AI：要求每张未接受的风险卡都已确认，然后复制结构化结论 */
+  /** 一次性把用户“还没交付”的决策交给 AI，并明确要求继续处理决策之外的剩余阻断 */
   private async copyAllDecisions(): Promise<void> {
     this.log('收到一次性复制决策请求');
     const root = this.runner.root();
@@ -1214,10 +1318,14 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
     const run = runSnapshot(root);
     const final = applyAcceptedRisks(root, readFinalSummary(root, run));
     const risks = final?.risks ?? [];
-    const decisions = readRiskDecisions(root);
-    const missing = risks.filter(
-      (risk) => risk.acceptance?.status !== 'accepted' && !decisions[risk.riskId]?.confirmed
-    );
+    if (!risks.length) {
+      void vscode.window.showWarningMessage('本轮没有风险卡，没有可提交的决策。');
+      return;
+    }
+    const decisions = markDeliveredDecisions(root, readRiskDecisions(root, run?.runId));
+    // 已接受、或已经复制给 AI 执行过且风险卡内容没变的，都不再重复提交
+    const openRisks = risks.filter((risk) => !decisionClosesRisk(risk, decisions[risk.riskId]));
+    const missing = openRisks.filter((risk) => !decisions[risk.riskId]?.confirmed);
     if (missing.length) {
       void vscode.window.showWarningMessage(
         `还有 ${missing.length} 张风险卡未决策，暂不复制：${missing
@@ -1226,26 +1334,31 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       );
       return;
     }
-    if (!risks.length) {
-      void vscode.window.showWarningMessage('本轮没有风险卡，没有可提交的决策。');
-      return;
-    }
-    const entries = risks.map((risk) => {
-      const acceptance = risk.acceptance ?? {};
+    // 选的是“保留/仍放行”这类方案但当时没登记接受（旧规则漏判）：复制前补上，避免 P0 又卡在“未接受”
+    for (const risk of openRisks) {
       const decision = decisions[risk.riskId];
-      const accepted = acceptance.status === 'accepted';
+      if (
+        risk.acceptance?.status !== 'accepted' &&
+        decision?.confirmed &&
+        keepsResidualRisk(decision.option ?? '', decision.text ?? '')
+      ) {
+        this.log(`复制前补登记残风险接受：${risk.riskId}`);
+        this.acceptRisk(risk.riskId, decision.text, undefined, decision.option, decision.text);
+      }
+    }
+    const finalAfter = applyAcceptedRisks(root, readFinalSummary(root, run));
+    const risksAfter = finalAfter?.risks ?? risks;
+    const entries = openRisks.map((risk) => {
+      const decision = decisions[risk.riskId];
       return {
         riskId: risk.riskId,
         level: risk.level,
         title: risk.title,
-        status: accepted ? 'accepted' : 'confirmed',
-        option: accepted ? acceptance.option ?? '' : decision?.option ?? '',
-        custom: accepted ? false : Boolean(decision?.custom),
-        plan: accepted
-          ? acceptance.optionText ?? acceptance.mitigation ?? ''
-          : decision?.text ?? '',
-        acceptedBy: accepted ? acceptance.acceptedBy : decision ? os.userInfo().username || 'panel' : undefined,
-        expiresAt: accepted ? acceptance.expiresAt : undefined,
+        status: 'confirmed',
+        option: decision?.option ?? '',
+        custom: Boolean(decision?.custom),
+        plan: decision?.text ?? '',
+        acceptedBy: os.userInfo().username || 'panel',
         verification: Array.isArray(risk.verification)
           ? risk.verification.slice(0, 5).map((item) => String(item))
           : undefined
@@ -1260,6 +1373,18 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
     } catch {
       planStale = undefined;
     }
+    // 决策只覆盖风险卡；收尾还有哪些阻断必须一起交给 AI，否则它执行完决策就停住了
+    const remainingBlockers = (finalAfter?.readiness?.blockers ?? []).map((item) => String(item));
+    const remainingConditions = (finalAfter?.readiness?.conditions ?? []).map((item) => String(item));
+    const alreadyHandled = risksAfter
+      .filter((risk) => !openRisks.some((open) => open.riskId === risk.riskId))
+      .filter((risk) => risk.acceptance?.status === 'accepted' || decisions[risk.riskId]?.delivered)
+      .map((risk) => ({
+        riskId: risk.riskId,
+        title: risk.title,
+        reason: risk.acceptance?.status === 'accepted' ? 'accepted' : 'delivered',
+        option: risk.acceptance?.option ?? decisions[risk.riskId]?.option ?? ''
+      }));
     const payload = {
       project: path.basename(root),
       phase: run?.phase,
@@ -1267,11 +1392,23 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       plan: planStale
         ? { planId: planStale.planId, state: 'stale', mustReplan: true }
         : undefined,
-      decisions: entries
-    };    const lines: string[] = [
-      `质量中心（${path.basename(root)}）这一轮的 ${entries.length} 张风险卡决策我已全部确认，以下是最终结论。`,
+      decisions: entries,
+      alreadyHandled,
+      remainingBlockers,
+      remainingConditions
+    };
+    const heading = entries.length
+      ? `质量中心（${path.basename(root)}）本轮新增 ${entries.length} 张风险卡决策，我已确认，以下是最终结论。`
+      : `质量中心（${path.basename(root)}）本轮没有新增风险卡决策；下面之前的决策都已交付执行，请继续收尾。`;
+    const lines: string[] = [
+      heading,
       '请一次性按这份结论执行，不要再改选、不要再重新列选项，也不要再问我“选哪个”。',
       run ? `当前阶段：${run.phase}；运行状态：${run.status}。` : '',
+      alreadyHandled.length
+        ? `已交付执行/已接受的旧决策（${alreadyHandled.length} 张，不要重复执行）：${alreadyHandled
+            .map((item) => `${item.riskId}（${item.option || item.reason}）`)
+            .join('、')}。`
+        : '',
       planStale
         ? `计划状态：升级计划 ${planStale.planId} 已过期（pom 在计划生成后被改过、0 项落盘）。第 0 步先调用 quality_upgrade_plan（replace=true）按当前 pom 重新定基线——这是重规划，不是回滚；不要拿过期计划当验收证据，也不要因为它停下来问我。`
         : '',
@@ -1282,22 +1419,100 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       '',
       '执行要求：',
       planStale ? '0. 先按当前 pom 重算升级计划（replace=true）再执行决策；计划过期是提示，不是阻塞。' : '',
-      '1. 按 decisions 顺序逐项执行；每一项开始前先调用 quality_next 确认前提仍然成立。',
-      '2. custom=true 的 plan 是用户逐字填写的原文：按原文理解，不要改写、概括、补全或推断用户没写的意图；原文有歧义或缺少前提时，先停下来问用户。',
-      '3. 每项完成后复跑该卡 verification 里的检查，并把结果写回台账/证据，不要只口头说“已完成”。',
-      '4. 如果某项前提不成立（构建/测试证据与卡片描述不符），立刻停下来，把原因和备选代价列给我，不要自行改选、降级或放行。',
+      ...(entries.length
+        ? [
+            '1. 按 decisions 顺序逐项执行；每一项开始前先调用 quality_next 确认前提仍然成立。',
+            '2. custom=true 的 plan 是用户逐字填写的原文：按原文理解，不要改写、概括、补全或推断用户没写的意图；原文有歧义或缺少前提时，先停下来问用户。',
+            '3. 每项完成后复跑该卡 verification 里的检查，并把结果写回台账/证据，不要只口头说“已完成”。',
+            '4. 如果某项前提不成立（构建/测试证据与卡片描述不符），立刻停下来，把原因和备选代价列给我，不要自行改选、降级或放行。'
+          ]
+        : ['1. decisions 为空：不要重复执行 alreadyHandled 里的旧决策，也不要重新征求这些卡的选择。']),
       '5. 我只确认了上面这些决策；不要替我接受其他风险、不要跳过 verify、不要放行未授权项。',
-      '6. 全部执行完后调用 quality_finalize，把新的 readiness 与剩余阻断告诉我。'
+      remainingBlockers.length
+        ? `6. 决策只是风险卡部分，执行完不要停：继续处理 remainingBlockers 里的其余阻断（共 ${remainingBlockers.length} 项），按质量中心策略逐项修复/补齐证据；构建未通过先把构建补过，密钥未轮换先轮换或清理。每完成一类重新调用 quality_next，不要只报告不动手。`
+        : '6. 决策只是风险卡部分；执行完后继续按 quality_next 指出的剩余项收尾，不要停在决策处。',
+      '7. 全部完成后调用 quality_finalize，把新的 readiness 与剩余阻断告诉我。'
     ].filter((line) => line !== '');
-    await vscode.env.clipboard.writeText(lines.join('\n'));
+    try {
+      await vscode.env.clipboard.writeText(lines.join('\n'));
+    } catch (error) {
+      void vscode.window.showErrorMessage(
+        `写剪贴板失败：${error instanceof Error ? error.message : String(error)}`
+      );
+      return;
+    }
+    if (entries.length) {
+      this.markDecisionsDelivered(
+        root,
+        entries.map((item) => item.riskId),
+        run?.runId,
+        planStale?.planId
+      );
+    }
     this.log(
-      `一次性复制 ${entries.length} 张风险卡的决策（${path.basename(root)}）${planStale ? '，含过期计划重算' : ''}`
+      `一次性复制 ${entries.length} 张新决策（已交付 ${alreadyHandled.length} 张不重复）` +
+        `${planStale ? '，含过期计划重算' : ''}；附带 ${remainingBlockers.length} 项剩余阻断`
     );
+    this.push();
+    if (this.decisionsPanel) {
+      this.renderDecisionsPage();
+    }
     void vscode.window.showInformationMessage(
-      planStale
-        ? `已复制 ${entries.length} 张决策，并附带“先重算过期计划”的第 0 步；粘贴给 AI 即可。`
-        : `已复制 ${entries.length} 张风险卡的最终决策，粘贴给 AI 即可一次性提交。`
+      entries.length
+        ? `已复制 ${entries.length} 张新决策${planStale ? '（含先重算过期计划）' : ''}，并附带 ${remainingBlockers.length} 项剩余阻断；粘贴给 AI 即可。`
+        : `本轮没有新决策；已复制继续收尾的指令和 ${remainingBlockers.length} 项剩余阻断，粘贴给 AI 即可。`
     );
+  }
+
+  /** 复制成功即视为“已交付给 AI”：这批决策以后不再计入待决策、不重复提交 */
+  private markDecisionsDelivered(
+    root: string,
+    riskIds: string[],
+    runId?: string,
+    planId?: string
+  ): void {
+    if (!riskIds.length) {
+      return;
+    }
+    const file = path.join(root, '.quality-center', 'risk-decisions.json');
+    let existing: Array<Record<string, any>> = [];
+    try {
+      const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as { decisions?: Array<Record<string, any>> };
+      existing = Array.isArray(raw.decisions) ? raw.decisions : [];
+    } catch {
+      return;
+    }
+    const now = new Date().toISOString();
+    const wanted = new Set(riskIds);
+    const next = existing.map((item) =>
+      wanted.has(String(item.riskId ?? ''))
+        ? { ...item, deliveredAt: now, deliveredRunId: runId, deliveredPlanId: planId }
+        : item
+    );
+    try {
+      const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+      fs.writeFileSync(
+        tmp,
+        `${JSON.stringify({ schemaVersion: '1', updatedAt: now, decisions: next }, null, 2)}\n`,
+        'utf8'
+      );
+      fs.renameSync(tmp, file);
+      fs.appendFileSync(
+        path.join(root, '.quality-center', 'risk-audit.jsonl'),
+        `${JSON.stringify({
+          at: now,
+          event: 'decisions-delivered',
+          via: 'panel',
+          riskIds,
+          runId,
+          planId
+        })}\n`,
+        'utf8'
+      );
+      this.log(`已把 ${riskIds.length} 张决策标记为交付（${riskIds.join('、')}）`);
+    } catch (error) {
+      this.log(`标记决策已交付失败：${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 
   /**
@@ -3946,18 +4161,25 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       lines.push('', `收尾阻断（${blockers.length} 项）：`);
       blockers.forEach((item, i) => lines.push(`${i + 1}. ${item}`));
     }
+    const decisions = markDeliveredDecisions(root, readRiskDecisions(root, run?.runId));
     const pending = (final?.risks ?? []).filter(
-      (risk) => risk.acceptance?.status !== 'accepted'
+      (risk) =>
+        risk.acceptance?.status !== 'accepted' &&
+        !(decisions[risk.riskId]?.confirmed && decisions[risk.riskId]?.delivered)
     );
-    const decided = Object.entries(readRiskDecisions(root)).filter(
-      ([, item]) => item.confirmed && item.option
+    const decided = Object.entries(decisions).filter(
+      ([, item]) => item.confirmed && item.option && !item.delivered
     );
+    const deliveredCount = Object.values(decisions).filter((item) => item.confirmed && item.delivered).length;
     if (decided.length) {
-      lines.push('', `我已确认的决策（${decided.length} 张）：`);
+      lines.push('', `我已确认、还没交付执行的决策（${decided.length} 张）：`);
       decided.forEach(([riskId, item]) =>
         lines.push(`- ${riskId}：${item.custom ? '其他' : `方案 ${item.option}`} —— ${item.text ?? ''}`)
       );
       lines.push('按这些已确认决策执行，不要再改选；前提不成立就停下来列原因。');
+    }
+    if (deliveredCount) {
+      lines.push('', `另有 ${deliveredCount} 张决策已经交付并执行过，不要重复执行。`);
     }
     if (pending.length) {
       lines.push('', `待接受风险卡（${pending.length} 张）：`);
@@ -3995,15 +4217,25 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       lines.push('', `收尾阻断（${blockers.length} 项）：`);
       blockers.forEach((item, i) => lines.push(`${i + 1}. ${item}`));
     }
+    const decisions = markDeliveredDecisions(root, readRiskDecisions(root, run?.runId));
     const pending = (final?.risks ?? []).filter(
-      (risk) => risk.acceptance?.status !== 'accepted'
+      (risk) =>
+        risk.acceptance?.status !== 'accepted' &&
+        !(decisions[risk.riskId]?.confirmed && decisions[risk.riskId]?.delivered)
     );
-    const decidedTags = Object.entries(readRiskDecisions(root)).filter(
-      ([, item]) => item.confirmed && item.option
+    const decidedTags = Object.entries(decisions).filter(
+      ([, item]) => item.confirmed && item.option && !item.delivered
+    );
+    const deliveredTags = Object.entries(decisions).filter(
+      ([, item]) => item.confirmed && item.delivered
     );
     if (decidedTags.length) {
       lines.push('', `这几张我已经选定方案，不要再改推荐：`);
       decidedTags.forEach(([riskId, item]) => lines.push(`- ${riskId}：方案 ${item.option}`));
+    }
+    if (deliveredTags.length) {
+      lines.push('', `另有 ${deliveredTags.length} 张已经交付执行，不需要重新列方案：`);
+      deliveredTags.forEach(([riskId]) => lines.push(`- ${riskId}`));
     }
     if (pending.length) {
       lines.push('', `待接受风险卡（${pending.length} 张）：`);
@@ -4083,7 +4315,7 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       nonce: createNonce(),
       cspSource: this.decisionsPanel.webview.cspSource,
       signer: os.userInfo().username || 'panel',
-      decisions: readRiskDecisions(root),
+      decisions: markDeliveredDecisions(root, readRiskDecisions(root, run?.runId)),
       run: run
         ? {
             runId: run.runId,
@@ -5255,7 +5487,9 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
         ? { ...finalBase, stale: true as const, staleReason: 'new-plan' as const, currentPlanId: next.plan.planId }
         : finalBase
       : undefined;
-    const final = root ? applyPanelDecisions(root, applyAcceptedRisks(root, finalStale)) : finalStale;
+    const final = root
+      ? applyPanelDecisions(root, applyAcceptedRisks(root, finalStale), run?.runId)
+      : finalStale;
     const activeProject = this.projects.find((project) => project.id === this.activeProjectId);
     const projectSummaries = this.projects.map((project) => {
       const summary = this.readProjectSummary(project);

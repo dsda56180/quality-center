@@ -241,6 +241,10 @@ const checks = {
     provider.includes('applyPanelDecisions') && provider.includes('收到打开决策页请求'),
   sidebarDecisionsCopyWired: (provider.match(/case 'copyAllDecisions'/g) || []).length >= 2 &&
     provider.includes('收到一次性复制决策请求'),
+  decisionDeliveryAware: provider.includes('decisionClosesRisk') &&
+    provider.includes('markDecisionsDelivered') && provider.includes("event: 'decisions-delivered'") &&
+    provider.includes('remainingBlockers') && provider.includes('已交付执行/已接受的旧决策') &&
+    decisionsPage.includes('已交付 AI 执行过，不再重复提交'),
   decisionFullPage: h.includes('data-open-decisions') && provider.includes('showDecisionsPage') &&
     provider.includes('getDecisionsHtml') && decisionsPage.includes('getDecisionsHtml') &&
     decisionsPage.includes('可选方案') && decisionsPage.includes('data-decision-select'),

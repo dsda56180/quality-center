@@ -183,6 +183,8 @@ export interface Snapshot {
         option?: string;
         text?: string;
         custom?: boolean;
+        /** 已经复制给 AI 执行过：不再算待决策，也不重复提交 */
+        delivered?: boolean;
       };
     }[];
     readiness?: {
@@ -1912,7 +1914,7 @@ export function getHtml(nonce: string): string {
     var blockers = f && f.readiness ? (f.readiness.blockers || []) : [];
     var pendingRisks = ((f && f.risks) || []).filter(function (risk) {
       var accepted = risk.acceptance && risk.acceptance.status === 'accepted';
-      var decided = risk.decision && risk.decision.confirmed;
+      var decided = risk.decision && risk.decision.confirmed && !risk.decision.delivered;
       return !accepted && !decided;
     });
     var currentLabel = index >= 0 && index < FLOW_PHASES.length ? FLOW_PHASES[index][1] : '未进入流程';
@@ -2165,7 +2167,8 @@ export function getHtml(nonce: string): string {
           (state.scanning ? ' · 扫描完成后刷新' : ''),
           focus('查看结果', 'wizard'));
         var pendingRisks = (f.risks || []).filter(function (r) {
-          return !(r.acceptance && r.acceptance.status === 'accepted');
+          var delivered = r.decision && r.decision.confirmed && r.decision.delivered;
+          return !(r.acceptance && r.acceptance.status === 'accepted') && !delivered;
         });
         if (pendingRisks.length) {
           add('warn', '⏸ ' + pendingRisks.length + ' 张风险卡待你接受（P0 未接受不可上线）', action('① 去决策（' + pendingRisks.length + ' 项）', 'openDecisions', '在编辑器新页面逐张选择方案并确认'));
