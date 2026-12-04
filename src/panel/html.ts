@@ -1265,7 +1265,6 @@ export function getHtml(nonce: string): string {
   </div>
   <div id="aistatus" class="aistatus"></div>
   <div id="pipeline" class="pipeline"></div>
-  <div id="decisions" class="decisions"></div>
   <div id="summary" class="summary"><span class="hint">尚未扫描</span></div>
   <div id="wizard" class="wizard" style="display:none"></div>
   <div class="tabs" id="tabs">
@@ -1789,7 +1788,8 @@ export function getHtml(nonce: string): string {
         (run.stalled ? '；期间没有新的进度事件，可能仍在跑（构建/扫描），也可能卡住。' : '。') + '</div>';
     }
     if (run.stalled && working) warnings += '<div class="ai-warn">⚠ 已较长时间没有工具活动，AI 可能卡住。</div>';
-    if (run.lastToolError) warnings += '<div class="ai-warn">⚠ 最近一次工具失败：' + esc(shortError(run.lastToolError)) + '</div>';
+    // 已有收尾报告时，顶部消息栏已经给出阻断摘要；这里不再重复同一条失败信息
+    if (run.lastToolError && !state.final) warnings += '<div class="ai-warn">⚠ 最近一次工具失败：' + esc(shortError(run.lastToolError)) + '</div>';
     (run.blocked || []).slice(0, 3).forEach(function (b) {
       warnings += '<div class="ai-block">⛔ ' + esc(b.message) + (b.suggestion ? '（' + esc(b.suggestion) + '）' : '') + '</div>';
     });
@@ -1847,36 +1847,29 @@ export function getHtml(nonce: string): string {
         break;
       }
     }
-    value = value
-      .replace(/\\n/g, ' ')
-      .replace(/\\"/g, '"')
-      .replace(/\\t/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
-    var reason = value.match(/"reason"\s*:\s*"([^"]+)"/);
-    if (reason) {
-      value = reason[1];
+    // 模板字符串会吃掉正则里的反斜杠，这里全部用 split/join 和 charCode，避免转义被吞
+    var BS = String.fromCharCode(92);
+    var NL = String.fromCharCode(10);
+    var CR = String.fromCharCode(13);
+    var TAB = String.fromCharCode(9);
+    value = value.split(BS + 'n').join(' ').split(BS + 't').join(' ');
+    value = value.split(BS + '"').join('"').split(NL).join(' ').split(CR).join(' ').split(TAB).join(' ');
+    var idx = value.indexOf('"reason"');
+    if (idx >= 0) {
+      var colon = value.indexOf(':', idx);
+      var open = value.indexOf('"', colon + 1);
+      var close = open > 0 ? value.indexOf('"', open + 1) : -1;
+      if (open > 0 && close > open) {
+        value = value.slice(open + 1, close);
+      }
     }
+    value = value.split(' ').filter(function (part) { return part !== ''; }).join(' ').trim();
     return value.length > 260 ? value.slice(0, 260) + '…' : value;
   }
 
   function shortText(text, max) {
     var value = String(text || '');
     return value.length > max ? value.slice(0, max) + '…' : value;
-  }
-
-  /** 风险接受的默认到期日；面板与写入必须用同一个值，所以在这里算好一起发过去 */
-  function riskExpiry() {
-    var date = new Date();
-    date.setDate(date.getDate() + 180);
-    var month = String(date.getMonth() + 1);
-    var day = String(date.getDate());
-    return date.getFullYear() + '-' + (month.length < 2 ? '0' + month : month) + '-' + (day.length < 2 ? '0' + day : day);
-  }
-
-  function riskMitigation(risk) {
-    if (!risk) return '';
-    return risk.recommended || (risk.options && risk.options[0]) || '按风险卡的缓解措施执行';
   }
 
   var FLOW_PHASES = [
@@ -2025,100 +2018,7 @@ export function getHtml(nonce: string): string {
     };
   }
 
-  var riskConfirmId = null;
-
-  /** 待你决策：把收尾阻断和待接受的风险卡放到运行态卡片下面，给出可点的接受动作 */
-  function renderDecisions() {
-    var el = document.getElementById('decisions');
-    if (!el) return;
-    var f = state.final;
-    var risks = (f && f.risks) || [];
-    var pending = risks.filter(function (risk) {
-      return !(risk.acceptance && risk.acceptance.status === 'accepted');
-    });
-    var blockers = f && f.readiness ? (f.readiness.blockers || []) : [];
-    var run = state.run || {};
-    var blocked = !!(run.status === 'blocked' || (f && f.status === 'blocked'));
-    var showBlockers = blocked && blockers.length > 0;
-    if (!pending.length && !showBlockers) {
-      el.className = 'decisions';
-      el.innerHTML = '';
-      el.onclick = null;
-      return;
-    }
-    var html = '<div class="decisions-head">⏸ 需要你决策' +
-      (pending.length ? '<span class="decisions-count">' + pending.length + ' 张风险卡待接受</span>' : '') +
-      '<button class="linklike" data-open-decisions="1" title="在编辑器新页面查看全部阻断与风险卡细节">在编辑器打开完整页</button>' +
-      '</div>';
-    if (showBlockers) {
-      html += '<div class="decisions-why">收尾阻断：' + esc(blockers.join('；')) + '</div>';
-    }
-    pending.forEach(function (risk) {
-      var label = risk.level || 'P1';
-      html += '<div class="decisions-item">' +
-        '<div class="decisions-title"><strong>' + esc(label) + '</strong> ' + esc(risk.title || risk.riskId) + '</div>' +
-        (risk.failureMode ? '<div class="decisions-why">失败表现：' + esc(shortText(risk.failureMode, 100)) + '</div>' : '');
-      if (riskConfirmId === risk.riskId) {
-        html += '<div class="decisions-confirm">' +
-          '<span class="decisions-sign">将以 <strong>' + esc(state.signer || '当前用户') + '</strong> 的名义接受，' +
-          '缓解：' + esc(shortText(riskMitigation(risk), 90)) + '；到期：' + esc(riskExpiry()) +
-          '。确认会写入 accepted-risks.json 并留审计记录。</span>' +
-          '<button class="secondary" data-risk-accept="' + esc(risk.riskId) + '">确认接受</button>' +
-          '<button class="secondary" data-risk-cancel="1">取消</button>' +
-          '</div>';
-      } else {
-        html += '<div class="decisions-actions">' +
-          '<button class="secondary" data-risk-ask="' + esc(risk.riskId) + '" title="以你的名义接受该风险，写入 accepted-risks.json">接受</button>' +
-          '<button class="secondary" data-risk-open="1" title="在编辑器新页面看完整风险卡">看完整风险卡</button>' +
-          '</div>';
-      }
-      html += '</div>';
-    });
-    if (pending.length) {
-      html += '<div class="decisions-alt">不想逐张判断？' +
-        '<button class="linklike" data-ask-ai="1" title="把风险卡交给 AI，让它列方案与推荐，你拍板后它再继续">让 AI 列出方案与推荐</button>' +
-        '<span class="decisions-sign">（AI 只列选项，不会替你放行）</span></div>';
-    }
-    el.className = 'decisions on';
-    el.innerHTML = html;
-    el.onclick = function (event) {
-      var target = event.target;
-      if (!target || !target.getAttribute) {
-        return;
-      }
-      if (target.getAttribute('data-ask-ai')) {
-        vscode.postMessage({ type: 'askAiDecisions' });
-        return;
-      }
-      var ask = target.getAttribute('data-risk-ask');
-      if (ask) {
-        riskConfirmId = ask;
-        renderDecisions();
-        return;
-      }
-      if (target.getAttribute('data-risk-cancel')) {
-        riskConfirmId = null;
-        renderDecisions();
-        return;
-      }
-      var accept = target.getAttribute('data-risk-accept');
-      if (accept) {
-        var risk = (risks || []).filter(function (item) { return item.riskId === accept; })[0];
-        riskConfirmId = null;
-        renderDecisions();
-        vscode.postMessage({
-          type: 'acceptRisk',
-          riskId: accept,
-          mitigation: riskMitigation(risk),
-          expiresAt: riskExpiry()
-        });
-        return;
-      }
-      if (target.getAttribute('data-risk-open')) {
-        vscode.postMessage({ type: 'openDecisions' });
-      }
-    };
-  }
+  /** 决策与签字只在编辑器的完整页完成；侧栏不再重复整份风险列表，避免两处状态各说各话 */
 
   /** 顶部消息栏：平时隐藏，只在需要用户知悉或确认/操作时出现 */
   function renderMessages(busy) {
@@ -3479,7 +3379,6 @@ export function getHtml(nonce: string): string {
     renderMcp();
     renderAiStatus();
     renderPipeline();
-    renderDecisions();
     updateTabs();
     renderWizard();
     var deep = state.deepFix;

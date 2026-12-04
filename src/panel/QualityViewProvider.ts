@@ -3661,6 +3661,17 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
 
   /** 在编辑器里开一页“待决策”：侧栏太窄时，把阻断和风险卡的全部字段摊开看 */
   private async showDecisionsPage(): Promise<void> {
+    try {
+      await this.renderDecisionsPage();
+    } catch (error) {
+      this.log(`打开决策页失败：${error instanceof Error ? error.message : String(error)}`);
+      void vscode.window.showErrorMessage(
+        `打开决策页失败：${error instanceof Error ? error.message : String(error)}`
+      );
+    }
+  }
+
+  private async renderDecisionsPage(): Promise<void> {
     const root = this.runner.root();
     if (!root) {
       void vscode.window.showInformationMessage('还没有打开项目。');

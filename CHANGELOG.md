@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.32.33
+
+- 侧栏删除重复的「需要你决策」卡：既然决策与签字统一在编辑器里的完整页完成，面板不再重复列风险卡、也不再放接受按钮，只保留流程卡上的「① 去决策」入口（`verify:panel` 的 `riskDecisions` 换成 `singleDecisionSurface`，断言没有 `#decisions` 与 `renderDecisions` 残留）
+- AI 状态卡在已有收尾报告时不再显示「最近一次工具失败」：顶部消息栏已给出同一组阻断摘要，重复信息没有价值；只有 AI 失败且还没有收尾报告时才显示失败原因
+- 修复 `shortError` 仍回放原始 JSON 的问题：上一版正则写在模板字符串里，反斜杠被构建吞掉（`\s+` 变成 `s+`），JSON 截断后兜底匹配失效；改为 `split/join` + `String.fromCharCode` 做反转义与 `reason` 提取
+
 ## 0.32.32
 
 - 去掉「两块流程」的重复：`AI 已阻塞 / 正在执行` 卡片不再渲染 8 个阶段 chip，阶段链只由下方「流程」卡统一展示（`verify:panel` 新增 `singleFlowDisplay` 断言）

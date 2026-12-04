@@ -226,9 +226,9 @@ const checks = {
     h.includes('sessionLive') && h.includes('run.needsContinue') && h.includes('terminalPhase') &&
     !h.includes('没有正在执行的任务'),
   skipLinesMerged: h.includes('路扫描（') && h.includes('可在工具栏齿轮的扫描设置里重新开启'),
-  riskDecisions: h.includes('renderDecisions') && h.includes('data-risk-accept') &&
-    h.includes('需要你决策') && provider.includes('acceptRisk') && provider.includes('accepted-risks.json') &&
-    provider.includes('risk-audit.jsonl'),
+  singleDecisionSurface: !h.includes('id="decisions"') && !h.includes('renderDecisions') &&
+    h.includes('data-open-decisions') && provider.includes('acceptRisk') &&
+    provider.includes('accepted-risks.json') && provider.includes('risk-audit.jsonl'),
   flowPipeline: h.includes('renderPipeline') && h.includes('id="pipeline"') &&
     h.includes('data-copy-flow') && h.includes('流程 · 当前') && h.includes('下一步：') &&
     provider.includes('copyFlowPrompt') && provider.includes('quality_next'),
