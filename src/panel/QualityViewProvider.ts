@@ -1385,64 +1385,65 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
     const remainingBlockers = (finalAfter?.readiness?.blockers ?? [])
       .map((item) => String(item))
       .filter((line) => !acceptedIds.some((riskId) => line.includes(riskId)));
-    const remainingConditions = (finalAfter?.readiness?.conditions ?? []).map((item) => String(item));
-    const alreadyHandled = risksAfter
+    const remainingConditionCount = (finalAfter?.readiness?.conditions ?? []).length;
+    // 旧决策只给 ID，不再复述标题/理由：AI 的上下文里已经有这些卡
+    const alreadyHandledIds = risksAfter
       .filter((risk) => !openRisks.some((open) => open.riskId === risk.riskId))
       .filter((risk) => risk.acceptance?.status === 'accepted' || decisions[risk.riskId]?.delivered)
-      .map((risk) => ({
-        riskId: risk.riskId,
-        title: risk.title,
-        reason: risk.acceptance?.status === 'accepted' ? 'accepted' : 'delivered',
-        option: risk.acceptance?.option ?? decisions[risk.riskId]?.option ?? ''
-      }));
-    const payload = {
-      project: path.basename(root),
-      phase: run?.phase,
-      reportedAt: new Date().toISOString(),
-      plan: planStale
-        ? { planId: planStale.planId, state: 'stale', mustReplan: true }
-        : undefined,
-      decisions: entries,
-      alreadyHandled,
-      remainingBlockers,
-      remainingConditions
-    };
+      .map((risk) => risk.riskId);
     const heading = entries.length
-      ? `质量中心（${path.basename(root)}）本轮新增 ${entries.length} 张风险卡决策，我已确认，以下是最终结论。`
-      : `质量中心（${path.basename(root)}）本轮没有新增风险卡决策；下面之前的决策都已交付执行，请继续收尾。`;
-    const lines: string[] = [
-      heading,
-      '请一次性按这份结论执行，不要再改选、不要再重新列选项，也不要再问我“选哪个”。',
-      run ? `当前阶段：${run.phase}；运行状态：${run.status}。` : '',
-      alreadyHandled.length
-        ? `已交付执行/已接受的旧决策（${alreadyHandled.length} 张，不要重复执行）：${alreadyHandled
-            .map((item) => `${item.riskId}（${item.option || item.reason}）`)
-            .join('、')}。`
-        : '',
-      planStale
-        ? `计划状态：升级计划 ${planStale.planId} 已过期（pom 在计划生成后被改过、0 项落盘）。第 0 步先调用 quality_upgrade_plan（replace=true）按当前 pom 重新定基线——这是重规划，不是回滚；不要拿过期计划当验收证据，也不要因为它停下来问我。`
-        : '',
+      ? `质量中心（${path.basename(root)}）：新增 ${entries.length} 条风险卡决策，请并入当前修复继续执行。`
+      : `质量中心（${path.basename(root)}）：本轮没有新增风险卡决策，请继续当前修复并收尾。`;
+    const lines: string[] = [heading];
+    if (entries.length) {
+      lines.push('', '新增决策：');
+      entries.forEach((item) => {
+        const option = item.custom ? '其他' : `方案 ${item.option}`;
+        lines.push(`- ${item.riskId}（${item.level}，${option}）：${item.plan || '按该卡方案执行'}`);
+        if (item.verification?.length) {
+          lines.push(`  验证：${item.verification.join('；')}`);
+        }
+      });
+    }
+    if (alreadyHandledIds.length) {
+      lines.push(
+        '',
+        `其余 ${alreadyHandledIds.length} 张已在当前上下文处理过（${alreadyHandledIds.join(
+          '、'
+        )}），不要重复执行，也不要重新征求选择。`
+      );
+    }
+    if (remainingBlockers.length) {
+      lines.push('', '继续收尾（决策只是一部分，执行完不要停）：');
+      remainingBlockers.forEach((item) => lines.push(`- ${item}`));
+      if (remainingConditionCount) {
+        lines.push(
+          `- 另有 ${remainingConditionCount} 项收尾条件（授权闸门/人工判断），按 quality_next 处理，不要越过未授权项。`
+        );
+      }
+    }
+    lines.push(
       '',
-      '```json',
-      JSON.stringify(payload, null, 2),
-      '```',
-      '',
-      '执行要求：',
-      planStale ? '0. 先按当前 pom 重算升级计划（replace=true）再执行决策；计划过期是提示，不是阻塞。' : '',
-      ...(entries.length
-        ? [
-            '1. 按 decisions 顺序逐项执行；每一项开始前先调用 quality_next 确认前提仍然成立。',
-            '2. custom=true 的 plan 是用户逐字填写的原文：按原文理解，不要改写、概括、补全或推断用户没写的意图；原文有歧义或缺少前提时，先停下来问用户。',
-            '3. 每项完成后复跑该卡 verification 里的检查，并把结果写回台账/证据，不要只口头说“已完成”。',
-            '4. 如果某项前提不成立（构建/测试证据与卡片描述不符），立刻停下来，把原因和备选代价列给我，不要自行改选、降级或放行。'
-          ]
-        : ['1. decisions 为空：不要重复执行 alreadyHandled 里的旧决策，也不要重新征求这些卡的选择。']),
-      '5. 我只确认了上面这些决策；不要替我接受其他风险、不要跳过 verify、不要放行未授权项。',
-      remainingBlockers.length
-        ? `6. 决策只是风险卡部分，执行完不要停：继续处理 remainingBlockers 里的其余阻断（共 ${remainingBlockers.length} 项），按质量中心策略逐项修复/补齐证据；构建未通过先把构建补过，密钥未轮换先轮换或清理。每完成一类重新调用 quality_next，不要只报告不动手。`
-        : '6. 决策只是风险卡部分；执行完后继续按 quality_next 指出的剩余项收尾，不要停在决策处。',
-      '7. 全部完成后调用 quality_finalize，把新的 readiness 与剩余阻断告诉我。'
-    ].filter((line) => line !== '');
+      '要求：',
+      entries.length
+        ? '1. custom 文本是用户逐字原文：按原文理解，不要改写、概括、补全或推断；有歧义先停下来问。'
+        : '1. 不要重复执行上面列出的旧决策。'
+    );
+    if (entries.length) {
+      lines.push('2. 按该卡 verification 复跑检查，并把结果写回台账/证据，不要只口头说完成。');
+    }
+    lines.push(
+      `${entries.length ? 3 : 2}. 决策只是一部分：继续你当前的修复批次，优先把构建 package 补过、密钥轮换/清理、剩余可执行项按策略处理，不要只报告不动手。`
+    );
+    if (planStale) {
+      lines.push(
+        `4. 若 quality_next 仍提示计划 ${planStale.planId} 过期：先 quality_upgrade_plan（replace=true）重算基线；这是重规划不是回滚，已完成的修复不要重做。`
+      );
+    }
+    lines.push(
+      `${planStale ? 5 : 4}. 不要替用户接受其他风险、不要跳过 verify、不要放行未授权项；前提不成立时停下来列原因和备选代价。`,
+      `${planStale ? 6 : 5}. 全部完成后调用 quality_finalize，报告新的 readiness 与剩余阻断。`
+    );
     try {
       await vscode.env.clipboard.writeText(lines.join('\n'));
     } catch (error) {
@@ -1460,7 +1461,7 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       );
     }
     this.log(
-      `一次性复制 ${entries.length} 张新决策（已交付 ${alreadyHandled.length} 张不重复）` +
+      `一次性复制 ${entries.length} 张新决策（已交付 ${alreadyHandledIds.length} 张不重复）` +
         `${planStale ? '，含过期计划重算' : ''}；附带 ${remainingBlockers.length} 项剩余阻断`
     );
     this.push();

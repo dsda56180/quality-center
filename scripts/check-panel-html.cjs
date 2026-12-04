@@ -243,13 +243,18 @@ const checks = {
     provider.includes('收到一次性复制决策请求'),
   decisionDeliveryAware: provider.includes('decisionClosesRisk') &&
     provider.includes('markDecisionsDelivered') && provider.includes("event: 'decisions-delivered'") &&
-    provider.includes('remainingBlockers') && provider.includes('已交付执行/已接受的旧决策') &&
+    provider.includes('remainingBlockers') && provider.includes('已在当前上下文处理过') &&
     decisionsPage.includes('decision?.confirmed && decision.delivered') &&
     !decisionsPage.includes('decision?.confirmed && !decision.delivered') &&
     decisionsPage.includes('已交付 AI 执行过，不再重复提交'),
   decidedNeverPending: h.includes('var decided = risk.decision && risk.decision.confirmed;') &&
     h.includes('var decided = r.decision && r.decision.confirmed;') &&
     !h.includes('risk.decision.confirmed && !risk.decision.delivered'),
+  promptStaysContextual: provider.includes('请并入当前修复继续执行') &&
+    provider.includes('已在当前上下文处理过') &&
+    provider.includes('继续收尾（决策只是一部分') &&
+    provider.includes('若 quality_next 仍提示计划') &&
+    !provider.includes('第 0 步先调用 quality_upgrade_plan'),
   decisionFullPage: h.includes('data-open-decisions') && provider.includes('showDecisionsPage') &&
     provider.includes('getDecisionsHtml') && decisionsPage.includes('getDecisionsHtml') &&
     decisionsPage.includes('可选方案') && decisionsPage.includes('data-decision-select'),
@@ -262,7 +267,7 @@ const checks = {
     provider.includes('private confirmRiskDecision') && provider.includes('copyAllDecisions') &&
     provider.includes('keepsResidualRisk') && provider.includes('revokeRiskAcceptance') &&
     decisionsPage.includes('data-accept-residual') &&
-    provider.includes('custom=true 的 plan 是用户逐字填写的原文') &&
+    provider.includes('custom 文本是用户逐字原文') &&
     provider.includes('张风险卡未决策') &&
     provider.includes('risk-decisions.json') && provider.includes("event: 'decision-confirmed'") &&
     provider.includes('quality_next'),
