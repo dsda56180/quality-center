@@ -120,26 +120,9 @@ function riskCard(
       : decision.option ?? defaultLetter
     : defaultLetter;
   const customOn = selectedValue === 'OTHER';
-  const optionHtml = `<div class="field"><div class="label">选择方案（选完点一次「确认决策」即可，不用再单独接受风险）</div>
-    <select class="decision-select" data-decision-select="${esc(risk.riskId)}">
-      ${options
-        .map((item, index) => {
-          const letter = optionLetter(item, index);
-          return `<option value="${esc(letter)}" data-option-text="${esc(item)}"${
-            selectedValue === letter ? ' selected' : ''
-          }>${esc(item)}</option>`;
-        })
-        .join('')}
-      <option value="OTHER" data-option-text="其他（我自己写）"${customOn ? ' selected' : ''}>其他（我自己写）</option>
-    </select>
-    <div class="decision-hint">AI 的 A/B/C 选项按语义判断：选「保留 / 接受差异」会在确认时同时登记残风险，选「回退 / 修复」只记录决策。选「其他」时不做任何推断，你的原文原样提交，是否接受残风险由下面的勾选决定。</div>
-    <textarea class="other-input" data-other-input="${esc(risk.riskId)}" rows="2" placeholder="写清你要的方案、前提和验收标准，例如：不回退 Boot，只把 springfox 换掉并保留 swagger 路径…"${
-      customOn ? '' : ' disabled'
-    }>${esc(customOn ? decision?.text ?? '' : '')}</textarea>
-    <label class="residual-opt" data-residual-wrap="${esc(risk.riskId)}"${customOn ? '' : ' hidden'}>
-      <input type="checkbox" data-accept-residual="${esc(risk.riskId)}"${customOn && accepted ? ' checked' : ''}>
-      <span>这个方案会保留残风险，确认时一并登记接受（默认 180 天后复查）</span>
-    </label></div>`;
+  const optionHtml = `<div class="field"><div class="label">可选方案（AI 原样列出的全部选项）</div>
+    <div class="value">${list(options) || '<span class="muted">这张卡没有预置选项，可直接在下方选「其他」并填写。</span>'}</div>
+    <div class="decision-hint">在下方「确认此决策」旁的下拉框里选一条：A/B/C 按语义判断（保留 / 接受差异会同时登记残风险，回退 / 修复只记录决策）；选「其他」时不推断，原文原样提交，是否接受由勾选决定。</div></div>`;
   return `<section class="risk${accepted ? ' accepted' : ''}" data-risk="${esc(risk.riskId)}">${head}
     ${acceptedLine}
     ${field('改动', risk.change)}
@@ -151,9 +134,29 @@ function riskCard(
     ${field('回滚', risk.rollback)}
     ${listField('验证', risk.verification)}
     ${chosen}
-    <div class="risk-actions">
+    <div class="risk-actions decision-row">
+      <select class="decision-select" data-decision-select="${esc(risk.riskId)}">
+        ${options
+          .map((item, index) => {
+            const letter = optionLetter(item, index);
+            return `<option value="${esc(letter)}" data-option-text="${esc(item)}"${
+              selectedValue === letter ? ' selected' : ''
+            }>${esc(item)}</option>`;
+          })
+          .join('')}
+        <option value="OTHER" data-option-text="其他（我自己写）"${customOn ? ' selected' : ''}>其他（我自己写）</option>
+      </select>
       <button class="primary" data-confirm-choice="${esc(risk.riskId)}">${decision?.confirmed ? '更新此决策' : '确认此决策'}</button>
       <button class="secondary" data-ask="1">让 AI 评估这张卡</button>
+    </div>
+    <div class="other-box" data-other-box="${esc(risk.riskId)}"${customOn ? '' : ' hidden'}>
+      <textarea class="other-input" data-other-input="${esc(risk.riskId)}" rows="2" placeholder="选「其他」时在这里写清你的方案、前提和验收标准；原文会原样提交给 AI，例如：不回退 Boot，只把 springfox 换掉并保留 swagger 路径…"${
+        customOn ? '' : ' disabled'
+      }>${esc(customOn ? decision?.text ?? '' : '')}</textarea>
+      <label class="residual-opt" data-residual-wrap="${esc(risk.riskId)}"${customOn ? '' : ' hidden'}>
+        <input type="checkbox" data-accept-residual="${esc(risk.riskId)}"${customOn && accepted ? ' checked' : ''}>
+        <span>这个方案会保留残风险，确认时一并登记接受（默认 180 天后复查）</span>
+      </label>
     </div>
   </section>`;
 }
@@ -212,7 +215,12 @@ export function getDecisionsHtml(input: DecisionsPageInput): string {
   .field { margin: 6px 0; }
   .field .label { font-size: 11px; color: var(--vscode-descriptionForeground); text-transform: none; }
   .field .value { white-space: pre-wrap; word-break: break-word; }
-  .risk-actions { display: flex; gap: 8px; margin-top: 10px; }
+  .risk-actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; align-items: center; }
+  .decision-row .decision-select { flex: 1 1 260px; width: auto; min-width: 220px; margin-top: 0; }
+  .decision-row button { flex: 0 0 auto; }
+  .other-box { margin-top: 8px; }
+  .other-box[hidden] { display: none; }
+  .muted { color: var(--vscode-descriptionForeground); }
   .confirm { margin-top: 10px; padding: 10px; border: 1px dashed var(--vscode-panel-border); border-radius: 4px; display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
   .confirm[hidden] { display: none; }
   .confirm-line { flex: 1 1 100%; color: var(--vscode-descriptionForeground); font-size: 12px; }
@@ -341,9 +349,14 @@ export function getDecisionsHtml(input: DecisionsPageInput): string {
     if (!box) return;
     const custom = target.value === 'OTHER';
     box.disabled = !custom;
-    const wrap = document.querySelector('[data-residual-wrap="' + riskId + '"]');
+    const wrap = document.querySelector('[data-other-box="' + riskId + '"]');
     if (wrap) wrap.hidden = !custom;
-    if (!box.disabled) box.focus();
+    if (!custom) {
+      const residual = document.querySelector('[data-accept-residual="' + riskId + '"]');
+      if (residual) residual.checked = false;
+    } else {
+      box.focus();
+    }
   });
 </script>
 </body>
