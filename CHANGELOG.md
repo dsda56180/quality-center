@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.32.42
+
+- 修侧栏「② 复制决策给 AI」点了没反应：0.32.41 只在决策页消息处理里加了 `copyAllDecisions`，侧栏消息 switch 没有对应 case，消息到了宿主后无人处理、静默丢弃；现在两个入口都接上，并在输出通道记录「收到一次性复制决策请求」
+- `verify:panel` 新增 `sidebarDecisionsCopyWired`：要求侧栏和决策页各有一处 `case 'copyAllDecisions'`，防止再次出现“按钮能点、消息没人接”
+
 ## 0.32.41
 
 - 侧栏与决策页对齐：`push` 把已确认的决策叠加进快照，流程图卡在判断“还要不要拍板”时同时排除 `decision.confirmed`；决策页全部确认后，侧栏不再出现「去决策（2）」，改为「② 一次性复制决策给 AI」

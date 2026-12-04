@@ -1205,6 +1205,7 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
 
   /** 一次性把用户确认的全部决策交给 AI：要求每张未接受的风险卡都已确认，然后复制结构化结论 */
   private async copyAllDecisions(): Promise<void> {
+    this.log('收到一次性复制决策请求');
     const root = this.runner.root();
     if (!root) {
       void vscode.window.showInformationMessage('还没有打开项目。');
@@ -1559,6 +1560,9 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
         break;
       case 'copyFlowPrompt':
         await this.copyFlowPrompt();
+        break;
+      case 'copyAllDecisions':
+        await this.copyAllDecisions();
         break;
       case 'askAiDecisions':
         await this.askAiDecisions();
