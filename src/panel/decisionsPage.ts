@@ -132,10 +132,14 @@ function riskCard(
         .join('')}
       <option value="OTHER" data-option-text="其他（我自己写）"${customOn ? ' selected' : ''}>其他（我自己写）</option>
     </select>
-    <div class="decision-hint">选「保留 / 接受差异」类方案：确认后同时登记残风险（默认 180 天后复查）；选「回退 / 修复」类方案：只记录决策，执行后用验证关闭，不需要接受残风险。</div>
+    <div class="decision-hint">AI 的 A/B/C 选项按语义判断：选「保留 / 接受差异」会在确认时同时登记残风险，选「回退 / 修复」只记录决策。选「其他」时不做任何推断，你的原文原样提交，是否接受残风险由下面的勾选决定。</div>
     <textarea class="other-input" data-other-input="${esc(risk.riskId)}" rows="2" placeholder="写清你要的方案、前提和验收标准，例如：不回退 Boot，只把 springfox 换掉并保留 swagger 路径…"${
       customOn ? '' : ' disabled'
-    }>${esc(customOn ? decision?.text ?? '' : '')}</textarea></div>`;
+    }>${esc(customOn ? decision?.text ?? '' : '')}</textarea>
+    <label class="residual-opt" data-residual-wrap="${esc(risk.riskId)}"${customOn ? '' : ' hidden'}>
+      <input type="checkbox" data-accept-residual="${esc(risk.riskId)}"${customOn && accepted ? ' checked' : ''}>
+      <span>这个方案会保留残风险，确认时一并登记接受（默认 180 天后复查）</span>
+    </label></div>`;
   return `<section class="risk${accepted ? ' accepted' : ''}" data-risk="${esc(risk.riskId)}">${head}
     ${acceptedLine}
     ${field('改动', risk.change)}
@@ -171,9 +175,7 @@ export function getDecisionsHtml(input: DecisionsPageInput): string {
   );
   const confirmedCount = risks.length - unresolved.length;
   const allDecided = risks.length > 0 && unresolved.length === 0;
-  const copyAllLabel = allDecided
-    ? `一次性复制全部决策给 AI（${risks.length} 项）`
-    : `一次性复制全部决策给 AI（还差 ${unresolved.length} 张）`;
+  const copyAllLabel = `一次性复制全部决策给 AI（已确认 ${confirmedCount}/${risks.length}）`;
   return `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -222,6 +224,9 @@ export function getDecisionsHtml(input: DecisionsPageInput): string {
     background: var(--vscode-dropdown-background, var(--vscode-input-background));
     border: 1px solid var(--vscode-dropdown-border, var(--vscode-input-border, transparent)); border-radius: 2px; }
   .decision-hint { margin-top: 4px; font-size: 11px; color: var(--vscode-descriptionForeground); }
+  .residual-opt { display: flex; gap: 6px; align-items: flex-start; margin-top: 6px; font-size: 12px; cursor: pointer; }
+  .residual-opt[hidden] { display: none; }
+  .residual-opt input { margin-top: 2px; }
   .options { display: flex; flex-direction: column; gap: 4px; margin-top: 2px; }
   .opt { display: flex; gap: 6px; align-items: flex-start; font-size: 12px; cursor: pointer; }
   .opt input { margin-top: 2px; }
@@ -286,7 +291,7 @@ export function getDecisionsHtml(input: DecisionsPageInput): string {
         .join('、')}`
     }</div>
     <div class="foot-actions">
-      <button class="primary" data-copy-all="1"${allDecided ? '' : ' disabled'}>${copyAllLabel}</button>
+      <button class="primary" data-copy-all="1">${copyAllLabel}</button>
       <button class="secondary" data-copy-flow="1">只复制流程状态</button>
       <button class="secondary" data-ask="1">让 AI 列方案</button>
     </div>
@@ -311,16 +316,18 @@ export function getDecisionsHtml(input: DecisionsPageInput): string {
       const other = document.querySelector('[data-other-input="' + choiceId + '"]');
       const customText = other ? other.value.trim() : '';
       if (custom && !customText) {
-        alert('选择了「其他」，请把你要的方案写进输入框。');
+        alert('选择了「其他」，请把你要的方案写进输入框（不能为空）。');
         if (other) other.focus();
         return;
       }
+      const residual = document.querySelector('[data-accept-residual="' + choiceId + '"]');
       vscode.postMessage({
         type: 'confirmRiskDecision',
         riskId: choiceId,
         option: select.value,
         text: custom ? customText : (option ? option.getAttribute('data-option-text') || option.textContent : ''),
-        custom
+        custom,
+        acceptResidual: custom && residual ? residual.checked : false
       });
       return;
     }
@@ -332,7 +339,10 @@ export function getDecisionsHtml(input: DecisionsPageInput): string {
     if (!riskId) return;
     const box = document.querySelector('[data-other-input="' + riskId + '"]');
     if (!box) return;
-    box.disabled = target.value !== 'OTHER';
+    const custom = target.value === 'OTHER';
+    box.disabled = !custom;
+    const wrap = document.querySelector('[data-residual-wrap="' + riskId + '"]');
+    if (wrap) wrap.hidden = !custom;
     if (!box.disabled) box.focus();
   });
 </script>

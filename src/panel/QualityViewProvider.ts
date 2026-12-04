@@ -1071,20 +1071,21 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
 
   /**
    * 用户在决策页确认某张风险卡的方案（含“其他”自定义）：写 risk-decisions.json + 审计。
-   * 确认方案不等于接受残风险，两者分开记录，避免把“回退/升级”误写成“认可现状”。
+   * 自定义文本按原文保存与转发，不用关键词猜它是否保留风险；是否接受由用户勾选决定。
    */
   private confirmRiskDecision(
     riskId: string,
     option: string,
     text: string,
-    custom?: boolean
+    custom?: boolean,
+    acceptResidual?: boolean
   ): void {
     const root = this.runner.root();
     if (!root || !riskId || !option) {
       return;
     }
     if (custom && !text.trim()) {
-      void vscode.window.showWarningMessage(`风险卡 ${riskId} 选择「其他」时必须写清方案内容。`);
+      void vscode.window.showWarningMessage(`风险卡 ${riskId} 选择「其他」时必须填写方案内容，不能为空。`);
       return;
     }
     let report: { risks?: Array<Record<string, any>> } | undefined;
@@ -1151,19 +1152,25 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       return;
     }
     this.log(`面板确认风险卡 ${riskId} 决策 ${option}${custom ? '（自定义）' : ''}（${signer}）`);
-    if (keepsResidualRisk(option, text)) {
-      // 选的是“保留/接受差异”这一类方案：确认动作本身就把残风险一并签字，不再让用户点第二次。
+    // 自定义方案不做语义推断：勾了才接受，没勾就是纯执行方案；AI 的 A/B/C 才按选项文字判断。
+    const keep = custom ? Boolean(acceptResidual) : keepsResidualRisk(option, text);
+    if (keep) {
       this.acceptRisk(riskId, text, undefined, option, text);
       void vscode.window.showInformationMessage(
-        `已确认 ${riskId}：方案 ${option} 会保留残风险，已同时登记接受（默认复查 ${defaultRiskExpiry()}）。`
+        custom
+          ? `已确认 ${riskId}：你的原文已原样记录，并按你的勾选登记了残风险接受（默认复查 ${defaultRiskExpiry()}）。`
+          : `已确认 ${riskId}：方案 ${option} 会保留残风险，已同时登记接受（默认复查 ${defaultRiskExpiry()}）。`
       );
       return;
     }
-    const revoked = this.revokeRiskAcceptance(riskId, `改选消除型方案 ${option}`);
+    const revoked = this.revokeRiskAcceptance(
+      riskId,
+      custom ? '自定义方案未勾选接受残风险' : `改选消除型方案 ${option}`
+    );
     void vscode.window.showInformationMessage(
       revoked
-        ? `已确认 ${riskId} 的决策（方案 ${option}）；这是消除型方案，已撤回先前的接受签字，执行后用验证关闭。`
-        : `已确认 ${riskId} 的决策（方案 ${option}）；这是消除型方案，执行后用验证关闭，不需要接受残风险。`
+        ? `已确认 ${riskId} 的决策（${custom ? '你的原文已原样记录' : `方案 ${option}`}）；未登记接受，已撤回先前的接受签字。`
+        : `已确认 ${riskId} 的决策（${custom ? '你的原文已原样记录' : `方案 ${option}`}）；未登记接受，执行后用验证关闭。`
     );
     this.push();
     if (this.decisionsPanel) {
@@ -1187,9 +1194,9 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
     );
     if (missing.length) {
       void vscode.window.showWarningMessage(
-        `还有 ${missing.length} 张风险卡未确认：${missing
-          .map((risk) => risk.riskId)
-          .join('、')}；全部确认后再一次性复制。`
+        `还有 ${missing.length} 张风险卡未决策，暂不复制：${missing
+          .map((risk) => `${risk.riskId}（${risk.title}）`)
+          .join('、')}。请回到决策页逐张确认后再一次性提交。`
       );
       return;
     }
@@ -1235,10 +1242,11 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       '',
       '执行要求：',
       '1. 按 decisions 顺序逐项执行；每一项开始前先调用 quality_next 确认前提仍然成立。',
-      '2. 每项完成后复跑该卡 verification 里的检查，并把结果写回台账/证据，不要只口头说“已完成”。',
-      '3. 如果某项前提不成立（构建/测试证据与卡片描述不符），立刻停下来，把原因和备选代价列给我，不要自行改选、降级或放行。',
-      '4. 我只确认了上面这些决策；不要替我接受其他风险、不要跳过 verify、不要放行未授权项。',
-      '5. 全部执行完后调用 quality_finalize，把新的 readiness 与剩余阻断告诉我。'
+      '2. custom=true 的 plan 是用户逐字填写的原文：按原文理解，不要改写、概括、补全或推断用户没写的意图；原文有歧义或缺少前提时，先停下来问用户。',
+      '3. 每项完成后复跑该卡 verification 里的检查，并把结果写回台账/证据，不要只口头说“已完成”。',
+      '4. 如果某项前提不成立（构建/测试证据与卡片描述不符），立刻停下来，把原因和备选代价列给我，不要自行改选、降级或放行。',
+      '5. 我只确认了上面这些决策；不要替我接受其他风险、不要跳过 verify、不要放行未授权项。',
+      '6. 全部执行完后调用 quality_finalize，把新的 readiness 与剩余阻断告诉我。'
     ].filter((line) => line !== '');
     await vscode.env.clipboard.writeText(lines.join('\n'));
     this.log(`一次性复制 ${entries.length} 张风险卡的决策（${path.basename(root)}）`);
@@ -4006,6 +4014,7 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
           optionText?: string;
           text?: string;
           custom?: boolean;
+          acceptResidual?: boolean;
         }) => {
           void this.handleDecisionsPageMessage(message);
         }
@@ -4041,6 +4050,7 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
     optionText?: string;
     text?: string;
     custom?: boolean;
+    acceptResidual?: boolean;
   }): Promise<void> {
     switch (message.type) {
       case 'closeDecisions':
@@ -4064,7 +4074,8 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
             message.riskId,
             message.option,
             message.text || message.optionText || '',
-            message.custom
+            message.custom,
+            message.acceptResidual
           );
         }
         break;

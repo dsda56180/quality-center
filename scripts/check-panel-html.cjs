@@ -246,6 +246,9 @@ const checks = {
     decisionsPage.includes('data-copy-all') && decisionsPage.includes('copyAllDecisions') &&
     provider.includes('private confirmRiskDecision') && provider.includes('copyAllDecisions') &&
     provider.includes('keepsResidualRisk') && provider.includes('revokeRiskAcceptance') &&
+    decisionsPage.includes('data-accept-residual') &&
+    provider.includes('custom=true 的 plan 是用户逐字填写的原文') &&
+    provider.includes('张风险卡未决策') &&
     provider.includes('risk-decisions.json') && provider.includes("event: 'decision-confirmed'") &&
     provider.includes('quality_next'),
   singleFlowDisplay: !h.includes('class="ai-steps"') && h.includes('id="pipeline"') &&
