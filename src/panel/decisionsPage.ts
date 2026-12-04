@@ -69,23 +69,6 @@ function optionLetter(text: string, index: number): string {
   return match ? match[1] : String.fromCharCode(65 + index);
 }
 
-function defaultOptionIndex(risk: RiskCard): number {
-  const options = risk.options ?? [];
-  const recommended = String(risk.recommended ?? '').trim();
-  if (!options.length) {
-    return -1;
-  }
-  if (recommended) {
-    const found = options.findIndex(
-      (item) => item.trim() === recommended || item.trim().startsWith(`${recommended}.`) || item.trim().startsWith(`${recommended}、`)
-    );
-    if (found >= 0) {
-      return found;
-    }
-  }
-  return 0;
-}
-
 function riskCard(
   risk: RiskCard,
   signer: string,
@@ -112,17 +95,14 @@ function riskCard(
       )} · 缓解：${esc(acceptance.mitigation ?? '未记录')}</div>`
     : '';
   const options = risk.options ?? [];
-  const pick = defaultOptionIndex(risk);
-  const defaultLetter = pick >= 0 && options[pick] ? optionLetter(options[pick], pick) : 'OTHER';
   const selectedValue = decision?.confirmed
     ? decision.custom
       ? 'OTHER'
-      : decision.option ?? defaultLetter
-    : defaultLetter;
+      : decision.option ?? ''
+    : '';
   const customOn = selectedValue === 'OTHER';
-  const optionHtml = `<div class="field"><div class="label">可选方案（AI 原样列出的全部选项）</div>
-    <div class="value">${list(options) || '<span class="muted">这张卡没有预置选项，可直接在下方选「其他」并填写。</span>'}</div>
-    <div class="decision-hint">在下方「确认此决策」旁的下拉框里选一条：A/B/C 按语义判断（保留 / 接受差异会同时登记残风险，回退 / 修复只记录决策）；选「其他」时不推断，原文原样提交，是否接受由勾选决定。</div></div>`;
+  const optionHtml = `<div class="field"><div class="label">可选方案</div>
+    <div class="value">${list(options) || '<span class="muted">这张卡没有预置选项，可直接在下方选「其他」并填写。</span>'}</div></div>`;
   return `<section class="risk${accepted ? ' accepted' : ''}" data-risk="${esc(risk.riskId)}">${head}
     ${acceptedLine}
     ${field('改动', risk.change)}
@@ -136,6 +116,7 @@ function riskCard(
     ${chosen}
     <div class="risk-actions decision-row">
       <select class="decision-select" data-decision-select="${esc(risk.riskId)}">
+        <option value="" disabled${selectedValue ? '' : ' selected'}>选择方案即确认…</option>
         ${options
           .map((item, index) => {
             const letter = optionLetter(item, index);
@@ -146,17 +127,17 @@ function riskCard(
           .join('')}
         <option value="OTHER" data-option-text="其他（我自己写）"${customOn ? ' selected' : ''}>其他（我自己写）</option>
       </select>
-      <button class="primary" data-confirm-choice="${esc(risk.riskId)}">${decision?.confirmed ? '更新此决策' : '确认此决策'}</button>
       <button class="secondary" data-ask="1">让 AI 评估这张卡</button>
     </div>
     <div class="other-box" data-other-box="${esc(risk.riskId)}"${customOn ? '' : ' hidden'}>
-      <textarea class="other-input" data-other-input="${esc(risk.riskId)}" rows="2" placeholder="选「其他」时在这里写清你的方案、前提和验收标准；原文会原样提交给 AI，例如：不回退 Boot，只把 springfox 换掉并保留 swagger 路径…"${
+      <textarea class="other-input" data-other-input="${esc(risk.riskId)}" rows="2" placeholder="写清你的方案、前提和验收标准；原文会原样提交给 AI"${
         customOn ? '' : ' disabled'
       }>${esc(customOn ? decision?.text ?? '' : '')}</textarea>
       <label class="residual-opt" data-residual-wrap="${esc(risk.riskId)}"${customOn ? '' : ' hidden'}>
         <input type="checkbox" data-accept-residual="${esc(risk.riskId)}"${customOn && accepted ? ' checked' : ''}>
-        <span>这个方案会保留残风险，确认时一并登记接受（默认 180 天后复查）</span>
+        <span>这个方案会保留残风险，保存时一并登记接受（默认 180 天后复查）</span>
       </label>
+      <button class="primary" data-save-custom="${esc(risk.riskId)}">保存自定义决策</button>
     </div>
   </section>`;
 }
@@ -221,23 +202,14 @@ export function getDecisionsHtml(input: DecisionsPageInput): string {
   .other-box { margin-top: 8px; }
   .other-box[hidden] { display: none; }
   .muted { color: var(--vscode-descriptionForeground); }
-  .confirm { margin-top: 10px; padding: 10px; border: 1px dashed var(--vscode-panel-border); border-radius: 4px; display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
-  .confirm[hidden] { display: none; }
-  .confirm-line { flex: 1 1 100%; color: var(--vscode-descriptionForeground); font-size: 12px; }
-  .confirm label { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--vscode-descriptionForeground); }
-  .confirm input { min-width: 260px; padding: 4px 6px; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, transparent); }
   .accept-line { color: var(--vscode-descriptionForeground); font-size: 12px; margin-bottom: 6px; }
   .decision-select { width: 100%; box-sizing: border-box; margin-top: 2px; padding: 5px 8px; font-family: var(--vscode-font-family);
     font-size: 12px; color: var(--vscode-dropdown-foreground, var(--vscode-foreground));
     background: var(--vscode-dropdown-background, var(--vscode-input-background));
     border: 1px solid var(--vscode-dropdown-border, var(--vscode-input-border, transparent)); border-radius: 2px; }
-  .decision-hint { margin-top: 4px; font-size: 11px; color: var(--vscode-descriptionForeground); }
   .residual-opt { display: flex; gap: 6px; align-items: flex-start; margin-top: 6px; font-size: 12px; cursor: pointer; }
   .residual-opt[hidden] { display: none; }
   .residual-opt input { margin-top: 2px; }
-  .options { display: flex; flex-direction: column; gap: 4px; margin-top: 2px; }
-  .opt { display: flex; gap: 6px; align-items: flex-start; font-size: 12px; cursor: pointer; }
-  .opt input { margin-top: 2px; }
   .chosen { margin-top: 6px; font-size: 12px; color: var(--vscode-testing-iconPassed, #73c991); }
   .other-input { width: 100%; box-sizing: border-box; margin-top: 6px; padding: 6px 8px; font-family: var(--vscode-font-family);
     font-size: 12px; color: var(--vscode-input-foreground); background: var(--vscode-input-background);
@@ -315,16 +287,13 @@ export function getDecisionsHtml(input: DecisionsPageInput): string {
     if (target.getAttribute('data-copy-all')) { vscode.postMessage({ type: 'copyAllDecisions' }); return; }
     if (target.getAttribute('data-copy-flow')) { vscode.postMessage({ type: 'copyFlowPrompt' }); return; }
     if (target.getAttribute('data-ask')) { vscode.postMessage({ type: 'askAiDecisions' }); return; }
-    const choiceId = target.getAttribute('data-confirm-choice');
+    const choiceId = target.getAttribute('data-save-custom');
     if (choiceId) {
       const select = document.querySelector('[data-decision-select="' + choiceId + '"]');
-      if (!select) return;
-      const custom = select.value === 'OTHER';
-      const option = select.options[select.selectedIndex];
       const other = document.querySelector('[data-other-input="' + choiceId + '"]');
       const customText = other ? other.value.trim() : '';
-      if (custom && !customText) {
-        alert('选择了「其他」，请把你要的方案写进输入框（不能为空）。');
+      if (!customText) {
+        alert('请把你要的方案写进输入框，不能为空。');
         if (other) other.focus();
         return;
       }
@@ -332,10 +301,10 @@ export function getDecisionsHtml(input: DecisionsPageInput): string {
       vscode.postMessage({
         type: 'confirmRiskDecision',
         riskId: choiceId,
-        option: select.value,
-        text: custom ? customText : (option ? option.getAttribute('data-option-text') || option.textContent : ''),
-        custom,
-        acceptResidual: custom && residual ? residual.checked : false
+        option: select && select.value !== 'OTHER' ? select.value : 'OTHER',
+        text: customText,
+        custom: true,
+        acceptResidual: residual ? residual.checked : false
       });
       return;
     }
@@ -346,17 +315,30 @@ export function getDecisionsHtml(input: DecisionsPageInput): string {
     const riskId = target.getAttribute('data-decision-select');
     if (!riskId) return;
     const box = document.querySelector('[data-other-input="' + riskId + '"]');
-    if (!box) return;
     const custom = target.value === 'OTHER';
-    box.disabled = !custom;
     const wrap = document.querySelector('[data-other-box="' + riskId + '"]');
     if (wrap) wrap.hidden = !custom;
-    if (!custom) {
-      const residual = document.querySelector('[data-accept-residual="' + riskId + '"]');
-      if (residual) residual.checked = false;
-    } else {
-      box.focus();
+    if (box) {
+      box.disabled = !custom;
     }
+    if (custom) {
+      if (box) box.focus();
+      return;
+    }
+    if (!target.value) {
+      return;
+    }
+    const residual = document.querySelector('[data-accept-residual="' + riskId + '"]');
+    if (residual) residual.checked = false;
+    const option = target.options[target.selectedIndex];
+    vscode.postMessage({
+      type: 'confirmRiskDecision',
+      riskId,
+      option: target.value,
+      text: option ? option.getAttribute('data-option-text') || option.textContent : '',
+      custom: false,
+      acceptResidual: false
+    });
   });
 </script>
 </body>

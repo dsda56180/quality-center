@@ -240,16 +240,16 @@ const checks = {
     provider.includes('收到打开决策页请求'),
   decisionFullPage: h.includes('data-open-decisions') && provider.includes('showDecisionsPage') &&
     provider.includes('getDecisionsHtml') && decisionsPage.includes('getDecisionsHtml') &&
-    decisionsPage.includes('同时登记残风险') && decisionsPage.includes('data-decision-select'),
+    decisionsPage.includes('可选方案') && decisionsPage.includes('data-decision-select'),
   decisionOptionSelectable: decisionsPage.includes('data-decision-select') &&
-    decisionsPage.includes('value="OTHER"') && decisionsPage.includes('data-confirm-choice') &&
-    decisionsPage.includes('data-copy-all') && decisionsPage.includes('copyAllDecisions') &&
+    decisionsPage.includes('选择方案即确认') && decisionsPage.includes('data-save-custom') &&
+    !decisionsPage.includes('data-confirm-choice') &&
+    decisionsPage.includes('value="OTHER"') && decisionsPage.includes('data-copy-all') &&
+    decisionsPage.includes('copyAllDecisions') && decisionsPage.includes('risk-actions decision-row') &&
+    decisionsPage.includes('data-other-box') && !decisionsPage.includes('AI 原样列出的全部选项') &&
     provider.includes('private confirmRiskDecision') && provider.includes('copyAllDecisions') &&
     provider.includes('keepsResidualRisk') && provider.includes('revokeRiskAcceptance') &&
     decisionsPage.includes('data-accept-residual') &&
-    decisionsPage.includes('AI 原样列出的全部选项') &&
-    decisionsPage.includes('risk-actions decision-row') &&
-    decisionsPage.includes('data-other-box') &&
     provider.includes('custom=true 的 plan 是用户逐字填写的原文') &&
     provider.includes('张风险卡未决策') &&
     provider.includes('risk-decisions.json') && provider.includes("event: 'decision-confirmed'") &&
