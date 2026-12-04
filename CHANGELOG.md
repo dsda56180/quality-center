@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.32.34
+
+- 决策页的风险卡「可选方案」从只读列表改成可选择的单选：A/B/C 前有 radio，默认勾选 AI 推荐项，用户可以直接拍板
+- 新增「按所选方案继续（复制给 AI）」：记录选择到 `.quality-center/risk-decisions.json` 并追加 `option-selected` 审计事件，同时把「按方案 X 执行、不要改选、前提不成立就停下来」的指令复制到剪贴板
+- 「选择方案」与「接受残风险」分开：选 B 回退或 C 升级不会被误记成认可现状；接受时若已选方案，会把 `option/optionText` 一并写进 `accepted-risks.json` 的 `acceptance`
+- 「复制给 AI 继续」会带上已选定的方案清单，AI 不再重复推荐或擅自改选；`verify:panel` 新增 `decisionOptionSelectable` 断言
+
 ## 0.32.33
 
 - 侧栏删除重复的「需要你决策」卡：既然决策与签字统一在编辑器里的完整页完成，面板不再重复列风险卡、也不再放接受按钮，只保留流程卡上的「① 去决策」入口（`verify:panel` 的 `riskDecisions` 换成 `singleDecisionSurface`，断言没有 `#decisions` 与 `renderDecisions` 残留）

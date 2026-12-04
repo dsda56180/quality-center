@@ -238,6 +238,10 @@ const checks = {
   decisionFullPage: h.includes('data-open-decisions') && provider.includes('showDecisionsPage') &&
     provider.includes('getDecisionsHtml') && decisionsPage.includes('getDecisionsHtml') &&
     decisionsPage.includes('accepted-risks.json') && decisionsPage.includes('confirm[hidden]'),
+  decisionOptionSelectable: decisionsPage.includes('type="radio"') &&
+    decisionsPage.includes('data-handoff') && decisionsPage.includes('chooseRiskOption') &&
+    provider.includes('private chooseRiskOption') && provider.includes('risk-decisions.json') &&
+    provider.includes("event: 'option-selected'") && provider.includes('quality_next'),
   singleFlowDisplay: !h.includes('class="ai-steps"') && h.includes('id="pipeline"') &&
     h.includes('renderPipeline'),
   scanScopeHonest: agentApi.includes('本次扫描范围只包含') && agentApi.includes('skipDisabled') &&
