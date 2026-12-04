@@ -1811,15 +1811,52 @@ export function getHtml(nonce: string): string {
       }
     }
     el.className = 'aistatus on' + (blocked ? ' blocked' : '');
+    // 阶段链只由下方「流程」卡统一展示，这里不再重复一遍 phase chip，避免两块“流程”
     el.innerHTML =
       '<div class="ai-head"><span class="ai-dot"></span>' + esc(title) + '</div>' +
       '<div class="ai-meta">' + esc(meta) + '</div>' +
-      ((working || blocked || confirm) ? '<div class="ai-steps">' + steps + '</div>' : '') +
       warnings;
   }
 
+  /** 把 MCP 双层 content→text→JSON 的错误压成一句可读原因，失败时也不整段回放原文 */
   function shortError(text) {
-    var value = String(text || '');
+    var raw = String(text || '');
+    var value = raw;
+    for (var depth = 0; depth < 8; depth++) {
+      var trimmed = value.trim();
+      if (!trimmed || (trimmed.charAt(0) !== '{' && trimmed.charAt(0) !== '[')) {
+        break;
+      }
+      try {
+        var parsed = JSON.parse(trimmed);
+        var next = null;
+        if (parsed && typeof parsed === 'object') {
+          if (Array.isArray(parsed.content) && parsed.content[0] && typeof parsed.content[0].text === 'string') {
+            next = parsed.content[0].text;
+          } else if (typeof parsed.text === 'string') {
+            next = parsed.text;
+          } else if (typeof parsed.error === 'string') {
+            next = parsed.error;
+          }
+        }
+        if (!next) {
+          break;
+        }
+        value = next;
+      } catch (error) {
+        break;
+      }
+    }
+    value = value
+      .replace(/\\n/g, ' ')
+      .replace(/\\"/g, '"')
+      .replace(/\\t/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    var reason = value.match(/"reason"\s*:\s*"([^"]+)"/);
+    if (reason) {
+      value = reason[1];
+    }
     return value.length > 260 ? value.slice(0, 260) + '…' : value;
   }
 

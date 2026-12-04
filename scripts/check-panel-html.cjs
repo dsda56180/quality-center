@@ -238,6 +238,8 @@ const checks = {
   decisionFullPage: h.includes('data-open-decisions') && provider.includes('showDecisionsPage') &&
     provider.includes('getDecisionsHtml') && decisionsPage.includes('getDecisionsHtml') &&
     decisionsPage.includes('accepted-risks.json') && decisionsPage.includes('confirm[hidden]'),
+  singleFlowDisplay: !h.includes('class="ai-steps"') && h.includes('id="pipeline"') &&
+    h.includes('renderPipeline'),
   scanScopeHonest: agentApi.includes('本次扫描范围只包含') && agentApi.includes('skipDisabled') &&
     agentOps.includes('limitedTo:'),
   actorAwareBusy: h.includes('actorName') && h.includes("run.actor.kind === 'mcp'"),
