@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.32.35
+
+- 风险卡的方案选择从“选完立刻复制单张”改成“先确认决策”：每张卡点「确认此决策」才写 `risk-decisions.json` 与 `decision-confirmed` 审计，卡片状态变成「已确认决策」，可以重复修改后再次确认
+- 每个方案组新增「其他（我自己写）」选项与文本框：不复用 AI 的 A/B/C 时，可以写清自己的方案、前提和验收标准，确认时一并记录
+- 决策页底部新增总进度「已确认 N/M 张」与「一次性复制全部决策给 AI」：只有在未接受的风险卡全部确认后才可点击，否则按钮置灰并列出还差哪几张
+- 一次复制的不是单张指令，而是整轮结构化结论：包含项目、阶段、每张卡的 `riskId/level/title/status/option/custom/plan/verification`，并附“按顺序执行、逐项 quality_next、复跑验证写证据、前提不成立就停”的统一要求
+- `verify:panel` 的 `decisionOptionSelectable` 改为校验 OTHER 输入、确认按钮、一次性复制入口与 `decision-confirmed` 审计
+
 ## 0.32.34
 
 - 决策页的风险卡「可选方案」从只读列表改成可选择的单选：A/B/C 前有 radio，默认勾选 AI 推荐项，用户可以直接拍板

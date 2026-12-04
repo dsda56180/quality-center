@@ -542,11 +542,17 @@ interface AcceptedRiskHit {
   expiresAt?: string;
 }
 
-/** 用户在决策页为风险卡选定的方案；和“接受残风险”分开记录 */
+/** 用户在决策页确认的方案；和“接受残风险”分开记录 */
 function readRiskDecisions(
   root: string
-): Record<string, { option?: string; text?: string; at?: string }> {
-  const result: Record<string, { option?: string; text?: string; at?: string }> = {};
+): Record<
+  string,
+  { option?: string; text?: string; at?: string; custom?: boolean; confirmed?: boolean }
+> {
+  const result: Record<
+    string,
+    { option?: string; text?: string; at?: string; custom?: boolean; confirmed?: boolean }
+  > = {};
   try {
     const raw = JSON.parse(
       fs.readFileSync(path.join(root, '.quality-center', 'risk-decisions.json'), 'utf8')
@@ -559,7 +565,9 @@ function readRiskDecisions(
       result[riskId] = {
         option: item.option ? String(item.option) : undefined,
         text: item.text ? String(item.text) : undefined,
-        at: item.at ? String(item.at) : undefined
+        at: item.chosenAt ? String(item.chosenAt) : item.at ? String(item.at) : undefined,
+        custom: Boolean(item.custom),
+        confirmed: item.confirmed !== false
       };
     }
   } catch {
@@ -1051,12 +1059,21 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
   }
 
   /**
-   * 用户在决策页选定某张风险卡的方案：写 risk-decisions.json + 审计，并把“按此方案执行”的指令复制到剪贴板。
-   * 选定方案不等于接受残风险，两者分开记录，避免把“回退/升级”误写成“认可现状”。
+   * 用户在决策页确认某张风险卡的方案（含“其他”自定义）：写 risk-decisions.json + 审计。
+   * 确认方案不等于接受残风险，两者分开记录，避免把“回退/升级”误写成“认可现状”。
    */
-  private chooseRiskOption(riskId: string, option: string, text: string): void {
+  private confirmRiskDecision(
+    riskId: string,
+    option: string,
+    text: string,
+    custom?: boolean
+  ): void {
     const root = this.runner.root();
     if (!root || !riskId || !option) {
+      return;
+    }
+    if (custom && !text.trim()) {
+      void vscode.window.showWarningMessage(`风险卡 ${riskId} 选择「其他」时必须写清方案内容。`);
       return;
     }
     let report: { risks?: Array<Record<string, any>> } | undefined;
@@ -1069,7 +1086,7 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
     }
     const risk = (report?.risks ?? []).find((item) => String(item.riskId ?? '') === riskId);
     if (!risk) {
-      void vscode.window.showWarningMessage(`最终报告里找不到风险卡 ${riskId}；先重新收尾再选方案。`);
+      void vscode.window.showWarningMessage(`最终报告里找不到风险卡 ${riskId}；先重新收尾再决策。`);
       return;
     }
     const signer = os.userInfo().username || 'panel';
@@ -1088,6 +1105,8 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       title: risk.title,
       option,
       text,
+      custom: Boolean(custom),
+      confirmed: true,
       chosenBy: signer,
       chosenAt: new Date().toISOString()
     });
@@ -1104,35 +1123,103 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
         path.join(root, '.quality-center', 'risk-audit.jsonl'),
         `${JSON.stringify({
           at: new Date().toISOString(),
-          event: 'option-selected',
+          event: 'decision-confirmed',
           via: 'panel',
           riskId,
           option,
           text,
+          custom: Boolean(custom),
           chosenBy: signer
         })}\n`,
         'utf8'
       );
     } catch (error) {
       void vscode.window.showErrorMessage(
-        `记录风险卡 ${riskId} 的方案失败：${error instanceof Error ? error.message : String(error)}`
+        `记录风险卡 ${riskId} 的决策失败：${error instanceof Error ? error.message : String(error)}`
       );
       return;
     }
-    const prompt = [
-      `质量中心风险卡 ${riskId}（${String(risk.title ?? '')}）：我选择方案 ${option} —— ${text}。`,
-      '请严格按这个方案执行，不要自行改选其他方案。',
-      '开始前先调用 quality_next 确认当前阶段与前提；执行后复跑验证并把证据写回台账。',
-      '如果这个方案的前提不成立（构建/测试证据与卡片描述不符），停下来把原因和备选代价列给我，不要直接降级或放行。',
-    ].join('\n');
-    void vscode.env.clipboard.writeText(prompt);
-    this.log(`面板选定风险卡 ${riskId} 方案 ${option}（${signer}）`);
-    void vscode.window.showInformationMessage(
-      `已记录 ${riskId} 的方案 ${option}；执行指令已复制，粘贴给 AI 继续。`
-    );
+    this.log(`面板确认风险卡 ${riskId} 决策 ${option}${custom ? '（自定义）' : ''}（${signer}）`);
+    void vscode.window.showInformationMessage(`已确认 ${riskId} 的决策，继续确认其余风险卡。`);
     if (this.decisionsPanel) {
       this.renderDecisionsPage();
     }
+  }
+
+  /** 一次性把用户确认的全部决策交给 AI：要求每张未接受的风险卡都已确认，然后复制结构化结论 */
+  private async copyAllDecisions(): Promise<void> {
+    const root = this.runner.root();
+    if (!root) {
+      void vscode.window.showInformationMessage('还没有打开项目。');
+      return;
+    }
+    const run = runSnapshot(root);
+    const final = applyAcceptedRisks(root, readFinalSummary(root, run));
+    const risks = final?.risks ?? [];
+    const decisions = readRiskDecisions(root);
+    const missing = risks.filter(
+      (risk) => risk.acceptance?.status !== 'accepted' && !decisions[risk.riskId]?.confirmed
+    );
+    if (missing.length) {
+      void vscode.window.showWarningMessage(
+        `还有 ${missing.length} 张风险卡未确认：${missing
+          .map((risk) => risk.riskId)
+          .join('、')}；全部确认后再一次性复制。`
+      );
+      return;
+    }
+    if (!risks.length) {
+      void vscode.window.showWarningMessage('本轮没有风险卡，没有可提交的决策。');
+      return;
+    }
+    const entries = risks.map((risk) => {
+      const acceptance = risk.acceptance ?? {};
+      const decision = decisions[risk.riskId];
+      const accepted = acceptance.status === 'accepted';
+      return {
+        riskId: risk.riskId,
+        level: risk.level,
+        title: risk.title,
+        status: accepted ? 'accepted' : 'confirmed',
+        option: accepted ? acceptance.option ?? '' : decision?.option ?? '',
+        custom: accepted ? false : Boolean(decision?.custom),
+        plan: accepted
+          ? acceptance.optionText ?? acceptance.mitigation ?? ''
+          : decision?.text ?? '',
+        acceptedBy: accepted ? acceptance.acceptedBy : decision ? os.userInfo().username || 'panel' : undefined,
+        expiresAt: accepted ? acceptance.expiresAt : undefined,
+        verification: Array.isArray(risk.verification)
+          ? risk.verification.slice(0, 5).map((item) => String(item))
+          : undefined
+      };
+    });
+    const payload = {
+      project: path.basename(root),
+      phase: run?.phase,
+      reportedAt: new Date().toISOString(),
+      decisions: entries
+    };
+    const lines: string[] = [
+      `质量中心（${path.basename(root)}）这一轮的 ${entries.length} 张风险卡决策我已全部确认，以下是最终结论。`,
+      '请一次性按这份结论执行，不要再改选、不要再重新列选项，也不要再问我“选哪个”。',
+      run ? `当前阶段：${run.phase}；运行状态：${run.status}。` : '',
+      '',
+      '```json',
+      JSON.stringify(payload, null, 2),
+      '```',
+      '',
+      '执行要求：',
+      '1. 按 decisions 顺序逐项执行；每一项开始前先调用 quality_next 确认前提仍然成立。',
+      '2. 每项完成后复跑该卡 verification 里的检查，并把结果写回台账/证据，不要只口头说“已完成”。',
+      '3. 如果某项前提不成立（构建/测试证据与卡片描述不符），立刻停下来，把原因和备选代价列给我，不要自行改选、降级或放行。',
+      '4. 我只确认了上面这些决策；不要替我接受其他风险、不要跳过 verify、不要放行未授权项。',
+      '5. 全部执行完后调用 quality_finalize，把新的 readiness 与剩余阻断告诉我。'
+    ].filter((line) => line !== '');
+    await vscode.env.clipboard.writeText(lines.join('\n'));
+    this.log(`一次性复制 ${entries.length} 张风险卡的决策（${path.basename(root)}）`);
+    void vscode.window.showInformationMessage(
+      `已复制 ${entries.length} 张风险卡的最终决策，粘贴给 AI 即可一次性提交。`
+    );
   }
 
   private log(message: string): void {
@@ -3731,13 +3818,15 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
     const pending = (final?.risks ?? []).filter(
       (risk) => risk.acceptance?.status !== 'accepted'
     );
-    const decided = Object.entries(readRiskDecisions(root)).filter(([, item]) => item.option);
+    const decided = Object.entries(readRiskDecisions(root)).filter(
+      ([, item]) => item.confirmed && item.option
+    );
     if (decided.length) {
-      lines.push('', `我已在决策页选定方案（${decided.length} 张）：`);
+      lines.push('', `我已确认的决策（${decided.length} 张）：`);
       decided.forEach(([riskId, item]) =>
-        lines.push(`- ${riskId}：方案 ${item.option} —— ${item.text ?? ''}`)
+        lines.push(`- ${riskId}：${item.custom ? '其他' : `方案 ${item.option}`} —— ${item.text ?? ''}`)
       );
-      lines.push('按这些选定方案执行，不要再改选；前提不成立就停下来列原因。');
+      lines.push('按这些已确认决策执行，不要再改选；前提不成立就停下来列原因。');
     }
     if (pending.length) {
       lines.push('', `待接受风险卡（${pending.length} 张）：`);
@@ -3778,7 +3867,9 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
     const pending = (final?.risks ?? []).filter(
       (risk) => risk.acceptance?.status !== 'accepted'
     );
-    const decidedTags = Object.entries(readRiskDecisions(root)).filter(([, item]) => item.option);
+    const decidedTags = Object.entries(readRiskDecisions(root)).filter(
+      ([, item]) => item.confirmed && item.option
+    );
     if (decidedTags.length) {
       lines.push('', `这几张我已经选定方案，不要再改推荐：`);
       decidedTags.forEach(([riskId, item]) => lines.push(`- ${riskId}：方案 ${item.option}`));
@@ -3837,6 +3928,7 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
           option?: string;
           optionText?: string;
           text?: string;
+          custom?: boolean;
         }) => {
           void this.handleDecisionsPageMessage(message);
         }
@@ -3871,6 +3963,7 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
     option?: string;
     optionText?: string;
     text?: string;
+    custom?: boolean;
   }): Promise<void> {
     switch (message.type) {
       case 'closeDecisions':
@@ -3879,15 +3972,23 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       case 'refreshDecisions':
         await this.showDecisionsPage();
         break;
+      case 'copyAllDecisions':
+        await this.copyAllDecisions();
+        break;
       case 'copyFlowPrompt':
         await this.copyFlowPrompt();
         break;
       case 'askAiDecisions':
         await this.askAiDecisions();
         break;
-      case 'chooseRiskOption':
+      case 'confirmRiskDecision':
         if (message.riskId && message.option) {
-          this.chooseRiskOption(message.riskId, message.option, message.text || message.optionText || '');
+          this.confirmRiskDecision(
+            message.riskId,
+            message.option,
+            message.text || message.optionText || '',
+            message.custom
+          );
         }
         break;
       case 'acceptRisk':

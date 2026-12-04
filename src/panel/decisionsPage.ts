@@ -16,8 +16,11 @@ export interface DecisionsPageInput {
     lastTool?: string;
   };
   final?: Snapshot['final'];
-  /** 用户已经为某张风险卡选定的方案（来自 risk-decisions.json） */
-  decisions?: Record<string, { option?: string; text?: string; at?: string }>;
+  /** 用户已经确认的决策（来自 risk-decisions.json） */
+  decisions?: Record<
+    string,
+    { option?: string; text?: string; at?: string; custom?: boolean; confirmed?: boolean }
+  >;
   next?: {
     action?: string;
     why?: string;
@@ -86,20 +89,22 @@ function defaultOptionIndex(risk: RiskCard): number {
 function riskCard(
   risk: RiskCard,
   signer: string,
-  decision?: { option?: string; text?: string; at?: string }
+  decision?: { option?: string; text?: string; at?: string; custom?: boolean; confirmed?: boolean }
 ): string {
   const acceptance = risk.acceptance ?? {};
   const accepted = acceptance.status === 'accepted';
+  const pendingState = decision?.confirmed ? 'ok' : 'pending';
+  const stateText = accepted ? '已接受' : decision?.confirmed ? '已确认决策' : '待决策';
   const chosen = decision?.option
-    ? `<div class="chosen">已选定方案 <strong>${esc(decision.option)}</strong>：${esc(decision.text ?? '')}${
-        decision.at ? `（${esc(decision.at.slice(0, 19).replace('T', ' '))}）` : ''
-      }</div>`
+    ? `<div class="chosen">已确认决策 <strong>${decision.custom ? '其他' : `方案 ${esc(decision.option)}`}</strong>：${esc(
+        decision.text ?? ''
+      )}${decision.at ? `（${esc(decision.at.slice(0, 19).replace('T', ' '))}）` : ''}</div>`
     : '';
   const head = `<div class="risk-head">
     <span class="badge ${esc(risk.level)}">${esc(risk.level)}</span>
     <span class="risk-id">${esc(risk.riskId)}</span>
     <span class="risk-title">${esc(risk.title)}</span>
-    <span class="state ${accepted ? 'ok' : 'pending'}">${accepted ? '已接受' : '待接受'}</span>
+    <span class="state ${accepted ? 'ok' : pendingState}">${stateText}</span>
   </div>`;
   if (accepted) {
     return `<section class="risk accepted" data-risk="${esc(risk.riskId)}">${head}
@@ -114,32 +119,39 @@ function riskCard(
   }
   const options = risk.options ?? [];
   const pick = defaultOptionIndex(risk);
-  const optionHtml = options.length
-    ? `<div class="field"><div class="label">选择方案（选中后可交给 AI 执行）</div><div class="options">${options
+  const chosenIndex = decision?.custom
+    ? options.length
+    : options.findIndex((item, index) => optionLetter(item, index) === decision?.option);
+  const customOn = Boolean(decision?.custom);
+  const optionHtml = `<div class="field"><div class="label">选择方案（可以选 AI 的提案，也可以自己写）</div><div class="options">
+      ${options
         .map((item, index) => {
           const letter = optionLetter(item, index);
-          return `<label class="opt"><input type="radio" name="opt-${esc(risk.riskId)}" value="${esc(letter)}" data-option-text="${esc(item)}"${
-            index === pick ? ' checked' : ''
-          }><span>${esc(item)}</span></label>`;
+          const checked = decision?.confirmed ? index === chosenIndex : index === pick && !customOn;
+          return `<label class="opt"><input type="radio" name="opt-${esc(risk.riskId)}" value="${esc(letter)}" data-option-text="${esc(
+            item
+          )}"${checked ? ' checked' : ''}><span>${esc(item)}</span></label>`;
         })
-        .join('')}</div></div>`
-    : '';
+        .join('')}
+      <label class="opt"><input type="radio" name="opt-${esc(risk.riskId)}" value="OTHER" data-other-radio="${esc(
+        risk.riskId
+      )}"${customOn ? ' checked' : ''}><span>其他（我自己写）</span></label>
+    </div>
+    <textarea class="other-input" data-other-input="${esc(risk.riskId)}" rows="2" placeholder="写清你要的方案、前提和验收标准，例如：不回退 Boot，只把 springfox 换掉并保留 swagger 路径…"${
+      customOn ? '' : ' disabled'
+    }>${esc(customOn ? decision?.text ?? '' : '')}</textarea></div>`;
   return `<section class="risk" data-risk="${esc(risk.riskId)}">${head}
     ${field('改动', risk.change)}
     ${field('影响', risk.impact)}
     ${field('失败表现', risk.failureMode)}
     ${listField('证据', risk.evidence)}
-    ${optionHtml || listField('可选方案', risk.options)}
+    ${optionHtml}
     ${field('推荐', risk.recommended)}
     ${field('回滚', risk.rollback)}
     ${listField('验证', risk.verification)}
     ${chosen}
     <div class="risk-actions">
-      ${
-        options.length
-          ? `<button class="primary" data-handoff="${esc(risk.riskId)}" title="记录所选方案，并把执行指令复制给 AI">按所选方案继续（复制给 AI）</button>`
-          : ''
-      }
+      <button class="primary" data-confirm-choice="${esc(risk.riskId)}">${decision?.confirmed ? '更新此决策' : '确认此决策'}</button>
       <button class="secondary" data-accept="${esc(risk.riskId)}">接受此风险</button>
       <button class="secondary" data-ask="1">让 AI 评估这张卡</button>
     </div>
@@ -175,6 +187,14 @@ export function getDecisionsHtml(input: DecisionsPageInput): string {
   const cards = risks
     .map((risk) => riskCard(risk, input.signer, input.decisions?.[risk.riskId]))
     .join('');
+  const unresolved = risks.filter(
+    (risk) => risk.acceptance?.status !== 'accepted' && !input.decisions?.[risk.riskId]?.confirmed
+  );
+  const confirmedCount = risks.length - unresolved.length;
+  const allDecided = risks.length > 0 && unresolved.length === 0;
+  const copyAllLabel = allDecided
+    ? `一次性复制全部决策给 AI（${risks.length} 项）`
+    : `一次性复制全部决策给 AI（还差 ${unresolved.length} 张）`;
   return `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -222,8 +242,17 @@ export function getDecisionsHtml(input: DecisionsPageInput): string {
   .opt { display: flex; gap: 6px; align-items: flex-start; font-size: 12px; cursor: pointer; }
   .opt input { margin-top: 2px; }
   .chosen { margin-top: 6px; font-size: 12px; color: var(--vscode-testing-iconPassed, #73c991); }
+  .other-input { width: 100%; box-sizing: border-box; margin-top: 6px; padding: 6px 8px; font-family: var(--vscode-font-family);
+    font-size: 12px; color: var(--vscode-input-foreground); background: var(--vscode-input-background);
+    border: 1px solid var(--vscode-input-border, transparent); border-radius: 2px; resize: vertical; }
+  .other-input:disabled { opacity: 0.45; }
   .empty { color: var(--vscode-descriptionForeground); padding: 16px 0; }
-  .foot { margin-top: 24px; display: flex; gap: 8px; }
+  .foot { margin-top: 24px; display: flex; flex-direction: column; gap: 8px;
+    border-top: 1px solid var(--vscode-panel-border); padding-top: 14px; }
+  .summary { font-size: 12px; color: var(--vscode-descriptionForeground); }
+  .summary strong { color: var(--vscode-foreground); }
+  .foot-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
 </style>
 </head>
 <body>
@@ -267,8 +296,16 @@ export function getDecisionsHtml(input: DecisionsPageInput): string {
   </div>
 
   <div class="foot">
-    <button class="secondary" data-copy-flow="1">复制给 AI 继续</button>
-    <button class="secondary" data-ask="1">让 AI 列方案</button>
+    <div class="summary">已确认 <strong>${confirmedCount}/${risks.length}</strong> 张风险卡的决策${
+      allDecided ? '，可以一次性交给 AI。' : `；还差 ${unresolved.length} 张：${unresolved
+        .map((risk) => esc(risk.riskId))
+        .join('、')}`
+    }</div>
+    <div class="foot-actions">
+      <button class="primary" data-copy-all="1"${allDecided ? '' : ' disabled'}>${copyAllLabel}</button>
+      <button class="secondary" data-copy-flow="1">只复制流程状态</button>
+      <button class="secondary" data-ask="1">让 AI 列方案</button>
+    </div>
   </div>
 </div>
 <script nonce="${input.nonce}">
@@ -278,6 +315,7 @@ export function getDecisionsHtml(input: DecisionsPageInput): string {
     if (!target || !target.getAttribute) return;
     if (target.getAttribute('data-close')) { vscode.postMessage({ type: 'closeDecisions' }); return; }
     if (target.getAttribute('data-refresh')) { vscode.postMessage({ type: 'refreshDecisions' }); return; }
+    if (target.getAttribute('data-copy-all')) { vscode.postMessage({ type: 'copyAllDecisions' }); return; }
     if (target.getAttribute('data-copy-flow')) { vscode.postMessage({ type: 'copyFlowPrompt' }); return; }
     if (target.getAttribute('data-ask')) { vscode.postMessage({ type: 'askAiDecisions' }); return; }
     const acceptId = target.getAttribute('data-accept');
@@ -286,18 +324,27 @@ export function getDecisionsHtml(input: DecisionsPageInput): string {
       if (box) box.hidden = false;
       return;
     }
-    const handoffId = target.getAttribute('data-handoff');
-    if (handoffId) {
-      const checked = document.querySelector('input[name="opt-' + handoffId + '"]:checked');
+    const choiceId = target.getAttribute('data-confirm-choice');
+    if (choiceId) {
+      const checked = document.querySelector('input[name="opt-' + choiceId + '"]:checked');
       if (!checked) {
         alert('请先为该风险卡选择一个方案。');
         return;
       }
+      const custom = checked.value === 'OTHER';
+      const other = document.querySelector('[data-other-input="' + choiceId + '"]');
+      const customText = other ? other.value.trim() : '';
+      if (custom && !customText) {
+        alert('选择了「其他」，请把你要的方案写进输入框。');
+        if (other) other.focus();
+        return;
+      }
       vscode.postMessage({
-        type: 'chooseRiskOption',
-        riskId: handoffId,
+        type: 'confirmRiskDecision',
+        riskId: choiceId,
         option: checked.value,
-        text: checked.getAttribute('data-option-text') || ''
+        text: custom ? customText : checked.getAttribute('data-option-text') || '',
+        custom
       });
       return;
     }
@@ -312,15 +359,31 @@ export function getDecisionsHtml(input: DecisionsPageInput): string {
       const mitigation = document.querySelector('[data-mitigation="' + confirmId + '"]');
       const expiry = document.querySelector('[data-expiry="' + confirmId + '"]');
       const checked = document.querySelector('input[name="opt-' + confirmId + '"]:checked');
+      const other = document.querySelector('[data-other-input="' + confirmId + '"]');
+      const customText = other ? other.value.trim() : '';
       vscode.postMessage({
         type: 'acceptRisk',
         riskId: confirmId,
         mitigation: mitigation ? mitigation.value : '',
         expiresAt: expiry ? expiry.value : '',
         option: checked ? checked.value : '',
-        optionText: checked ? checked.getAttribute('data-option-text') || '' : ''
+        optionText: checked
+          ? checked.value === 'OTHER'
+            ? customText
+            : checked.getAttribute('data-option-text') || ''
+          : ''
       });
     }
+  });
+  document.addEventListener('change', (event) => {
+    const target = event.target;
+    if (!target || !target.getAttribute) return;
+    const riskId = target.getAttribute('data-other-radio');
+    if (!riskId) return;
+    const box = document.querySelector('[data-other-input="' + riskId + '"]');
+    if (!box) return;
+    box.disabled = target.value !== 'OTHER' || !target.checked;
+    if (!box.disabled) box.focus();
   });
 </script>
 </body>

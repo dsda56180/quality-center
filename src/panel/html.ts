@@ -174,6 +174,8 @@ export interface Snapshot {
         acceptedBy?: string;
         mitigation?: string;
         expiresAt?: string;
+        option?: string;
+        optionText?: string;
       };
     }[];
     readiness?: {
