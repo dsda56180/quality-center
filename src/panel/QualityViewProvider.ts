@@ -625,6 +625,17 @@ function defaultRiskExpiry(): string {
   return date.toISOString().slice(0, 10);
 }
 
+/**
+ * 这个方案是否把风险留在系统里：保留/接受差异/容忍/延后 → 确认时同时登记残风险；
+ * 回退/修复/移除/替换/迁移 → 是在消除风险，只记录决策，执行后由验证关闭。
+ */
+function keepsResidualRisk(option: string, text: string): boolean {
+  const sentence = `${option} ${text}`;
+  const keep = /保留|接受|容忍|维持现状|暂不处理|延后处理/.test(sentence);
+  const fix = /回退|修复|移除|替换|删除|迁移|重构/.test(sentence);
+  return keep && !fix;
+}
+
 export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.Disposable {
   public static readonly viewId = 'qualityCenter.main';
 
@@ -1140,7 +1151,21 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       return;
     }
     this.log(`面板确认风险卡 ${riskId} 决策 ${option}${custom ? '（自定义）' : ''}（${signer}）`);
-    void vscode.window.showInformationMessage(`已确认 ${riskId} 的决策，继续确认其余风险卡。`);
+    if (keepsResidualRisk(option, text)) {
+      // 选的是“保留/接受差异”这一类方案：确认动作本身就把残风险一并签字，不再让用户点第二次。
+      this.acceptRisk(riskId, text, undefined, option, text);
+      void vscode.window.showInformationMessage(
+        `已确认 ${riskId}：方案 ${option} 会保留残风险，已同时登记接受（默认复查 ${defaultRiskExpiry()}）。`
+      );
+      return;
+    }
+    const revoked = this.revokeRiskAcceptance(riskId, `改选消除型方案 ${option}`);
+    void vscode.window.showInformationMessage(
+      revoked
+        ? `已确认 ${riskId} 的决策（方案 ${option}）；这是消除型方案，已撤回先前的接受签字，执行后用验证关闭。`
+        : `已确认 ${riskId} 的决策（方案 ${option}）；这是消除型方案，执行后用验证关闭，不需要接受残风险。`
+    );
+    this.push();
     if (this.decisionsPanel) {
       this.renderDecisionsPage();
     }
@@ -1220,6 +1245,56 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
     void vscode.window.showInformationMessage(
       `已复制 ${entries.length} 张风险卡的最终决策，粘贴给 AI 即可一次性提交。`
     );
+  }
+
+  /**
+   * 用户把已接受的风险改成“回退/修复”这类消除型方案时，撤回旧的接受签字，
+   * 否则 accepted-risks.json 会让 finalize 继续把这张卡当成已认可。
+   */
+  private revokeRiskAcceptance(riskId: string, reason: string): boolean {
+    const root = this.runner.root();
+    if (!root) {
+      return false;
+    }
+    const file = path.join(root, '.quality-center', 'accepted-risks.json');
+    let existing: Array<Record<string, any>> = [];
+    try {
+      const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as { risks?: Array<Record<string, any>> };
+      existing = Array.isArray(raw.risks) ? raw.risks : [];
+    } catch {
+      return false;
+    }
+    if (!existing.some((item) => String(item.riskId ?? '') === riskId)) {
+      return false;
+    }
+    const next = existing.filter((item) => String(item.riskId ?? '') !== riskId);
+    try {
+      const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+      fs.writeFileSync(
+        tmp,
+        `${JSON.stringify({ schemaVersion: '1', updatedAt: new Date().toISOString(), risks: next }, null, 2)}\n`,
+        'utf8'
+      );
+      fs.renameSync(tmp, file);
+      fs.appendFileSync(
+        path.join(root, '.quality-center', 'risk-audit.jsonl'),
+        `${JSON.stringify({
+          at: new Date().toISOString(),
+          event: 'acceptance-revoked',
+          via: 'panel',
+          riskId,
+          reason
+        })}\n`,
+        'utf8'
+      );
+    } catch (error) {
+      void vscode.window.showWarningMessage(
+        `撤回 ${riskId} 的接受签字失败：${error instanceof Error ? error.message : String(error)}`
+      );
+      return false;
+    }
+    this.log(`撤回风险卡 ${riskId} 的接受签字：${reason}`);
+    return true;
   }
 
   private log(message: string): void {

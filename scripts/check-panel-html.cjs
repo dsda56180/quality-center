@@ -240,11 +240,12 @@ const checks = {
     provider.includes('收到打开决策页请求'),
   decisionFullPage: h.includes('data-open-decisions') && provider.includes('showDecisionsPage') &&
     provider.includes('getDecisionsHtml') && decisionsPage.includes('getDecisionsHtml') &&
-    decisionsPage.includes('accepted-risks.json') && decisionsPage.includes('confirm[hidden]'),
-  decisionOptionSelectable: decisionsPage.includes('type="radio"') &&
+    decisionsPage.includes('同时登记残风险') && decisionsPage.includes('data-decision-select'),
+  decisionOptionSelectable: decisionsPage.includes('data-decision-select') &&
     decisionsPage.includes('value="OTHER"') && decisionsPage.includes('data-confirm-choice') &&
     decisionsPage.includes('data-copy-all') && decisionsPage.includes('copyAllDecisions') &&
     provider.includes('private confirmRiskDecision') && provider.includes('copyAllDecisions') &&
+    provider.includes('keepsResidualRisk') && provider.includes('revokeRiskAcceptance') &&
     provider.includes('risk-decisions.json') && provider.includes("event: 'decision-confirmed'") &&
     provider.includes('quality_next'),
   singleFlowDisplay: !h.includes('class="ai-steps"') && h.includes('id="pipeline"') &&
