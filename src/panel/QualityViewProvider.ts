@@ -1350,6 +1350,15 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       this.push();
       return;
     }
+    // 有 AI 轮次台账时不抢跑：重启后 AI 通常刚改过文件，git status 必然对不上，
+    // 直接全量复扫会白烧几分钟 CPU，还和 AI 自己的复扫/收尾打架。
+    if (readRunState(root)) {
+      this.scanInputNote = '输入已变，未自动复扫（有 AI 台账）；需要最新结果请点扫描';
+      this.scanReused = true;
+      this.log(`启动扫描跳过：${describeInputsChange(existing.inputs, inputs)}，但存在 AI 轮次台账`);
+      this.push();
+      return;
+    }
     this.scanInputNote = `重扫中：${describeInputsChange(existing.inputs, inputs)}`;
     this.scanReused = false;
     this.log(`启动扫描：${describeInputsChange(existing.inputs, inputs)}`);
