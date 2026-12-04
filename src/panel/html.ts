@@ -494,6 +494,9 @@ export function getHtml(nonce: string): string {
   .pipeline-next { margin-top: 6px; font-size: 10px; opacity: .88; word-break: break-word; }
   .pipeline-actions { display: flex; gap: 6px; margin-top: 6px; }
   .pipeline-actions button { flex: 0 0 auto; }
+  .pipeline-alt { margin-top: 4px; font-size: 10px; opacity: .85; }
+  .linklike { background: none; border: none; padding: 0; margin: 0; color: var(--vscode-textLink-foreground);
+    text-decoration: underline; cursor: pointer; font-size: 10px; flex: 0 0 auto; }
 
 
   .decisions { display: none; margin: 0 0 10px; padding: 8px 10px; border-radius: 4px;
@@ -511,6 +514,8 @@ export function getHtml(nonce: string): string {
     font-size: 10px; color: var(--vscode-descriptionForeground); }
   .decisions-confirm .decisions-sign { flex: 1 1 100%; }
   .decisions-confirm button { flex: 0 0 auto; }
+  .decisions-alt { margin-top: 8px; padding-top: 6px; border-top: 1px dashed var(--vscode-panel-border);
+    font-size: 10px; color: var(--vscode-descriptionForeground); display: flex; flex-wrap: wrap; gap: 4px; align-items: baseline; }
   @keyframes aiPulse { 0%,100% { opacity: .35; transform: scale(.85); } 50% { opacity: 1; transform: scale(1.15); } }
   .catbar { display: none; margin: 0 0 10px; }
   .catbar.on { display: block; }
@@ -1927,11 +1932,11 @@ export function getHtml(nonce: string): string {
     }).join('');
 
     var nextText = '';
-    if (blockers.length) {
-      nextText = '下一步：先解除阻断 —— ' + blockers[0] +
+    if (pendingRisks.length) {
+      nextText = '下一步：先决定 ' + pendingRisks.length + ' 张风险卡，完成后再交给 AI 继续';
+    } else if (blockers.length) {
+      nextText = '下一步：风险已处理，可以把剩余阻断交给 AI —— ' + blockers[0] +
         (blockers.length > 1 ? '（共 ' + blockers.length + ' 项）' : '');
-    } else if (pendingRisks.length) {
-      nextText = '下一步：先决定 ' + pendingRisks.length + ' 张风险卡（接受或交回 AI）';
     } else if (f && f.readiness && f.readiness.nextActions && f.readiness.nextActions.length) {
       nextText = '下一步：' + f.readiness.nextActions[0];
     } else if (state.next && state.next.why) {
@@ -1940,12 +1945,20 @@ export function getHtml(nonce: string): string {
       nextText = '下一步：等待 AI 调用 quality_next 拉取最新阶段';
     }
 
-    var actions = (blockedNow || pendingRisks.length)
-      ? '<div class="pipeline-actions">' +
-        '<button class="secondary" data-copy-flow="1" title="把当前阶段、阻断项和下一步拼成一段话，复制到剪贴板后贴给 Trae 的 AI">复制给 AI 继续</button>' +
-        '<button class="secondary" data-focus="decisions" title="跳到需要你决策的卡片">去决策</button>' +
-        '</div>'
-      : '';
+    // 决策和交接是先后关系，不能并列摆两个平级按钮：
+    // 还有待决项时只给「去决策」，把“交给 AI”降级为明确的替代方案；决策清空后才出现「复制给 AI 继续」。
+    var actions = '';
+    if (pendingRisks.length) {
+      actions = '<div class="pipeline-actions">' +
+        '<button class="secondary" data-focus="decisions" title="先逐张接受或驳回风险卡">① 去决策（' + pendingRisks.length + ' 项）</button>' +
+        '</div>' +
+        '<div class="pipeline-alt">不想逐张判断？<button class="linklike" data-ask-ai="1" title="把阻断和风险交给 AI，让它列方案与推荐，你拍板后它再继续">让 AI 帮我列选项</button>（它不会替你放行）</div>';
+    } else if (blockedNow) {
+      actions = '<div class="pipeline-actions">' +
+        '<button class="secondary" data-copy-flow="1" title="把当前阶段、阻断项和下一步拼成一段话，复制到剪贴板后贴给 Trae 的 AI">② 复制给 AI 继续</button>' +
+        '<button class="secondary" data-focus="decisions" title="看阻断详情">查看阻断</button>' +
+        '</div>';
+    }
 
     el.className = 'pipeline on';
     el.innerHTML =
@@ -1955,8 +1968,15 @@ export function getHtml(nonce: string): string {
       '<div class="pipeline-next">' + esc(nextText) + '</div>' + actions;
     el.onclick = function (event) {
       var target = event.target;
-      if (target && target.getAttribute && target.getAttribute('data-copy-flow')) {
+      if (!target || !target.getAttribute) {
+        return;
+      }
+      if (target.getAttribute('data-copy-flow')) {
         vscode.postMessage({ type: 'copyFlowPrompt' });
+        return;
+      }
+      if (target.getAttribute('data-ask-ai')) {
+        vscode.postMessage({ type: 'askAiDecisions' });
       }
     };
   }
@@ -2009,11 +2029,20 @@ export function getHtml(nonce: string): string {
       }
       html += '</div>';
     });
+    if (pending.length) {
+      html += '<div class="decisions-alt">不想逐张判断？' +
+        '<button class="linklike" data-ask-ai="1" title="把风险卡交给 AI，让它列方案与推荐，你拍板后它再继续">让 AI 列出方案与推荐</button>' +
+        '<span class="decisions-sign">（AI 只列选项，不会替你放行）</span></div>';
+    }
     el.className = 'decisions on';
     el.innerHTML = html;
     el.onclick = function (event) {
       var target = event.target;
       if (!target || !target.getAttribute) {
+        return;
+      }
+      if (target.getAttribute('data-ask-ai')) {
+        vscode.postMessage({ type: 'askAiDecisions' });
         return;
       }
       var ask = target.getAttribute('data-risk-ask');
@@ -2028,8 +2057,7 @@ export function getHtml(nonce: string): string {
         return;
       }
       var accept = target.getAttribute('data-risk-accept');
-      if (accept) {
-        var risk = (risks || []).filter(function (item) { return item.riskId === accept; })[0];
+      if (accept) {        var risk = (risks || []).filter(function (item) { return item.riskId === accept; })[0];
         riskConfirmId = null;
         renderDecisions();
         vscode.postMessage({

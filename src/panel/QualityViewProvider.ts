@@ -1200,6 +1200,9 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       case 'copyFlowPrompt':
         await this.copyFlowPrompt();
         break;
+      case 'askAiDecisions':
+        await this.askAiDecisions();
+        break;
       case 'copyScope':
         await this.copyScopePrompt(message.scope);
         break;
@@ -3584,6 +3587,47 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
     );
     await vscode.env.clipboard.writeText(lines.join('\n'));
     void vscode.window.showInformationMessage('已复制到剪贴板，贴到 AI 窗口即可继续这一轮。');
+  }
+
+  /**
+   * 交给 AI 做决策辅助：只让它把选项、代价和推荐摆出来，等用户在聊天里拍板。
+   * 不允许 AI 自行接受风险或放行门禁，避免把“帮我判断”变成“替我签字”。
+   */
+  private async askAiDecisions(): Promise<void> {
+    const root = this.runner.root();
+    if (!root) {
+      void vscode.window.showInformationMessage('还没有打开项目。');
+      return;
+    }
+    const run = runSnapshot(root);
+    const final = readFinalSummary(root, run);
+    const lines: string[] = [
+      `质量中心（${path.basename(root)}）这一轮需要我拍板，但我不想逐张判断。请只做分析，不要修改任何文件、不要调用会写盘的 MCP 工具。`
+    ];
+    if (run) {
+      lines.push(`当前阶段：${run.phase}；运行状态：${run.status}。`);
+    }
+    const blockers = final?.readiness?.blockers ?? [];
+    if (blockers.length) {
+      lines.push('', `收尾阻断（${blockers.length} 项）：`);
+      blockers.forEach((item, i) => lines.push(`${i + 1}. ${item}`));
+    }
+    const pending = (final?.risks ?? []).filter(
+      (risk) => risk.acceptance?.status !== 'accepted'
+    );
+    if (pending.length) {
+      lines.push('', `待接受风险卡（${pending.length} 张）：`);
+      pending.forEach((risk) =>
+        lines.push(`- ${risk.riskId}（${risk.level}）：${risk.title}；失败表现：${risk.failureMode ?? '未记录'}`)
+      );
+    }
+    lines.push(
+      '',
+      '请先调用 quality_next 取最新状态。然后对每一项给出：2–3 个可选方案（接受风险 / 驳回并修复 / 延后），每个方案的代价、前提和风险；标明你推荐哪个以及理由。',
+      '用编号列表输出，最后只问我“选哪几项”，等我回复编号后再继续。严禁自行接受风险、放行门禁或跳过 verify；也不要直接开跑大扫描。'
+    );
+    await vscode.env.clipboard.writeText(lines.join('\n'));
+    void vscode.window.showInformationMessage('已复制：贴给 AI，它会列方案让你选，不会替你放行。');
   }
 
   /** 按范围复制给 AI：全面 / 只升级 / 收敛 / 代码 / 密钥 / 静态；scopes 支持多选组合 */

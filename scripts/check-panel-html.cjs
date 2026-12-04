@@ -231,6 +231,9 @@ const checks = {
   flowPipeline: h.includes('renderPipeline') && h.includes('id="pipeline"') &&
     h.includes('data-copy-flow') && h.includes('流程 · 当前') && h.includes('下一步：') &&
     provider.includes('copyFlowPrompt') && provider.includes('quality_next'),
+  decisionBeforeHandoff: h.includes('① 去决策') && h.includes('② 复制给 AI 继续') &&
+    h.includes('data-ask-ai') && h.includes('让 AI 帮我列选项') &&
+    provider.includes('askAiDecisions'),
   scanScopeHonest: agentApi.includes('本次扫描范围只包含') && agentApi.includes('skipDisabled') &&
     agentOps.includes('limitedTo:'),
   actorAwareBusy: h.includes('actorName') && h.includes("run.actor.kind === 'mcp'"),

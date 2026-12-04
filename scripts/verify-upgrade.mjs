@@ -31,6 +31,28 @@ const CLI = path.join(ROOT, 'out', 'cli.js');
 let passed = 0;
 const failures = [];
 
+/** git 不在 PATH 时仍能找到常见安装位置，避免环境差异把 patch 复现检查判成代码失败 */
+function findGit() {
+  const override = process.env.QC_GIT;
+  if (override && fs.existsSync(override)) {
+    return override;
+  }
+  const probe = spawnSync(process.platform === 'win32' ? 'where.exe' : 'which', ['git'], { encoding: 'utf8' });
+  const first = (probe.stdout ?? '').split(/\r?\n/).map((line) => line.trim()).find(Boolean);
+  if (probe.status === 0 && first && fs.existsSync(first)) {
+    return first;
+  }
+  const candidates = process.platform === 'win32'
+    ? [
+        'C:\\Program Files\\Git\\cmd\\git.exe',
+        'C:\\Program Files (x86)\\Git\\cmd\\git.exe',
+        path.join(os.homedir(), 'AppData', 'Local', 'Programs', 'Git', 'cmd', 'git.exe'),
+        'D:\\Tools\\Git\\cmd\\git.exe'
+      ]
+    : ['/usr/bin/git', '/usr/local/bin/git', '/opt/homebrew/bin/git'];
+  return candidates.find((candidate) => fs.existsSync(candidate));
+}
+
 check(
   '仓库预检：advisory 最高版本不存在时降级到已发布修复版本',
   availability.choosePublishedTarget('5.36.1', ['5.36.0', '5.35.0'], ['5.36.0', '5.35.0']) === '5.36.0'
@@ -438,13 +460,18 @@ async function main() {
   fs.rmSync(probe, { recursive: true, force: true });
   fs.mkdirSync(probe, { recursive: true });
   fs.writeFileSync(path.join(probe, 'pom.xml'), original, 'utf8');
-  spawnSync('git', ['init', '-q'], { cwd: probe });
-  fs.writeFileSync(path.join(probe, 'pom.diff'), patch, 'utf8');
-  const gitArgs = ['-c', 'core.autocrlf=false', 'apply'];
-  const gitApply = spawnSync('git', [...gitArgs, '--check', 'pom.diff'], { cwd: probe, encoding: 'utf8' });
-  check('git apply --check 通过', gitApply.status === 0, gitApply.stderr?.trim());
-  const gitApplyReal = spawnSync('git', [...gitArgs, 'pom.diff'], { cwd: probe, encoding: 'utf8' });
-  check('git apply 后内容与落盘一致', gitApplyReal.status === 0 && fs.readFileSync(path.join(probe, 'pom.xml'), 'utf8') === after);
+  const git = findGit();
+  if (!git) {
+    console.log('  ⚠ 未找到 git，跳过 patch 复现检查（不影响其他断言）；可设 QC_GIT 指定路径');
+  } else {
+    spawnSync(git, ['init', '-q'], { cwd: probe });
+    fs.writeFileSync(path.join(probe, 'pom.diff'), patch, 'utf8');
+    const gitArgs = ['-c', 'core.autocrlf=false', 'apply'];
+    const gitApply = spawnSync(git, [...gitArgs, '--check', 'pom.diff'], { cwd: probe, encoding: 'utf8' });
+    check('git apply --check 通过', gitApply.status === 0, gitApply.stderr?.trim());
+    const gitApplyReal = spawnSync(git, [...gitArgs, 'pom.diff'], { cwd: probe, encoding: 'utf8' });
+    check('git apply 后内容与落盘一致', gitApplyReal.status === 0 && fs.readFileSync(path.join(probe, 'pom.xml'), 'utf8') === after);
+  }
 
   console.log('5) check 门禁');
   const checkRun = run(['upgrade', 'check', dir, '--plan', plan.planId]);
