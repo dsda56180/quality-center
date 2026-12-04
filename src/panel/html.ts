@@ -177,6 +177,13 @@ export interface Snapshot {
         option?: string;
         optionText?: string;
       };
+      /** 面板里已经确认过的决策（来自 risk-decisions.json），用于侧栏判断“还要不要用户拍板” */
+      decision?: {
+        confirmed?: boolean;
+        option?: string;
+        text?: string;
+        custom?: boolean;
+      };
     }[];
     readiness?: {
       level: 'ready' | 'conditional' | 'blocked';
@@ -1904,7 +1911,9 @@ export function getHtml(nonce: string): string {
     var blockedNow = status === 'blocked' || !!(f && f.status === 'blocked');
     var blockers = f && f.readiness ? (f.readiness.blockers || []) : [];
     var pendingRisks = ((f && f.risks) || []).filter(function (risk) {
-      return !(risk.acceptance && risk.acceptance.status === 'accepted');
+      var accepted = risk.acceptance && risk.acceptance.status === 'accepted';
+      var decided = risk.decision && risk.decision.confirmed;
+      return !accepted && !decided;
     });
     var currentLabel = index >= 0 && index < FLOW_PHASES.length ? FLOW_PHASES[index][1] : '未进入流程';
     var statusText = blockedNow ? '已阻塞'
@@ -1967,8 +1976,15 @@ export function getHtml(nonce: string): string {
     }).join('');
 
     var nextText = '';
+    var hasRisks = ((f && f.risks) || []).length > 0;
+    var planStale = !!(state.next && state.next.state === 'stale' && state.next.plan);
     if (pendingRisks.length) {
-      nextText = '下一步：先决定 ' + pendingRisks.length + ' 张风险卡，完成后再交给 AI 继续';
+      nextText = '下一步：先决定 ' + pendingRisks.length + ' 张风险卡，完成后再交给 AI 继续' +
+        (planStale ? '（升级计划已过期，提交时会先按当前 pom 重算基线）' : '');
+    } else if (hasRisks && planStale) {
+      nextText = '下一步：决策已完成；升级计划已过期，复制后 AI 会先按当前 pom 重算基线，再执行决策';
+    } else if (hasRisks) {
+      nextText = '下一步：决策已完成，一次性复制给 AI 继续';
     } else if (blockers.length) {
       nextText = '下一步：风险已处理，可以把剩余阻断交给 AI —— ' + blockers[0] +
         (blockers.length > 1 ? '（共 ' + blockers.length + ' 项）' : '');
@@ -1981,13 +1997,19 @@ export function getHtml(nonce: string): string {
     }
 
     // 决策和交接是先后关系，不能并列摆两个平级按钮：
-    // 还有待决项时只给「去决策」，把“交给 AI”降级为明确的替代方案；决策清空后才出现「复制给 AI 继续」。
+    // 还有待决项时只给「去决策」；决策完成后直接给「一次性复制决策」，不再走“复制流程状态”。
     var actions = '';
     if (pendingRisks.length) {
       actions = '<div class="pipeline-actions">' +
         '<button class="secondary" data-open-decisions="1" title="在编辑器新页面展示全部阻断与风险卡细节">① 去决策（' + pendingRisks.length + ' 项）</button>' +
         '</div>' +
         '<div class="pipeline-alt">不想逐张判断？<button class="linklike" data-ask-ai="1" title="把阻断和风险交给 AI，让它列方案与推荐，你拍板后它再继续">让 AI 帮我列选项</button>（它不会替你放行）</div>';
+    } else if (hasRisks) {
+      actions = '<div class="pipeline-actions">' +
+        '<button class="secondary" data-copy-decisions="1" title="把已确认的全部决策一次性复制给 AI；计划过期时会先要求重算基线">' +
+        (planStale ? '② 复制决策给 AI（先重算过期计划）' : '② 一次性复制决策给 AI') + '</button>' +
+        '</div>' +
+        '<div class="pipeline-alt"><button class="linklike" data-open-decisions="1" title="回到决策页查看或修改已确认的决策">查看/修改决策</button></div>';
     } else if (blockedNow) {
       actions = '<div class="pipeline-actions">' +
         '<button class="secondary" data-copy-flow="1" title="把当前阶段、阻断项和下一步拼成一段话，复制到剪贴板后贴给 Trae 的 AI">② 复制给 AI 继续</button>' +
@@ -2008,6 +2030,10 @@ export function getHtml(nonce: string): string {
       }
       if (target.getAttribute('data-copy-flow')) {
         vscode.postMessage({ type: 'copyFlowPrompt' });
+        return;
+      }
+      if (target.getAttribute('data-copy-decisions')) {
+        vscode.postMessage({ type: 'copyAllDecisions' });
         return;
       }
       if (target.getAttribute('data-ask-ai')) {

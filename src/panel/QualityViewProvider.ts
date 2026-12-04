@@ -576,6 +576,31 @@ function readRiskDecisions(
   return result;
 }
 
+/** 把已确认的决策叠加到侧栏快照：否则决策页做完了，侧栏还在按“未接受”数列风险卡 */
+function applyPanelDecisions(root: string, final: Snapshot['final']): Snapshot['final'] {
+  if (!final?.risks) {
+    return final;
+  }
+  const decisions = readRiskDecisions(root);
+  return {
+    ...final,
+    risks: final.risks.map((risk) => {
+      const decision = decisions[risk.riskId];
+      return decision?.confirmed
+        ? {
+            ...risk,
+            decision: {
+              confirmed: true,
+              option: decision.option,
+              text: decision.text,
+              custom: decision.custom
+            }
+          }
+        : risk;
+    })
+  };
+}
+
 /** 面板签过字的接受要立刻覆盖报告里的 pending，主面板和决策页共用 */
 function applyAcceptedRisks(
   root: string,
@@ -1225,22 +1250,37 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
           : undefined
       };
     });
+    let planStale: { planId: string } | undefined;
+    try {
+      const next = buildNextAction(root, { writeHandoff: false });
+      if (next.state === 'stale' && next.plan) {
+        planStale = { planId: next.plan.planId };
+      }
+    } catch {
+      planStale = undefined;
+    }
     const payload = {
       project: path.basename(root),
       phase: run?.phase,
       reportedAt: new Date().toISOString(),
+      plan: planStale
+        ? { planId: planStale.planId, state: 'stale', mustReplan: true }
+        : undefined,
       decisions: entries
-    };
-    const lines: string[] = [
+    };    const lines: string[] = [
       `质量中心（${path.basename(root)}）这一轮的 ${entries.length} 张风险卡决策我已全部确认，以下是最终结论。`,
       '请一次性按这份结论执行，不要再改选、不要再重新列选项，也不要再问我“选哪个”。',
       run ? `当前阶段：${run.phase}；运行状态：${run.status}。` : '',
+      planStale
+        ? `计划状态：升级计划 ${planStale.planId} 已过期（pom 在计划生成后被改过、0 项落盘）。第 0 步先调用 quality_upgrade_plan（replace=true）按当前 pom 重新定基线——这是重规划，不是回滚；不要拿过期计划当验收证据，也不要因为它停下来问我。`
+        : '',
       '',
       '```json',
       JSON.stringify(payload, null, 2),
       '```',
       '',
       '执行要求：',
+      planStale ? '0. 先按当前 pom 重算升级计划（replace=true）再执行决策；计划过期是提示，不是阻塞。' : '',
       '1. 按 decisions 顺序逐项执行；每一项开始前先调用 quality_next 确认前提仍然成立。',
       '2. custom=true 的 plan 是用户逐字填写的原文：按原文理解，不要改写、概括、补全或推断用户没写的意图；原文有歧义或缺少前提时，先停下来问用户。',
       '3. 每项完成后复跑该卡 verification 里的检查，并把结果写回台账/证据，不要只口头说“已完成”。',
@@ -1249,9 +1289,13 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       '6. 全部执行完后调用 quality_finalize，把新的 readiness 与剩余阻断告诉我。'
     ].filter((line) => line !== '');
     await vscode.env.clipboard.writeText(lines.join('\n'));
-    this.log(`一次性复制 ${entries.length} 张风险卡的决策（${path.basename(root)}）`);
+    this.log(
+      `一次性复制 ${entries.length} 张风险卡的决策（${path.basename(root)}）${planStale ? '，含过期计划重算' : ''}`
+    );
     void vscode.window.showInformationMessage(
-      `已复制 ${entries.length} 张风险卡的最终决策，粘贴给 AI 即可一次性提交。`
+      planStale
+        ? `已复制 ${entries.length} 张决策，并附带“先重算过期计划”的第 0 步；粘贴给 AI 即可。`
+        : `已复制 ${entries.length} 张风险卡的最终决策，粘贴给 AI 即可一次性提交。`
     );
   }
 
@@ -1390,7 +1434,7 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
     const readOnly = new Set([
       'copy', 'copyIssue', 'openAgent', 'copySuggestion', 'explainBuild', 'openHandoff',
       'copyDrivePrompt', 'copyFlowPrompt', 'askAiDecisions', 'openDecisions', 'refreshDecisions',
-      'closeDecisions', 'copyScope', 'copyScopes', 'copyRemaining', 'copyReportOnly', 'analyzeStalePlan', 'checkMcp', 'openMcpConfig', 'open', 'openLink', 'openReport', 'openPlanDiff', 'saveSettings',
+      'closeDecisions', 'copyAllDecisions', 'copyScope', 'copyScopes', 'copyRemaining', 'copyReportOnly', 'analyzeStalePlan', 'checkMcp', 'openMcpConfig', 'open', 'openLink', 'openReport', 'openPlanDiff', 'saveSettings',
       'pauseScan', 'stopScan', 'cancelTask', 'openReleaseGate', 'previewReleaseWaiver'
     ]);
     if (message.type && !readOnly.has(message.type) && this.runLocked()) {
@@ -3994,6 +4038,15 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
     }
     const run = runSnapshot(root);
     const final = applyAcceptedRisks(root, readFinalSummary(root, run));
+    let planNotice: { state?: string; planId?: string } | undefined;
+    try {
+      const next = buildNextAction(root, { writeHandoff: false });
+      if ((next.state === 'stale' || next.state === 'drift') && next.plan) {
+        planNotice = { state: next.state, planId: next.plan.planId };
+      }
+    } catch {
+      planNotice = undefined;
+    }
     if (!this.decisionsPanel) {
       this.decisionsPanel = vscode.window.createWebviewPanel(
         'qualityCenterDecisions',
@@ -4036,7 +4089,8 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
           }
         : undefined,
       final,
-      next: { blockers: final?.readiness?.blockers }
+      next: { blockers: final?.readiness?.blockers },
+      plan: planNotice
     });
     this.decisionsPanel.reveal(vscode.ViewColumn.Active, true);
   }
@@ -5197,7 +5251,7 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
         ? { ...finalBase, stale: true as const, staleReason: 'new-plan' as const, currentPlanId: next.plan.planId }
         : finalBase
       : undefined;
-    const final = root ? applyAcceptedRisks(root, finalStale) : finalStale;
+    const final = root ? applyPanelDecisions(root, applyAcceptedRisks(root, finalStale)) : finalStale;
     const activeProject = this.projects.find((project) => project.id === this.activeProjectId);
     const projectSummaries = this.projects.map((project) => {
       const summary = this.readProjectSummary(project);

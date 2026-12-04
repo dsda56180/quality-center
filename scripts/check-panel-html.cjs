@@ -237,7 +237,8 @@ const checks = {
     provider.includes('askAiDecisions'),
   decisionEntryWired: h.includes("action('① 去决策（") && !h.includes("focus('去决策'") &&
     h.includes("focus.getAttribute('data-focus') === 'decisions'") &&
-    provider.includes('收到打开决策页请求'),
+    h.includes('data-copy-decisions') && h.includes('risk.decision && risk.decision.confirmed') &&
+    provider.includes('applyPanelDecisions') && provider.includes('收到打开决策页请求'),
   decisionFullPage: h.includes('data-open-decisions') && provider.includes('showDecisionsPage') &&
     provider.includes('getDecisionsHtml') && decisionsPage.includes('getDecisionsHtml') &&
     decisionsPage.includes('可选方案') && decisionsPage.includes('data-decision-select'),

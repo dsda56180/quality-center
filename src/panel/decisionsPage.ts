@@ -21,6 +21,8 @@ export interface DecisionsPageInput {
     string,
     { option?: string; text?: string; at?: string; custom?: boolean; confirmed?: boolean }
   >;
+  /** 升级计划与当前 pom 不一致时的提示；提交时 AI 会先重算基线 */
+  plan?: { state?: string; planId?: string };
   next?: {
     action?: string;
     why?: string;
@@ -174,6 +176,8 @@ export function getDecisionsHtml(input: DecisionsPageInput): string {
   h1 { font-size: 18px; font-weight: 600; margin: 0 0 4px; }
   .meta { color: var(--vscode-descriptionForeground); font-size: 12px; margin-bottom: 14px; }
   .bar { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 18px; }
+  .plan-warn { margin: -6px 0 16px; padding: 8px 10px; border-left: 3px solid var(--vscode-editorWarning-foreground, #cca700);
+    background: var(--vscode-inputValidation-warningBackground, rgba(204, 167, 0, .1)); font-size: 12px; }
   button { font-size: 12px; padding: 4px 10px; border: none; border-radius: 2px; cursor: pointer;
     background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
   button:hover { background: var(--vscode-button-hoverBackground); }
@@ -232,10 +236,16 @@ export function getDecisionsHtml(input: DecisionsPageInput): string {
   } · 签字人 ${esc(input.signer)}</div>
   <div class="bar">
     <button class="secondary" data-refresh="1">刷新</button>
-    <button class="secondary" data-copy-flow="1">复制给 AI 继续</button>
     <button class="secondary" data-ask="1">让 AI 列出方案与推荐（不会替你放行）</button>
     <button class="secondary" data-close="1">关闭</button>
   </div>
+  ${
+    input.plan
+      ? `<div class="plan-warn">升级计划 ${esc(input.plan.planId ?? '')} 与当前 pom 不一致（${esc(
+          input.plan.state ?? 'stale'
+        )}）：一次性复制时，AI 会先按当前 pom 重算基线，再执行下面的决策。</div>`
+      : ''
+  }
 
   <div class="block">
     <h2>收尾阻断（${blockers.length}）</h2>
