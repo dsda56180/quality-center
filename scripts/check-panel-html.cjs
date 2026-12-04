@@ -235,6 +235,9 @@ const checks = {
   decisionBeforeHandoff: h.includes('① 去决策') && h.includes('② 复制给 AI 继续') &&
     h.includes('data-ask-ai') && h.includes('让 AI 帮我列选项') &&
     provider.includes('askAiDecisions'),
+  decisionEntryWired: h.includes("action('① 去决策（") && !h.includes("focus('去决策'") &&
+    h.includes("focus.getAttribute('data-focus') === 'decisions'") &&
+    provider.includes('收到打开决策页请求'),
   decisionFullPage: h.includes('data-open-decisions') && provider.includes('showDecisionsPage') &&
     provider.includes('getDecisionsHtml') && decisionsPage.includes('getDecisionsHtml') &&
     decisionsPage.includes('accepted-risks.json') && decisionsPage.includes('confirm[hidden]'),

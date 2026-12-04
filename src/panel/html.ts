@@ -2142,7 +2142,7 @@ export function getHtml(nonce: string): string {
           return !(r.acceptance && r.acceptance.status === 'accepted');
         });
         if (pendingRisks.length) {
-          add('warn', '⏸ ' + pendingRisks.length + ' 张风险卡待你接受（P0 未接受不可上线）', focus('去决策', 'decisions'));
+          add('warn', '⏸ ' + pendingRisks.length + ' 张风险卡待你接受（P0 未接受不可上线）', action('① 去决策（' + pendingRisks.length + ' 项）', 'openDecisions', '在编辑器新页面逐张选择方案并确认'));
         }
       }
     }
@@ -3853,6 +3853,9 @@ export function getHtml(nonce: string): string {
     if (focus) {
       var dest = document.getElementById(focus.getAttribute('data-focus'));
       if (dest) dest.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      if (!dest && focus.getAttribute('data-focus') === 'decisions') {
+        vscode.postMessage({ type: 'openDecisions' });
+      }
       return;
     }
     const wz = target && target.closest ? target.closest('[data-wz]') : null;
