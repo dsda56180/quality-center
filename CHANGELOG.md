@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.32.44
+
+- 复制决策时过滤旧的收尾阻断文案：风险卡刚补登记接受、但 `final-report.json` 还没重算时，blockers 里“N 个 P0 风险未接受：R-…”不再混进 `remainingBlockers`，避免 AI 以为还要再接受一次
+
 ## 0.32.43
 
 - 决策不再“终身有效”：复制成功即写入 `deliveredAt`/`deliveredRunId`，标记为已交付 AI 执行；之后新增风险卡时，只展示和复制新卡，不再把已执行的旧决策重复算进 6 张

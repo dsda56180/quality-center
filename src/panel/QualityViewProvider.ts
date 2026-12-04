@@ -1374,7 +1374,13 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       planStale = undefined;
     }
     // 决策只覆盖风险卡；收尾还有哪些阻断必须一起交给 AI，否则它执行完决策就停住了
-    const remainingBlockers = (finalAfter?.readiness?.blockers ?? []).map((item) => String(item));
+    // 已接受的风险如果还出现在旧报告的 blockers 文案里（报告未重算），不再当作剩余阻断
+    const acceptedIds = risksAfter
+      .filter((risk) => risk.acceptance?.status === 'accepted')
+      .map((risk) => risk.riskId);
+    const remainingBlockers = (finalAfter?.readiness?.blockers ?? [])
+      .map((item) => String(item))
+      .filter((line) => !acceptedIds.some((riskId) => line.includes(riskId)));
     const remainingConditions = (finalAfter?.readiness?.conditions ?? []).map((item) => String(item));
     const alreadyHandled = risksAfter
       .filter((risk) => !openRisks.some((open) => open.riskId === risk.riskId))
