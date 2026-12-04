@@ -244,6 +244,8 @@ const checks = {
   decisionDeliveryAware: provider.includes('decisionClosesRisk') &&
     provider.includes('markDecisionsDelivered') && provider.includes("event: 'decisions-delivered'") &&
     provider.includes('remainingBlockers') && provider.includes('已交付执行/已接受的旧决策') &&
+    decisionsPage.includes('decision?.confirmed && decision.delivered') &&
+    !decisionsPage.includes('decision?.confirmed && !decision.delivered') &&
     decisionsPage.includes('已交付 AI 执行过，不再重复提交'),
   decisionFullPage: h.includes('data-open-decisions') && provider.includes('showDecisionsPage') &&
     provider.includes('getDecisionsHtml') && decisionsPage.includes('getDecisionsHtml') &&

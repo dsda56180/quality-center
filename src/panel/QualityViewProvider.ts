@@ -665,6 +665,10 @@ function decisionClosesRisk(
   if (!decision?.confirmed) {
     return false;
   }
+  // 已确认但还没复制给 AI 的，仍然要进入这一次复制
+  if (!decision.delivered) {
+    return false;
+  }
   // 同一 riskId 的卡改过内容（标题/改动/证据/方案变了）就要求重新决策
   if (decision.signature && decision.signature !== riskSignature(risk)) {
     return false;

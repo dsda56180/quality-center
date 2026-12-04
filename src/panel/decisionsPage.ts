@@ -168,7 +168,8 @@ export function getDecisionsHtml(input: DecisionsPageInput): string {
       return false;
     }
     const decision = input.decisions?.[risk.riskId];
-    return !(decision?.confirmed && !decision.delivered);
+    // 已确认且已交付执行的卡才隐藏；已确认但还没复制给 AI 的仍然是“待提交”
+    return !(decision?.confirmed && decision.delivered);
   });
   const settled = risks.length - open.length;
   const blockers = final?.readiness?.blockers ?? input.next?.blockers ?? [];
