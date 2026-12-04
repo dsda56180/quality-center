@@ -1914,7 +1914,8 @@ export function getHtml(nonce: string): string {
     var blockers = f && f.readiness ? (f.readiness.blockers || []) : [];
     var pendingRisks = ((f && f.risks) || []).filter(function (risk) {
       var accepted = risk.acceptance && risk.acceptance.status === 'accepted';
-      var decided = risk.decision && risk.decision.confirmed && !risk.decision.delivered;
+      // 只要用户拍过板（无论是否已交付/已接受）就不再要求“去决策”；接受签字是收尾门禁，不是再选一次
+      var decided = risk.decision && risk.decision.confirmed;
       return !accepted && !decided;
     });
     var currentLabel = index >= 0 && index < FLOW_PHASES.length ? FLOW_PHASES[index][1] : '未进入流程';
@@ -2167,8 +2168,8 @@ export function getHtml(nonce: string): string {
           (state.scanning ? ' · 扫描完成后刷新' : ''),
           focus('查看结果', 'wizard'));
         var pendingRisks = (f.risks || []).filter(function (r) {
-          var delivered = r.decision && r.decision.confirmed && r.decision.delivered;
-          return !(r.acceptance && r.acceptance.status === 'accepted') && !delivered;
+          var decided = r.decision && r.decision.confirmed;
+          return !(r.acceptance && r.acceptance.status === 'accepted') && !decided;
         });
         if (pendingRisks.length) {
           add('warn', '⏸ ' + pendingRisks.length + ' 张风险卡待你接受（P0 未接受不可上线）', action('① 去决策（' + pendingRisks.length + ' 项）', 'openDecisions', '在编辑器新页面逐张选择方案并确认'));

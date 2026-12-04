@@ -191,6 +191,7 @@ export function getDecisionsHtml(input: DecisionsPageInput): string {
   const settledLine = settled
     ? `另有 <strong>${settled}</strong> 张已接受或已交付 AI 执行过，不再重复提交。`
     : '';
+  const openLabel = unresolved.length ? '待你处理' : '待提交';
   return `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -298,7 +299,7 @@ export function getDecisionsHtml(input: DecisionsPageInput): string {
   </div>
 
   <div class="block">
-    <h2>风险卡（待你处理 ${open.length} 张${settled ? `，另有 ${settled} 张已处理` : ''}）</h2>
+    <h2>风险卡（${openLabel} ${open.length} 张${settled ? `，另有 ${settled} 张已处理` : ''}）</h2>
     ${open.length ? '' : '<div class="empty">没有新的风险卡需要决策。</div>'}
     ${cards}
   </div>

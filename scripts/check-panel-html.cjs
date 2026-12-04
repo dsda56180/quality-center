@@ -247,6 +247,9 @@ const checks = {
     decisionsPage.includes('decision?.confirmed && decision.delivered') &&
     !decisionsPage.includes('decision?.confirmed && !decision.delivered') &&
     decisionsPage.includes('已交付 AI 执行过，不再重复提交'),
+  decidedNeverPending: h.includes('var decided = risk.decision && risk.decision.confirmed;') &&
+    h.includes('var decided = r.decision && r.decision.confirmed;') &&
+    !h.includes('risk.decision.confirmed && !risk.decision.delivered'),
   decisionFullPage: h.includes('data-open-decisions') && provider.includes('showDecisionsPage') &&
     provider.includes('getDecisionsHtml') && decisionsPage.includes('getDecisionsHtml') &&
     decisionsPage.includes('可选方案') && decisionsPage.includes('data-decision-select'),
