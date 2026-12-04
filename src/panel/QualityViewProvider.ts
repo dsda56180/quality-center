@@ -400,11 +400,17 @@ function readFinalSummary(
             title: String(item.title ?? ''),
             change: String(item.change ?? ''),
             failureMode: item.failureMode ? String(item.failureMode) : undefined,
+            options: Array.isArray(item.options) ? item.options.map((value: unknown) => String(value)) : undefined,
+            recommended: item.recommended ? String(item.recommended) : undefined,
+            verification: Array.isArray(item.verification)
+              ? item.verification.map((value: unknown) => String(value))
+              : undefined,
             acceptance: item.acceptance && typeof item.acceptance === 'object'
               ? {
                   status: item.acceptance.status ? String(item.acceptance.status) : undefined,
                   acceptedBy: item.acceptance.acceptedBy ? String(item.acceptance.acceptedBy) : undefined,
-                  mitigation: item.acceptance.mitigation ? String(item.acceptance.mitigation) : undefined
+                  mitigation: item.acceptance.mitigation ? String(item.acceptance.mitigation) : undefined,
+                  expiresAt: item.acceptance.expiresAt ? String(item.acceptance.expiresAt) : undefined
                 }
               : undefined
           }))
@@ -526,6 +532,45 @@ function readFinalSummary(
   } catch {
     return undefined;
   }
+}
+
+interface AcceptedRiskHit {
+  status: string;
+  acceptedBy?: string;
+  mitigation?: string;
+  expiresAt?: string;
+}
+
+/** accepted-risks.json 是本轮之后用户新签的接受；面板要覆盖报告里写死时的 pending，否则签完还是“待接受” */
+function readAcceptedRiskHits(root: string): Map<string, AcceptedRiskHit> {
+  const hits = new Map<string, AcceptedRiskHit>();
+  try {
+    const raw = JSON.parse(
+      fs.readFileSync(path.join(root, '.quality-center', 'accepted-risks.json'), 'utf8')
+    ) as { risks?: Array<Record<string, any>> };
+    for (const item of raw.risks ?? []) {
+      const riskId = String(item.riskId ?? '');
+      const acceptance = item.acceptance as Record<string, any> | undefined;
+      if (!riskId || !acceptance || acceptance.status !== 'accepted') {
+        continue;
+      }
+      hits.set(riskId, {
+        status: 'accepted',
+        acceptedBy: acceptance.acceptedBy ? String(acceptance.acceptedBy) : undefined,
+        mitigation: acceptance.mitigation ? String(acceptance.mitigation) : undefined,
+        expiresAt: acceptance.expiresAt ? String(acceptance.expiresAt) : undefined
+      });
+    }
+  } catch {
+    // 没有文件或格式异常时保持报告原状
+  }
+  return hits;
+}
+
+function defaultRiskExpiry(): string {
+  const date = new Date();
+  date.setDate(date.getDate() + 180);
+  return date.toISOString().slice(0, 10);
 }
 
 export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.Disposable {
@@ -865,6 +910,86 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
     return this.runLocked();
   }
 
+  /**
+   * 面板代替用户签字接受风险卡：写 accepted-risks.json（finalize 读它）+ 追加 risk-audit.jsonl。
+   * 只接受 final-report 里已经存在、且还没接受过的卡，避免面板凭空造风险。
+   */
+  private acceptRisk(riskId: string, mitigation?: string, expiresAt?: string): void {
+    const root = this.runner.root();
+    if (!root || !riskId) {
+      return;
+    }
+    let report: { risks?: Array<Record<string, any>> } | undefined;
+    try {
+      report = JSON.parse(
+        fs.readFileSync(path.join(root, '.quality-center', 'final-report.json'), 'utf8')
+      ) as { risks?: Array<Record<string, any>> };
+    } catch {
+      report = undefined;
+    }
+    const risk = (report?.risks ?? []).find((item) => String(item.riskId ?? '') === riskId);
+    if (!risk) {
+      void vscode.window.showWarningMessage(`最终报告里找不到风险卡 ${riskId}；先重新收尾再接受。`);
+      return;
+    }
+    const signer = os.userInfo().username || 'panel';
+    const accepted = {
+      ...risk,
+      acceptance: {
+        status: 'accepted',
+        acceptedBy: signer,
+        acceptedAt: new Date().toISOString(),
+        mitigation:
+          (mitigation && mitigation.trim()) ||
+          (risk.recommended ? String(risk.recommended) : undefined) ||
+          (Array.isArray(risk.options) && risk.options[0] ? String(risk.options[0]) : '按风险卡的缓解措施执行'),
+        verification: Array.isArray(risk.verification) ? risk.verification.join('；').slice(0, 600) : undefined,
+        expiresAt: expiresAt || defaultRiskExpiry()
+      }
+    };
+    const file = path.join(root, '.quality-center', 'accepted-risks.json');
+    let existing: Array<Record<string, any>> = [];
+    try {
+      const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as { risks?: Array<Record<string, any>> };
+      existing = Array.isArray(raw.risks) ? raw.risks : [];
+    } catch {
+      existing = [];
+    }
+    const next = existing.filter((item) => String(item.riskId ?? '') !== riskId);
+    next.push(accepted);
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+      fs.writeFileSync(
+        tmp,
+        `${JSON.stringify({ schemaVersion: '1', updatedAt: new Date().toISOString(), risks: next }, null, 2)}\n`,
+        'utf8'
+      );
+      fs.renameSync(tmp, file);
+      fs.appendFileSync(
+        path.join(root, '.quality-center', 'risk-audit.jsonl'),
+        `${JSON.stringify({
+          at: new Date().toISOString(),
+          event: 'accepted',
+          via: 'panel',
+          riskId,
+          level: risk.level,
+          acceptedBy: signer,
+          expiresAt: accepted.acceptance.expiresAt,
+          mitigation: accepted.acceptance.mitigation
+        })}\n`,
+        'utf8'
+      );
+    } catch (error) {
+      void vscode.window.showErrorMessage(
+        `接受风险卡 ${riskId} 写入失败：${error instanceof Error ? error.message : String(error)}`
+      );
+      return;
+    }
+    this.log(`面板接受风险卡 ${riskId}（${signer}，到期 ${accepted.acceptance.expiresAt}）`);
+    this.push();
+  }
+
   private log(message: string): void {
     if (!this.output) {
       this.output = vscode.window.createOutputChannel('质量中心');
@@ -898,7 +1023,15 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
     this.view = view;
     view.webview.options = { enableScripts: true };
     view.webview.html = getHtml(createNonce());
-    view.webview.onDidReceiveMessage((message: { type?: string; file?: string; line?: number; url?: string }) => {
+    view.webview.onDidReceiveMessage((message: {
+      type?: string;
+      file?: string;
+      line?: number;
+      url?: string;
+      riskId?: string;
+      mitigation?: string;
+      expiresAt?: string;
+    }) => {
       void this.handleMessage(message);
     });
     view.onDidDispose(() => {
@@ -935,6 +1068,9 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
     index?: number;
     waiver?: ReleaseWaiver;
     requestId?: string;
+    riskId?: string;
+    mitigation?: string;
+    expiresAt?: string;
   }): Promise<void> {
     const readOnly = new Set([
       'copy', 'copyIssue', 'openAgent', 'copySuggestion', 'explainBuild', 'openHandoff',
@@ -1004,6 +1140,13 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
           this.log('面板请求取消当前任务');
           this.taskCancel();
         }
+        break;
+      case 'acceptRisk':
+        this.acceptRisk(
+          String(message.riskId ?? ''),
+          message.mitigation ? String(message.mitigation) : undefined,
+          message.expiresAt ? String(message.expiresAt) : undefined
+        );
         break;
       case 'deepFix':
         await this.deepFix();
@@ -4492,6 +4635,14 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
         ? { ...finalRaw, stale: true as const, staleReason: 'new-plan' as const, currentPlanId: next.plan.planId }
         : finalRaw
       : undefined;
+    if (root && final && final.risks && final.risks.length) {
+      // 用户在面板签过字的风险要立即生效，不能等下一次 finalize 才把“待接受”刷新掉
+      const acceptedHits = readAcceptedRiskHits(root);
+      final.risks = final.risks.map((risk) => {
+        const hit = acceptedHits.get(risk.riskId);
+        return hit ? { ...risk, acceptance: { ...(risk.acceptance ?? {}), ...hit } } : risk;
+      });
+    }
     const activeProject = this.projects.find((project) => project.id === this.activeProjectId);
     const projectSummaries = this.projects.map((project) => {
       const summary = this.readProjectSummary(project);
@@ -4512,6 +4663,7 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       type: 'state',
       run,
       final,
+      signer: os.userInfo().username || 'panel',
       releaseEditor: root ? readReleaseWaiverEditor(root) : undefined,
       projects: projectSummaries,
       activeProject: activeProject

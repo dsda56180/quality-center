@@ -1470,7 +1470,8 @@ async function handle(request: RpcRequest): Promise<void> {
           endTool(root, name, {
             ok: result.isError !== true,
             durationMs: Date.now() - startedAt,
-            error: result.isError === true ? text.slice(0, 240) : undefined,
+            // 交给 endTool 完整内容：240 字符会把 JSON 从中间切断，面板只能回放半截 JSON
+            error: result.isError === true ? JSON.stringify(result).slice(0, 4000) : undefined,
             errorCode: looksBlocked(text) ? 'blocked' : undefined
           });
           writeToolAudit(root, {

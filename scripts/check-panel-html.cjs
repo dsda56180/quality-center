@@ -222,6 +222,10 @@ const checks = {
   honestIdle: h.includes('无工具调用（会话在线）') && h.includes('toolRunning') &&
     h.includes('sessionLive') && h.includes('run.needsContinue') && h.includes('terminalPhase') &&
     !h.includes('没有正在执行的任务'),
+  skipLinesMerged: h.includes('路扫描（') && h.includes('可在工具栏齿轮的扫描设置里重新开启'),
+  riskDecisions: h.includes('renderDecisions') && h.includes('data-risk-accept') &&
+    h.includes('需要你决策') && provider.includes('acceptRisk') && provider.includes('accepted-risks.json') &&
+    provider.includes('risk-audit.jsonl'),
   actorAwareBusy: h.includes('actorName') && h.includes("run.actor.kind === 'mcp'"),
   staleNoDuplicatePurpose: !h.includes('pom 在计划生成后被改过，当前计划已过期；重新生成计划只写计划文件'),
   staleRebasePrimary: h.includes("'rebasePlan', '更新计划', true") &&

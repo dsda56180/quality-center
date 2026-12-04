@@ -395,18 +395,23 @@ function summarizeToolError(raw?: string): string | undefined {
     return undefined;
   }
   let value: unknown = raw;
-  for (let depth = 0; depth < 5; depth += 1) {
+  // MCP 结果可能是 content → text → JSON 的多层包裹，层数比原来多留几层
+  for (let depth = 0; depth < 8; depth += 1) {
     if (typeof value === 'string') {
       const text = value.trim();
+      if (!text) {
+        return undefined;
+      }
       if ((text.startsWith('{') && text.endsWith('}')) || (text.startsWith('[') && text.endsWith(']'))) {
         try {
           value = JSON.parse(text);
           continue;
         } catch {
-          return truncate(text);
+          // 传输层可能把 JSON 截断；不要在面板里回放半截 JSON
+          return salvageBrokenError(text);
         }
       }
-      return truncate(text);
+      return truncate(collapse(text));
     }
     if (Array.isArray(value)) {
       value = value
@@ -418,9 +423,19 @@ function summarizeToolError(raw?: string): string | undefined {
     if (value && typeof value === 'object') {
       const record = value as Record<string, unknown>;
       if (typeof record.error === 'string' && record.error.trim()) {
-        return truncate(record.error.trim());
+        return truncate(collapse(record.error.trim()));
       }
       if (record.ok === false) {
+        const reason = typeof record.reason === 'string' ? record.reason.trim() : '';
+        if (reason) {
+          const head =
+            record.status === 'blocked'
+              ? '收尾被拒'
+              : record.status === 'needs_confirm'
+                ? '需要确认'
+                : '执行失败';
+          return truncate(`${head}：${collapse(reason)}`);
+        }
         const tests = record.tests as { total?: number; failures?: number; errors?: number; state?: string } | undefined;
         const parts = ['执行失败'];
         if (typeof record.exitCode === 'number') {
@@ -439,7 +454,7 @@ function summarizeToolError(raw?: string): string | undefined {
         continue;
       }
       if (typeof record.message === 'string') {
-        return truncate(record.message);
+        return truncate(collapse(record.message));
       }
       return truncate(JSON.stringify(record));
     }
@@ -448,8 +463,28 @@ function summarizeToolError(raw?: string): string | undefined {
   return truncate(String(value));
 }
 
+/** 截断的 JSON：只捞出 reason/message，捞不到就给一句可读结论 */
+function salvageBrokenError(text: string): string {
+  const match = /"(?:reason|message|error)"\s*:\s*"((?:[^"\\]|\\.){1,200})"/.exec(text);
+  if (match) {
+    let reason = match[1];
+    try {
+      reason = JSON.parse(`"${reason}"`);
+    } catch {
+      // 保留原始转义文本
+    }
+    return truncate(`收尾或执行被拒：${collapse(reason)}`);
+  }
+  return '执行失败：错误详情不是完整 JSON（已在传输层被截断），完整输出见 .quality-center/logs';
+}
+
+function collapse(text: string): string {
+  return text.replace(/\s+/g, ' ').trim();
+}
+
 function truncate(text: string, max = 260): string {
-  return text.length > max ? `${text.slice(0, max)}…` : text;
+  const value = collapse(text);
+  return value.length > max ? `${value.slice(0, max)}…` : value;
 }
 
 export function setPhase(

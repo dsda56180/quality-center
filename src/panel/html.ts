@@ -88,6 +88,8 @@ export interface Snapshot {
   /** 工作区项目列表；单项目时长度 1，不显示切换器 */
   projects?: SnapshotProject[];
   activeProject?: { id: string; label: string; kind: string };
+  /** 面板代替用户签字时使用的名字（取系统账号），风险接受前会显示出来 */
+  signer?: string;
   /** AI / CLI 当前运行态：由扩展读 .quality-center/run-state.json 投影，面板不自己维护 */
   run?: {
     runId: string;
@@ -100,8 +102,13 @@ export interface Snapshot {
     ageSeconds: number;
     stalled: boolean;
     lastTool?: string;
+    /** 工具已开始未结束：面板据此显示“正在执行”，不靠猜 */
+    toolRunning?: boolean;
     lastToolOk?: boolean;
     lastToolError?: string;
+    /** MCP 客户端会话是否在线；只表示会话没断，不代表 AI 一定在调工具 */
+    sessionLive?: boolean;
+    sessionClient?: string;
     planId?: string;
     blocked: { code: string; message: string; suggestion?: string }[];
     lastScan?: { at?: string; total: number; bySource: Record<string, number> };
@@ -156,7 +163,15 @@ export interface Snapshot {
       title: string;
       change: string;
       failureMode?: string;
-      acceptance?: { status?: string; acceptedBy?: string; mitigation?: string };
+      options?: string[];
+      recommended?: string;
+      verification?: string[];
+      acceptance?: {
+        status?: string;
+        acceptedBy?: string;
+        mitigation?: string;
+        expiresAt?: string;
+      };
     }[];
     readiness?: {
       level: 'ready' | 'conditional' | 'blocked';
@@ -461,6 +476,22 @@ export function getHtml(nonce: string): string {
   .ai-step.done { opacity: .65; }
   .ai-warn { margin-top: 6px; font-size: 11px; color: var(--vscode-editorWarning-foreground, #cca700); }
   .ai-block { margin-top: 4px; font-size: 11px; color: var(--vscode-errorForeground, #f48771); }
+  /* 需要用户拍板的阻断项：放在运行态卡片下方，进面板第一屏就能看到并处理 */
+  .decisions { display: none; margin: 0 0 10px; padding: 8px 10px; border-radius: 4px;
+    border: 1px solid var(--vscode-inputValidation-warningBorder, #b89500);
+    background: var(--vscode-inputValidation-warningBackground, rgba(184,149,0,.1)); }
+  .decisions.on { display: block; }
+  .decisions-head { display: flex; align-items: center; gap: 6px; font-weight: 600; font-size: 12px; }
+  .decisions-head .decisions-count { font-weight: 400; font-size: 10px; opacity: .8; }
+  .decisions-item { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--vscode-panel-border); }
+  .decisions-title { font-size: 11px; word-break: break-word; }
+  .decisions-why { margin-top: 2px; font-size: 10px; opacity: .8; word-break: break-word; }
+  .decisions-actions { display: flex; gap: 6px; margin-top: 5px; }
+  .decisions-actions button { flex: 0 0 auto; }
+  .decisions-confirm { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 5px;
+    font-size: 10px; color: var(--vscode-descriptionForeground); }
+  .decisions-confirm .decisions-sign { flex: 1 1 100%; }
+  .decisions-confirm button { flex: 0 0 auto; }
   @keyframes aiPulse { 0%,100% { opacity: .35; transform: scale(.85); } 50% { opacity: 1; transform: scale(1.15); } }
   .catbar { display: none; margin: 0 0 10px; }
   .catbar.on { display: block; }
@@ -1206,6 +1237,7 @@ export function getHtml(nonce: string): string {
     <span class="cat-tip" id="cattip">猫咪正在奔跑检查代码</span>
   </div>
   <div id="aistatus" class="aistatus"></div>
+  <div id="decisions" class="decisions"></div>
   <div id="summary" class="summary"><span class="hint">尚未扫描</span></div>
   <div id="wizard" class="wizard" style="display:none"></div>
   <div class="tabs" id="tabs">
@@ -1678,7 +1710,7 @@ export function getHtml(nonce: string): string {
     var sessionLive = !!(run && run.sessionLive);
     var terminalPhase = !!(run && ['done', 'idle', 'paused'].indexOf(run.phase) >= 0);
     var working = !!(run && run.status === 'running' &&
-      (liveTask || toolRunning || (age < 1800 && !run.stalled && !terminalPhase)));
+      (liveTask || toolRunning || (age < 90 && !run.stalled && !terminalPhase)));
     var stale = !!(run && run.status === 'running' && !working && run.needsContinue);
     var blocked = !!(run && run.status === 'blocked');
     var confirm = !!(run && run.status === 'needs_confirm');
@@ -1727,7 +1759,8 @@ export function getHtml(nonce: string): string {
     if (toolRunning) {
       warnings += '<div class="ai-warn">ℹ ' + esc(run.lastTool || '工具') + ' 正在执行，已 ' + idleText +
         (run.stalled ? '；期间没有新的进度事件，可能仍在跑（构建/扫描），也可能卡住。' : '。') + '</div>';
-    }    if (run.stalled && working) warnings += '<div class="ai-warn">⚠ 已较长时间没有工具活动，AI 可能卡住。</div>';
+    }
+    if (run.stalled && working) warnings += '<div class="ai-warn">⚠ 已较长时间没有工具活动，AI 可能卡住。</div>';
     if (run.lastToolError) warnings += '<div class="ai-warn">⚠ 最近一次工具失败：' + esc(shortError(run.lastToolError)) + '</div>';
     (run.blocked || []).slice(0, 3).forEach(function (b) {
       warnings += '<div class="ai-block">⛔ ' + esc(b.message) + (b.suggestion ? '（' + esc(b.suggestion) + '）' : '') + '</div>';
@@ -1760,6 +1793,113 @@ export function getHtml(nonce: string): string {
   function shortError(text) {
     var value = String(text || '');
     return value.length > 260 ? value.slice(0, 260) + '…' : value;
+  }
+
+  function shortText(text, max) {
+    var value = String(text || '');
+    return value.length > max ? value.slice(0, max) + '…' : value;
+  }
+
+  /** 风险接受的默认到期日；面板与写入必须用同一个值，所以在这里算好一起发过去 */
+  function riskExpiry() {
+    var date = new Date();
+    date.setDate(date.getDate() + 180);
+    var month = String(date.getMonth() + 1);
+    var day = String(date.getDate());
+    return date.getFullYear() + '-' + (month.length < 2 ? '0' + month : month) + '-' + (day.length < 2 ? '0' + day : day);
+  }
+
+  function riskMitigation(risk) {
+    if (!risk) return '';
+    return risk.recommended || (risk.options && risk.options[0]) || '按风险卡的缓解措施执行';
+  }
+
+  var riskConfirmId = null;
+
+  /** 待你决策：把收尾阻断和待接受的风险卡放到运行态卡片下面，给出可点的接受动作 */
+  function renderDecisions() {
+    var el = document.getElementById('decisions');
+    if (!el) return;
+    var f = state.final;
+    var risks = (f && f.risks) || [];
+    var pending = risks.filter(function (risk) {
+      return !(risk.acceptance && risk.acceptance.status === 'accepted');
+    });
+    var blockers = f && f.readiness ? (f.readiness.blockers || []) : [];
+    var run = state.run || {};
+    var blocked = !!(run.status === 'blocked' || (f && f.status === 'blocked'));
+    var showBlockers = blocked && blockers.length > 0;
+    if (!pending.length && !showBlockers) {
+      el.className = 'decisions';
+      el.innerHTML = '';
+      el.onclick = null;
+      return;
+    }
+    var html = '<div class="decisions-head">⏸ 需要你决策' +
+      (pending.length ? '<span class="decisions-count">' + pending.length + ' 张风险卡待接受</span>' : '') +
+      '</div>';
+    if (showBlockers) {
+      html += '<div class="decisions-why">收尾阻断：' + esc(blockers.join('；')) + '</div>';
+    }
+    pending.forEach(function (risk) {
+      var label = risk.level || 'P1';
+      html += '<div class="decisions-item">' +
+        '<div class="decisions-title"><strong>' + esc(label) + '</strong> ' + esc(risk.title || risk.riskId) + '</div>' +
+        (risk.failureMode ? '<div class="decisions-why">失败表现：' + esc(shortText(risk.failureMode, 100)) + '</div>' : '');
+      if (riskConfirmId === risk.riskId) {
+        html += '<div class="decisions-confirm">' +
+          '<span class="decisions-sign">将以 <strong>' + esc(state.signer || '当前用户') + '</strong> 的名义接受，' +
+          '缓解：' + esc(shortText(riskMitigation(risk), 90)) + '；到期：' + esc(riskExpiry()) +
+          '。确认会写入 accepted-risks.json 并留审计记录。</span>' +
+          '<button class="secondary" data-risk-accept="' + esc(risk.riskId) + '">确认接受</button>' +
+          '<button class="secondary" data-risk-cancel="1">取消</button>' +
+          '</div>';
+      } else {
+        html += '<div class="decisions-actions">' +
+          '<button class="secondary" data-risk-ask="' + esc(risk.riskId) + '" title="以你的名义接受该风险，写入 accepted-risks.json">接受</button>' +
+          '<button class="secondary" data-risk-open="1">看完整风险卡</button>' +
+          '</div>';
+      }
+      html += '</div>';
+    });
+    el.className = 'decisions on';
+    el.innerHTML = html;
+    el.onclick = function (event) {
+      var target = event.target;
+      if (!target || !target.getAttribute) {
+        return;
+      }
+      var ask = target.getAttribute('data-risk-ask');
+      if (ask) {
+        riskConfirmId = ask;
+        renderDecisions();
+        return;
+      }
+      if (target.getAttribute('data-risk-cancel')) {
+        riskConfirmId = null;
+        renderDecisions();
+        return;
+      }
+      var accept = target.getAttribute('data-risk-accept');
+      if (accept) {
+        var risk = (risks || []).filter(function (item) { return item.riskId === accept; })[0];
+        riskConfirmId = null;
+        renderDecisions();
+        vscode.postMessage({
+          type: 'acceptRisk',
+          riskId: accept,
+          mitigation: riskMitigation(risk),
+          expiresAt: riskExpiry()
+        });
+        return;
+      }
+      if (target.getAttribute('data-risk-open')) {
+        var wizard = document.getElementById('wizard');
+        if (wizard) {
+          wizard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      }
+    };
   }
 
   /** 顶部消息栏：平时隐藏，只在需要用户知悉或确认/操作时出现 */
@@ -1819,7 +1959,7 @@ export function getHtml(nonce: string): string {
       var toolRunning = !!run.toolRunning;
       var sessionLive = !!run.sessionLive;
       var working = run.status === 'running' &&
-        (busy || toolRunning || (age < 1800 && !run.stalled && !terminalPhase));
+        (busy || toolRunning || (age < 90 && !run.stalled && !terminalPhase));
       var blockErr = run.lastToolError ? ' · ' + esc(shortError(run.lastToolError)) : '';
       var idleText = age < 60 ? age + ' 秒' : Math.floor(age / 60) + ' 分钟';
       var runTail = run.runId ? ' · run ' + esc(String(run.runId).slice(-8)) : '';
@@ -1838,7 +1978,12 @@ export function getHtml(nonce: string): string {
           (toolRunning ? ' · 已 ' + idleText : ''),
           focus('查看详情', 'aistatus'));
       } else if (run.status === 'blocked') {
-        add('error', '⛔ AI 已阻塞 · ' + esc(run.lastTool || '等待处理') + blockErr, focus('查看详情', 'aistatus'));
+        // 错误正文已经在 aistatus 卡片里，这里只给阻断摘要，避免两处重复同一段 JSON
+        var blockers = state.final && state.final.readiness ? state.final.readiness.blockers : [];
+        var brief = blockers.length
+          ? blockers.length + ' 项阻断：' + esc(blockers.slice(0, 3).join('；')) + (blockers.length > 3 ? ' 等' : '')
+          : esc(run.lastTool || '等待处理') + blockErr;
+        add('error', '⛔ 收尾未通过 · ' + brief, focus('查看详情', 'aistatus'));
       } else if (run.status === 'needs_confirm') {
         add('warn', '⏸ AI 等待你确认 · ' + esc(run.lastTool || '继续执行'), focus('查看详情', 'aistatus'));
       } else if (run.needsContinue) {
@@ -1863,23 +2008,49 @@ export function getHtml(nonce: string): string {
       }
       // 上一轮验收默认不在消息栏重复；历史明细已折叠在结果区，避免和本轮扫描混淆
       if (!f.stale) {
-        add('info', (state.scanning ? '🧾 最终验收（正在重新扫描）：' : '🧾 最终验收：') + f.baselineTotal + ' → ' + f.currentTotal + ' 项（' +
+        var finalLabel = f.status === 'blocked'
+          ? '⛔ 本轮收尾未通过（结果仅供比对）：'
+          : (state.scanning ? '🧾 最终验收（正在重新扫描）：' : '🧾 最终验收：');
+        add(f.status === 'blocked' ? 'warn' : 'info', finalLabel + f.baselineTotal + ' → ' + f.currentTotal + ' 项（' +
           (f.totalChange >= 0 ? '+' : '') + f.totalChange + '，新增 ' + f.added + ' / 消失 ' + f.removed + '）' +
           (f.planId ? ' · 计划 ' + (f.planApplied ?? 0) + '/' + (f.planTotal ?? 0) : '') +
           (finalPending ? ' · ' + finalPending + ' 项未自动处理' : '') +
           (f.tests === 'skipped' ? ' · ⚠ 构建跳过测试' : '') +
           (state.scanning ? ' · 扫描完成后刷新' : ''),
           focus('查看结果', 'wizard'));
+        var pendingRisks = (f.risks || []).filter(function (r) {
+          return !(r.acceptance && r.acceptance.status === 'accepted');
+        });
+        if (pendingRisks.length) {
+          add('warn', '⏸ ' + pendingRisks.length + ' 张风险卡待你接受（P0 未接受不可上线）', focus('去决策', 'decisions'));
+        }
       }
     }
     (state.errors || []).forEach(function (e) {
       add('warn', '⚠ ' + (SRC_LABEL[e.source] || e.source) + ' 扫描异常：' + esc(e.message));
     });
+    // 跳过项按原因合并：五路都在配置里关闭时只占一行，不再刷五条“已跳过”
+    var skipGroups = [];
     (state.skipped || []).forEach(function (s) {
-      var install = s.tool
-        ? ' <a class="tool-link" data-install="' + esc(s.tool) + '">安装</a>'
+      var reason = s.reason || '已跳过';
+      var key = reason + '|' + (s.tool || '');
+      var group = skipGroups.filter(function (g) { return g.key === key; })[0];
+      if (!group) {
+        group = { key: key, reason: reason, tool: s.tool, sources: [] };
+        skipGroups.push(group);
+      }
+      group.sources.push(SRC_LABEL[s.source] || s.source);
+    });
+    skipGroups.forEach(function (g) {
+      var install = g.tool
+        ? ' <a class="tool-link" data-install="' + esc(g.tool) + '">安装</a>'
         : '';
-      add('info', '· 已跳过 ' + (SRC_LABEL[s.source] || s.source) + '：' + esc(s.reason) + install);
+      var head = g.sources.length > 1
+        ? '⏭ 已跳过 ' + g.sources.length + ' 路扫描（' + esc(g.sources.join('、')) + '）'
+        : '⏭ 已跳过 ' + esc(g.sources[0]);
+      // 跳过多半是设置里被关掉：直接指到设置入口，否则用户只会看到“关闭”却不知道去哪开
+      var configHint = /配置/.test(g.reason) ? '；可在工具栏齿轮的扫描设置里重新开启' : '';
+      add('info', head + '：' + esc(g.reason) + configHint + install);
     });
 
     bar.innerHTML = items.join('');
@@ -2345,7 +2516,7 @@ export function getHtml(nonce: string): string {
       }
       var riskHtml = '';
       if (f.risks && f.risks.length) {
-        var riskRows = f.risks.slice(0, 3).map(function (risk) {
+        var riskRows = f.risks.slice(0, 8).map(function (risk) {
           var accepted = risk.acceptance && risk.acceptance.status === 'accepted';
           return '<div class="wz-result-why">· ' + esc(risk.level) + ' ' + esc(risk.title) +
             '（' + esc(risk.riskId) + '，' + (accepted ? '已接受' : '待接受') + '）' +
@@ -2356,7 +2527,7 @@ export function getHtml(nonce: string): string {
         riskHtml = '<div class="wz-result-row"><div class="wz-result-row-head">' +
           '<strong>高风险变更 · ' + f.risks.length + ' 张风险卡</strong><span class="wz-result-tag">P0 未接受不可上线</span></div>' +
           riskRows +
-          (f.risks.length > 3 ? '<div class="wz-result-more">另有 ' + (f.risks.length - 3) + ' 张在最终报告。</div>' : '') +
+          (f.risks.length > 8 ? '<div class="wz-result-more">另有 ' + (f.risks.length - 8) + ' 张在最终报告。</div>' : '') +
           '</div>';
       }
       var familyHtml = '';
@@ -3089,6 +3260,7 @@ export function getHtml(nonce: string): string {
     renderProjects();
     renderMcp();
     renderAiStatus();
+    renderDecisions();
     updateTabs();
     renderWizard();
     var deep = state.deepFix;
