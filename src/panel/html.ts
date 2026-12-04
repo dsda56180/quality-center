@@ -476,7 +476,26 @@ export function getHtml(nonce: string): string {
   .ai-step.done { opacity: .65; }
   .ai-warn { margin-top: 6px; font-size: 11px; color: var(--vscode-editorWarning-foreground, #cca700); }
   .ai-block { margin-top: 4px; font-size: 11px; color: var(--vscode-errorForeground, #f48771); }
-  /* 需要用户拍板的阻断项：放在运行态卡片下方，进面板第一屏就能看到并处理 */
+  /* 全链路：让用户一眼看到走到哪一步、下一步是什么、哪一步卡住 */
+  .pipeline { display: none; margin: 0 0 10px; padding: 8px 10px; border-radius: 4px;
+    border: 1px solid var(--vscode-panel-border); background: var(--vscode-textBlockQuote-background, rgba(128,128,128,.08)); }
+  .pipeline.on { display: block; }
+  .pipeline-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-weight: 600; font-size: 12px; }
+  .pipeline-head .pipeline-state { font-weight: 400; font-size: 10px; opacity: .8; }
+  .pipeline-list { margin-top: 6px; }
+  .pipeline-row { display: flex; align-items: baseline; gap: 6px; font-size: 11px; padding: 2px 0; }
+  .pipeline-row .pipeline-icon { flex: 0 0 14px; text-align: center; }
+  .pipeline-row .pipeline-label { flex: 0 0 auto; }
+  .pipeline-row .pipeline-why { flex: 1 1 auto; min-width: 0; font-size: 10px; opacity: .75;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .pipeline-row.done .pipeline-label { opacity: .6; }
+  .pipeline-row.current .pipeline-label { font-weight: 600; }
+  .pipeline-row.blocked .pipeline-label { color: var(--vscode-errorForeground, #f48771); font-weight: 600; }
+  .pipeline-next { margin-top: 6px; font-size: 10px; opacity: .88; word-break: break-word; }
+  .pipeline-actions { display: flex; gap: 6px; margin-top: 6px; }
+  .pipeline-actions button { flex: 0 0 auto; }
+
+
   .decisions { display: none; margin: 0 0 10px; padding: 8px 10px; border-radius: 4px;
     border: 1px solid var(--vscode-inputValidation-warningBorder, #b89500);
     background: var(--vscode-inputValidation-warningBackground, rgba(184,149,0,.1)); }
@@ -1237,6 +1256,7 @@ export function getHtml(nonce: string): string {
     <span class="cat-tip" id="cattip">猫咪正在奔跑检查代码</span>
   </div>
   <div id="aistatus" class="aistatus"></div>
+  <div id="pipeline" class="pipeline"></div>
   <div id="decisions" class="decisions"></div>
   <div id="summary" class="summary"><span class="hint">尚未扫描</span></div>
   <div id="wizard" class="wizard" style="display:none"></div>
@@ -1812,6 +1832,133 @@ export function getHtml(nonce: string): string {
   function riskMitigation(risk) {
     if (!risk) return '';
     return risk.recommended || (risk.options && risk.options[0]) || '按风险卡的缓解措施执行';
+  }
+
+  var FLOW_PHASES = [
+    ['baseline_build', '基线构建'],
+    ['baseline_scan', '基线扫描'],
+    ['fix', '确定性修复'],
+    ['plan', '依赖计划'],
+    ['apply', '依赖落盘'],
+    ['static_fix', '静态修复'],
+    ['rescan', '复扫'],
+    ['finalize', '收尾']
+  ];
+
+  /** 全链路：把阶段、当前节点、下一步、卡住的位置一起摆出来，避免用户只能靠猜 */
+  function renderPipeline() {
+    var el = document.getElementById('pipeline');
+    if (!el) return;
+    var run = state.run;
+    var f = state.final;
+    if (!run && !f) {
+      el.className = 'pipeline';
+      el.innerHTML = '';
+      el.onclick = null;
+      return;
+    }
+    var phase = (run && run.phase) || 'finalize';
+    var index = FLOW_PHASES.map(function (item) { return item[0]; }).indexOf(phase);
+    if (phase === 'done') index = FLOW_PHASES.length;
+    var status = (run && run.status) || (f ? 'done' : 'idle');
+    var blockedNow = status === 'blocked' || !!(f && f.status === 'blocked');
+    var blockers = f && f.readiness ? (f.readiness.blockers || []) : [];
+    var pendingRisks = ((f && f.risks) || []).filter(function (risk) {
+      return !(risk.acceptance && risk.acceptance.status === 'accepted');
+    });
+    var currentLabel = index >= 0 && index < FLOW_PHASES.length ? FLOW_PHASES[index][1] : '未进入流程';
+    var statusText = blockedNow ? '已阻塞'
+      : status === 'needs_confirm' ? '待确认'
+        : status === 'done' ? '已收尾'
+          : status === 'running' ? '进行中'
+            : status === 'idle' ? '未开始' : status;
+
+    function evidenceFor(key) {
+      if (key === 'baseline_build') {
+        return run && run.build ? (run.build.ok ? '通过' : '失败') +
+          (run.build.seconds ? ' · ' + Math.round(run.build.seconds) + 's' : '') : '';
+      }
+      if (key === 'baseline_scan') {
+        return run && run.baselineTotal !== undefined ? run.baselineTotal + ' 项' : '';
+      }
+      if (key === 'fix') {
+        return f && f.counts && f.counts.fixed ? '已消失 ' + f.counts.fixed : '';
+      }
+      if (key === 'plan') {
+        var planId = (run && run.planId) || (f && f.planId);
+        return planId ? '计划 ' + String(planId).slice(-6) : '';
+      }
+      if (key === 'apply') {
+        return f && f.planTotal ? '已落盘 ' + (f.planApplied ?? 0) + '/' + f.planTotal : '';
+      }
+      if (key === 'static_fix') {
+        return f && f.counts && f.counts.manual ? '人工 ' + f.counts.manual : '';
+      }
+      if (key === 'rescan') {
+        if (f && f.currentTotal !== undefined) return f.currentTotal + ' 项';
+        return run && run.lastScan ? run.lastScan.total + ' 项' : '';
+      }
+      if (key === 'finalize') {
+        return f ? (f.status === 'blocked' ? '未通过' : '完成') : '';
+      }
+      return '';
+    }
+
+    var rows = FLOW_PHASES.map(function (item, i) {
+      var cls = 'pipeline-row';
+      var icon = '·';
+      if (i < index) {
+        cls += ' done';
+        icon = '✓';
+      } else if (i === index) {
+        if (blockedNow) {
+          cls += ' blocked';
+          icon = '⛔';
+        } else {
+          cls += ' current';
+          icon = '▶';
+        }
+      }
+      var why = evidenceFor(item[0]);
+      return '<div class="' + cls + '"><span class="pipeline-icon">' + icon + '</span>' +
+        '<span class="pipeline-label">' + item[1] + '</span>' +
+        (why ? '<span class="pipeline-why" title="' + esc(why) + '">' + esc(why) + '</span>' : '') +
+        '</div>';
+    }).join('');
+
+    var nextText = '';
+    if (blockers.length) {
+      nextText = '下一步：先解除阻断 —— ' + blockers[0] +
+        (blockers.length > 1 ? '（共 ' + blockers.length + ' 项）' : '');
+    } else if (pendingRisks.length) {
+      nextText = '下一步：先决定 ' + pendingRisks.length + ' 张风险卡（接受或交回 AI）';
+    } else if (f && f.readiness && f.readiness.nextActions && f.readiness.nextActions.length) {
+      nextText = '下一步：' + f.readiness.nextActions[0];
+    } else if (state.next && state.next.why) {
+      nextText = '下一步：' + state.next.why;
+    } else {
+      nextText = '下一步：等待 AI 调用 quality_next 拉取最新阶段';
+    }
+
+    var actions = (blockedNow || pendingRisks.length)
+      ? '<div class="pipeline-actions">' +
+        '<button class="secondary" data-copy-flow="1" title="把当前阶段、阻断项和下一步拼成一段话，复制到剪贴板后贴给 Trae 的 AI">复制给 AI 继续</button>' +
+        '<button class="secondary" data-focus="decisions" title="跳到需要你决策的卡片">去决策</button>' +
+        '</div>'
+      : '';
+
+    el.className = 'pipeline on';
+    el.innerHTML =
+      '<div class="pipeline-head"><span>流程 · 当前 ' + esc(currentLabel) + '</span>' +
+      '<span class="pipeline-state">' + esc(statusText) + ' · ' + Math.max(0, Math.min(index, FLOW_PHASES.length)) + '/' + FLOW_PHASES.length + '</span></div>' +
+      '<div class="pipeline-list">' + rows + '</div>' +
+      '<div class="pipeline-next">' + esc(nextText) + '</div>' + actions;
+    el.onclick = function (event) {
+      var target = event.target;
+      if (target && target.getAttribute && target.getAttribute('data-copy-flow')) {
+        vscode.postMessage({ type: 'copyFlowPrompt' });
+      }
+    };
   }
 
   var riskConfirmId = null;
@@ -3260,6 +3407,7 @@ export function getHtml(nonce: string): string {
     renderProjects();
     renderMcp();
     renderAiStatus();
+    renderPipeline();
     renderDecisions();
     updateTabs();
     renderWizard();
@@ -4121,8 +4269,9 @@ export function getHtml(nonce: string): string {
     handleWaiverServerMessage(event.data);
   });
   setInterval(function () {
-    if (state.run) {
+    if (state.run || state.final) {
       renderAiStatus();
+      renderPipeline();
     }
     if (state.task || (state.run && ['running', 'blocked', 'needs_confirm'].indexOf(state.run.status) >= 0)) {
       var busy = !!state.scanning || !!state.deepFix || !!state.task ||

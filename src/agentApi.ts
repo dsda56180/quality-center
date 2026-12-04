@@ -45,6 +45,8 @@ export interface AgentScanOptions {
    */
   packageRoot: string;
   enabled?: Partial<Record<IssueSource, boolean>>;
+  /** 本次显式限定只跑这些来源；面板要据此说“本次没跑”，不能说成“配置里关了” */
+  limitedTo?: IssueSource[];
   checkstyle?: { config?: string; mvn?: string };
   gitleaks?: { path?: string };
   trivy?: Partial<TrivyOptions>;
@@ -175,6 +177,15 @@ export async function runAgentScan(options: AgentScanOptions): Promise<ScanResul
     skipped.push({ source, reason, tool });
     options.onProgress?.({ type: 'done', source, issues: 0, skipped: reason });
   };
+  // 只有真的在配置里关掉才说“配置关闭”；AI 用 only 限定范围时必须如实说明，
+  // 否则面板会把“这次只扫 trivy”渲染成“用户把五路都关了”。
+  const limited = Array.isArray(options.limitedTo) ? options.limitedTo.filter(Boolean) : [];
+  const skipDisabled = (source: IssueSource): void => {
+    const reason = limited.length
+      ? `本次扫描范围只包含 ${limited.join('、')}`
+      : '已在配置中关闭';
+    skip(source, reason);
+  };
   const emit = (source: IssueSource, result: { issues: Issue[]; error?: string }): void => {
     issues.push(...result.issues);
     if (result.error) {
@@ -210,7 +221,7 @@ export async function runAgentScan(options: AgentScanOptions): Promise<ScanResul
       }
     }
   } else {
-    skip('checkstyle', '已在配置中关闭');
+    skipDisabled('checkstyle');
   }
 
   if (enabled.gitleaks) {
@@ -231,7 +242,7 @@ export async function runAgentScan(options: AgentScanOptions): Promise<ScanResul
       emit('gitleaks', result);
     }
   } else {
-    skip('gitleaks', '已在配置中关闭');
+    skipDisabled('gitleaks');
   }
 
   if (enabled.trivy) {
@@ -257,7 +268,7 @@ export async function runAgentScan(options: AgentScanOptions): Promise<ScanResul
       }
     }
   } else {
-    skip('trivy', '已在配置中关闭');
+    skipDisabled('trivy');
   }
 
   if (enabled.spotbugs) {
@@ -276,7 +287,7 @@ export async function runAgentScan(options: AgentScanOptions): Promise<ScanResul
       }
     }
   } else {
-    skip('spotbugs', '已在配置中关闭');
+    skipDisabled('spotbugs');
   }
 
   if (enabled.qcsec) {
@@ -284,7 +295,7 @@ export async function runAgentScan(options: AgentScanOptions): Promise<ScanResul
     const result = await scanQcsec(root);
     emit('qcsec', result);
   } else {
-    skip('qcsec', '已在配置中关闭');
+    skipDisabled('qcsec');
   }
 
   if (enabled.astgrep) {
@@ -296,7 +307,7 @@ export async function runAgentScan(options: AgentScanOptions): Promise<ScanResul
       emit('astgrep', result);
     }
   } else {
-    skip('astgrep', '已在配置中关闭');
+    skipDisabled('astgrep');
   }
 
   issues.sort((a, b) => SEVERITY_ORDER.indexOf(a.severity) - SEVERITY_ORDER.indexOf(b.severity));

@@ -102,6 +102,7 @@ export async function scanProject(request: ScanRequest): Promise<ScanOutcome> {
   }
   const options = optionsFromProject(request.root, PACKAGE_ROOT, {
     enabled,
+    limitedTo: request.only && request.only.length > 0 ? request.only : undefined,
     outDir: request.outDir,
     exportFiles: request.exportFiles ?? true,
     mute: request.mute,

@@ -9,6 +9,8 @@ const extension = fs.readFileSync(path.join(__dirname, '..', 'src', 'extension.t
 const nextAction = fs.readFileSync(path.join(__dirname, '..', 'src', 'nextAction.ts'), 'utf8');
 const planFile = fs.readFileSync(path.join(__dirname, '..', 'src', 'upgradePlanFile.ts'), 'utf8');
 const planReport = fs.readFileSync(path.join(__dirname, '..', 'src', 'panel', 'planDiffReport.ts'), 'utf8');
+const agentApi = fs.readFileSync(path.join(__dirname, '..', 'src', 'agentApi.ts'), 'utf8');
+const agentOps = fs.readFileSync(path.join(__dirname, '..', 'src', 'agentOps.ts'), 'utf8');
 let panelScriptOk = true;
 try {
   const tagStart = h.indexOf('<script nonce="');
@@ -226,6 +228,11 @@ const checks = {
   riskDecisions: h.includes('renderDecisions') && h.includes('data-risk-accept') &&
     h.includes('需要你决策') && provider.includes('acceptRisk') && provider.includes('accepted-risks.json') &&
     provider.includes('risk-audit.jsonl'),
+  flowPipeline: h.includes('renderPipeline') && h.includes('id="pipeline"') &&
+    h.includes('data-copy-flow') && h.includes('流程 · 当前') && h.includes('下一步：') &&
+    provider.includes('copyFlowPrompt') && provider.includes('quality_next'),
+  scanScopeHonest: agentApi.includes('本次扫描范围只包含') && agentApi.includes('skipDisabled') &&
+    agentOps.includes('limitedTo:'),
   actorAwareBusy: h.includes('actorName') && h.includes("run.actor.kind === 'mcp'"),
   staleNoDuplicatePurpose: !h.includes('pom 在计划生成后被改过，当前计划已过期；重新生成计划只写计划文件'),
   staleRebasePrimary: h.includes("'rebasePlan', '更新计划', true") &&

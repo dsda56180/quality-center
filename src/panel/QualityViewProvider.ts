@@ -1197,6 +1197,9 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       case 'copyDrivePrompt':
         await this.copyDrivePrompt();
         break;
+      case 'copyFlowPrompt':
+        await this.copyFlowPrompt();
+        break;
       case 'copyScope':
         await this.copyScopePrompt(message.scope);
         break;
@@ -3530,6 +3533,48 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
   /** 复制“全权推进”指令：AI 按 qc next 循环执行，而不是每步等用户点按钮 */
   private async copyDrivePrompt(): Promise<void> {
     await this.copyScopePrompt('all');
+  }
+
+  /**
+   * 把「当前阶段 + 收尾阻断 + 待接受风险 + 下一步要求」拼成一段话复制给 AI，
+   * 用户贴到 Trae 聊天框即可让 AI 弹出决策项，不用自己复述上下文。
+   */
+  private async copyFlowPrompt(): Promise<void> {
+    const root = this.runner.root();
+    if (!root) {
+      void vscode.window.showInformationMessage('还没有打开项目。');
+      return;
+    }
+    const run = runSnapshot(root);
+    const final = readFinalSummary(root, run);
+    const lines: string[] = [];
+    lines.push(`继续质量中心这一轮的流程（项目 ${path.basename(root)}），不要重启、不要重装。`);
+    if (run) {
+      lines.push(
+        `当前阶段：${run.phase}；运行状态：${run.status}` +
+          (run.lastTool ? `；最近工具：${run.lastTool}` : '') +
+          '。'
+      );
+    }
+    const blockers = final?.readiness?.blockers ?? [];
+    if (blockers.length) {
+      lines.push('', `收尾阻断（${blockers.length} 项）：`);
+      blockers.forEach((item, i) => lines.push(`${i + 1}. ${item}`));
+    }
+    const pending = (final?.risks ?? []).filter(
+      (risk) => risk.acceptance?.status !== 'accepted'
+    );
+    if (pending.length) {
+      lines.push('', `待接受风险卡（${pending.length} 张）：`);
+      pending.forEach((risk) => lines.push(`- ${risk.riskId}（${risk.level}）：${risk.title}`));
+    }
+    lines.push(
+      '',
+      '请先调用 quality_next 取最新状态，然后把需要我拍板的项逐条列出来（接受 / 驳回 / 跳过分别有什么影响），等我回复后再继续。' +
+        '不要替我放行未授权项，也不要跳过 verify 和收尾。'
+    );
+    await vscode.env.clipboard.writeText(lines.join('\n'));
+    void vscode.window.showInformationMessage('已复制到剪贴板，贴到 AI 窗口即可继续这一轮。');
   }
 
   /** 按范围复制给 AI：全面 / 只升级 / 收敛 / 代码 / 密钥 / 静态；scopes 支持多选组合 */
