@@ -116,14 +116,17 @@ function shortPath(file?: string): string {
   return `…/${parts.slice(-2).join('/')}`;
 }
 
-/** 命中位置做成可点链接：点一下直接在编辑器打开并定位到那一行 */
+/**
+ * 命中位置做成可点链接：点一下在编辑器打开并定位到那一行。
+ * 不用 href="#"：某些情况下空锚点会让 webview 滚回顶部，改用 role=link + 事件委托。
+ */
 function locLink(sample: AuthorizationSample, lineFallback = 1): string {
   if (!sample.file) {
     return '<span class="hint">未定位到文件</span>';
   }
   const line = sample.line || lineFallback;
   const label = `${shortPath(sample.file)}${sample.line ? ':' + sample.line : ''}`;
-  return `<a class="loc" href="#" data-open-loc="${esc(sample.file)}" data-line="${esc(line)}" title="点击在编辑器打开 ${esc(
+  return `<a class="loc" role="link" tabindex="0" data-open-loc="${esc(sample.file)}" data-line="${esc(line)}" title="点击在编辑器打开 ${esc(
     sample.file
   )}:${esc(line)}">${esc(label)}</a>`;
 }
@@ -138,7 +141,7 @@ function scopeBlock(family: AuthorizationFamily): string {
   const bars = scope.topFiles
     .map(
       (item) => `<div class="bar-row">
-        <a class="loc" href="#" data-open-loc="${esc(item.file)}" data-line="1" title="点击打开 ${esc(item.file)}">${esc(
+        <a class="loc" role="link" tabindex="0" data-open-loc="${esc(item.file)}" data-line="1" title="点击打开 ${esc(item.file)}">${esc(
         shortPath(item.file)
       )}</a>
         <span class="bar"><i style="width:${Math.max(2, Math.round((item.count / max) * 100))}%"></i></span>
@@ -324,7 +327,7 @@ export function getAuthorizationHtml(input: AuthorizationPageInput): string {
   .samples-title { margin-top: 10px; font-size: 11px; color: var(--vscode-descriptionForeground); }
   /* 命中位置是可点链接：看起来像代码，点一下跳到编辑器那一行 */
   .loc { font-family: var(--vscode-editor-font-family, monospace); font-size: 11px;
-    color: var(--vscode-textLink-foreground, #3794ff); text-decoration: none;
+    color: var(--vscode-textLink-foreground, #3794ff); text-decoration: none; cursor: pointer;
     background: var(--vscode-textCodeBlock-background, rgba(128,128,128,.15)); padding: 0 3px; border-radius: 2px;
     overflow-wrap: anywhere; word-break: break-all; }
   .loc:hover { text-decoration: underline; }
@@ -488,6 +491,27 @@ export function getAuthorizationHtml(input: AuthorizationPageInput): string {
     });
   });
 
+  // 点示例会把焦点交给编辑器，回来时某些情况下 webview 会滚回顶部：
+  // 点之前记住滚动位置，重新获得焦点时还原到原处（只还原这一次，之后用户自己滚就不管）
+  var restoreY = null;
+  window.addEventListener('focus', function () {
+    if (restoreY === null) return;
+    var y = restoreY;
+    restoreY = null;
+    window.requestAnimationFrame(function () {
+      window.scrollTo(0, y);
+    });
+  });
+
+  // 键盘也能打开：Enter / 空格等同点击
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    const target = event.target && event.target.closest ? event.target.closest('[data-open-loc], [data-toggle]') : null;
+    if (!target) return;
+    event.preventDefault();
+    target.click();
+  });
+
   // 路径可点：发消息让扩展在编辑器打开并定位；「查看全部」只在本页展开，不新开页
   document.addEventListener('click', (event) => {
     const target = event.target && event.target.closest ? event.target.closest('[data-open-loc], [data-toggle]') : null;
@@ -495,6 +519,7 @@ export function getAuthorizationHtml(input: AuthorizationPageInput): string {
     const file = target.getAttribute('data-open-loc');
     if (file) {
       event.preventDefault();
+      restoreY = window.scrollY;
       vscode.postMessage({
         type: 'openAuthorizationLocation',
         file,

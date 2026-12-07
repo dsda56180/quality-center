@@ -872,6 +872,8 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
   private decisionsPanel: vscode.WebviewPanel | undefined;
   /** 授权页：和决策页一样开独立标签，逐族给解释与样本 */
   private authorizationPanel: vscode.WebviewPanel | undefined;
+  /** 授权页里点命中行用的编辑器组：记住它，避免每点一次就新切一组 */
+  private authorizationLocationColumn: vscode.ViewColumn | undefined;
   /** MCP 接入状态：面板只显示缓存，真正的检测由按钮/初始化触发 */
   private mcpStatus: McpStatus = {
     state: 'checking',
@@ -3681,17 +3683,32 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       return;
     }
     const candidate = path.isAbsolute(file) ? file : path.join(root ?? '', file.replace(/^[\\/]+/, ''));
+    const uri = vscode.Uri.file(path.normalize(candidate));
     try {
-      const uri = vscode.Uri.file(path.normalize(candidate));
       const document = await vscode.workspace.openTextDocument(uri);
       const position = new vscode.Position(Math.max(0, Math.min(line - 1, Math.max(0, document.lineCount - 1))), 0);
       const range = new vscode.Range(position, position);
-      const editor = await vscode.window.showTextDocument(document, {
-        preview: false,
-        viewColumn: vscode.ViewColumn.Beside,
-        selection: range
-      });
-      editor.revealRange(range, vscode.TextEditorRevealType.InCenter);
+      // 复用同一个编辑器组：每次点都 Beside 会不停切新组（变成一排窗口），
+      // 授权页所在的组被挤到后台还会让页面滚回顶部。第一次开一个组，之后固定在里面换文件。
+      const reveal = async (viewColumn: vscode.ViewColumn) => {
+        const editor = await vscode.window.showTextDocument(document, {
+          preview: false,
+          viewColumn,
+          selection: range
+        });
+        editor.revealRange(range, vscode.TextEditorRevealType.InCenter);
+        return editor;
+      };
+      let editor: vscode.TextEditor | undefined;
+      try {
+        editor = await reveal(this.authorizationLocationColumn ?? vscode.ViewColumn.Beside);
+      } catch {
+        // 记下的列可能已经被用户关掉：退回 Beside 重开一次
+        editor = await reveal(vscode.ViewColumn.Beside);
+      }
+      if (editor && typeof editor.viewColumn === 'number') {
+        this.authorizationLocationColumn = editor.viewColumn;
+      }
     } catch (error) {
       void vscode.window.showWarningMessage(
         `打不开命中位置：${candidate}（${error instanceof Error ? error.message : String(error)}）`

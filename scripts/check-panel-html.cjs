@@ -403,6 +403,11 @@ const checks = {
     authPage.includes('查看全部') && authPage.includes('data-hits'),
   authorizationPageScopeBuilt: fs.readFileSync(path.join(__dirname, '..', 'src', 'panel', 'authorizationFamilies.ts'), 'utf8')
     .includes('top3Share'),
+  // 点示例不能把页面滚回顶部（不用空锚点 + 还原滚动位置），也不能每点一次就新切一组窗口
+  authorizationPageKeepsScroll: authPage.includes('restoreY') && authPage.includes('window.scrollY') &&
+    authPage.includes('role="link"') && !authPage.includes('class="loc" href="#"'),
+  authorizationLocationReuseColumn: provider.includes('authorizationLocationColumn') &&
+    provider.includes('?? vscode.ViewColumn.Beside') && provider.includes('showTextDocument(document'),
   // 长路径与长类名必须能断行，底部按钮不能被说明文字挤变形
   authorizationPageNoOverflow: authPage.includes('overflow-wrap: anywhere') &&
     authPage.includes('word-break: break-all') &&

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.32.59
+
+- 修「点几处示例就多出几个编辑器组」：以前每次都 `ViewColumn.Beside`，每点一下就从当前组再切一刀，几次之后变成一排窗口。现在第一次开一个组并记住列号（`authorizationLocationColumn`），之后所有示例都在同一组里换文件；列被关掉时自动退回重开一次
+- 修「每点一次示例，授权页就滚回顶部」：两个原因一起修
+  - `.loc` 去掉了 `href="#"` 空锚点（改成 `role="link"` + `tabindex="0"`，保留手型和键盘 Enter/空格），空锚点本身会触发滚动复位
+  - 点之前记住 `window.scrollY`，webview 重新获得焦点时还原一次；之后用户自己滚不再干预
+- 保留焦点在授权页上的那一版改动被回退：`preserveFocus` 会让文件在同一组里被 webview 挡住、点了像没反应
+- `check-panel-html` 新增 `authorizationPageKeepsScroll` / `authorizationLocationReuseColumn`
+
 ## 0.32.58
 
 - 授权页的命中路径变成**可点链接**：`src/.../Xxx.java:45` 点一下就在旁边打开该文件并定位到那一行（`showTextDocument` + `revealRange`），不用自己去搜；绝对路径直接用，相对路径按项目根解析，打不开会提示具体是哪个文件
