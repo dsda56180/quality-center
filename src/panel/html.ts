@@ -149,6 +149,18 @@ export interface Snapshot {
       manual: number;
       blocked: number;
     };
+    /** 报告里的人工项账本与构成：面板要能摊开“这 N 项是什么”，不能只剩一个数字 */
+    completionItems?: { kind?: string; id?: string; count?: number; status?: string; reason?: string }[];
+    manualBreakdown?: {
+      id: string;
+      label: string;
+      count: number;
+      why: string;
+      rules?: { rule: string; count: number }[];
+      open?: 'authorization' | 'decisions';
+    }[];
+    /** release-policy.json 的人工项上限；面板用它解释“允许上限” */
+    maxManualItems?: number;
     scopeNotRun?: { label: string; openCount: number }[];
     currentInformational?: number;
     currentEffective?: number;
@@ -2404,12 +2416,8 @@ export function getHtml(nonce: string): string {
           (toolRunning ? ' · 已 ' + idleText : ''),
           focus('查看详情', 'aistatus'));
       } else if (run.status === 'blocked') {
-        // 错误正文已经在 aistatus 卡片里，这里只给阻断摘要，避免两处重复同一段 JSON
-        var blockers = state.final && state.final.readiness ? state.final.readiness.blockers : [];
-        var brief = blockers.length
-          ? blockers.length + ' 项阻断：' + esc(blockers.slice(0, 3).join('；')) + (blockers.length > 3 ? ' 等' : '')
-          : esc(run.lastTool || '等待处理') + blockErr;
-        add('error', '⛔ 收尾未通过 · ' + brief, focus('查看详情', 'aistatus'));
+        // 收尾结论由下方状态卡承担（它还带「下一步」入口），消息栏不再复述一遍同一件事：
+        // 以前两处都写“收尾未通过”，措辞和数字还不完全一致，看着像两条不同的结论。
         gateShown = true;
       } else if (run.status === 'needs_confirm') {
         add('warn', '⏸ AI 等待你确认 · ' + esc(run.lastTool || '继续执行'), focus('查看详情', 'aistatus'));
@@ -2435,24 +2443,14 @@ export function getHtml(nonce: string): string {
       }
       // 上一轮验收默认不在消息栏重复；历史明细已折叠在结果区，避免和本轮扫描混淆
       if (!f.stale) {
-        var merged = gateShown && f.status === 'blocked';
-        var finalLabel = merged
-          ? '📊 本轮比对（仅供比对）：'
-          : (f.status === 'blocked'
-            ? '⛔ 本轮收尾未通过（结果仅供比对）：'
-            : (state.scanning ? '🧾 最终验收（正在重新扫描）：' : '🧾 最终验收：'));
-        add(merged ? 'info' : (f.status === 'blocked' ? 'warn' : 'info'), finalLabel + f.baselineTotal + ' → ' + f.currentTotal + ' 项（' +
-          (f.totalChange >= 0 ? '+' : '') + f.totalChange + '，新增 ' + f.added + ' / 消失 ' + f.removed + '）' +
-          (f.planId ? ' · 计划 ' + (f.planApplied ?? 0) + '/' + (f.planTotal ?? 0) : '') +
-          (finalPending ? ' · ' + finalPending + ' 项未自动处理' : '') +
-          (f.tests === 'skipped' ? ' · ⚠ 构建跳过测试' : '') +
-          (state.scanning ? ' · 扫描完成后刷新' : ''),
-          focus('查看结果', 'wizard'));
+        // 本轮结果数字由「修复工作台」的结果卡承担；风险卡由「下一步」承担。
+        // 消息栏只留运行态与环境问题，否则同一份事实会出现两套措辞、两套口径。
         var pendingRisks = (f.risks || []).filter(function (r) {
           var decided = r.decision && r.decision.confirmed;
           return !(r.acceptance && r.acceptance.status === 'accepted') && !decided;
         });
-        if (pendingRisks.length) {
+        var riskGateShown = (state.gateAsks || []).some(function (ask) { return ask.id === 'risk-pending'; });
+        if (pendingRisks.length && !riskGateShown) {
           add('warn', '⏸ ' + pendingRisks.length + ' 张风险卡待你接受（P0 未接受不可上线）', action('去决策（' + pendingRisks.length + ' 项）', 'openDecisions', '在编辑器新页面逐张选择方案并确认'));
         }
       }
@@ -2547,6 +2545,10 @@ export function getHtml(nonce: string): string {
       ? (scanAtText ? scanAtText + ' · ' : '') + state.scanInputNote
       : scanAtText;
     var busy = !!state.scanning || !!state.deepFix || !!state.task;
+    // 「下一步」已经承接的决定，下方不再重复给同义按钮：两处入口点同一个动作，
+    // 只会让人怀疑“这两个按钮是不是不一样”。
+    var gateAskIds = (state.gateAsks || []).map(function (ask) { return ask.id; });
+    var hasGateAsk = function (id) { return gateAskIds.indexOf(id) >= 0; };
     // 新扫描回到“总览 → 选路线”；旧计划做了一半则直接留在依赖升级路线，避免丢掉上下文
     var scanKey = (n.scan && n.scan.generatedAt) || (state.finishedAt ? String(state.finishedAt) : '');
     if (scanKey && scanKey !== routeScanKey) {
@@ -2818,7 +2820,9 @@ export function getHtml(nonce: string): string {
         resultRows += '<div class="wz-result-row"><div class="wz-result-row-head">' +
           '<strong>待授权 · ' + finalPolicy.length + ' 项间接依赖</strong><span class="wz-result-tag">不会自动改</span></div>' +
           '<div class="wz-result-why">由其他依赖带入，当前策略未授权写 dependencyManagement；不授权就只能保留这些 CVE。授权只写版本锁定，不改业务代码。' +
-          '<button class="wz-result-btn wz-result-inline" data-wz="openPolicy">逐项授权</button></div>' +
+          (hasGateAsk('auth')
+            ? '入口在「下一步」的「去授权」。'
+            : '<button class="wz-result-btn wz-result-inline" data-wz="openPolicy">逐项授权</button>') + '</div>' +
           '<div class="wz-result-list">' + policyRows + '</div>' +
           (finalPolicy.length > 4 ? '<div class="wz-result-more">另有 ' + (finalPolicy.length - 4) + ' 项在授权预览里逐项勾选。</div>' : '') +
           '</div>';
@@ -2833,14 +2837,14 @@ export function getHtml(nonce: string): string {
           '</div>';
       }
       if (reportOnly) {
+        // 这里以前写“剩余 3969 项（3841 可 AI 尝试，128 需人工）”，和「下一步」里的
+        // 934 项人工判断是两套口径，读起来像两个结论。数字统一交给下一步的构成表，
+        // 这里只说“还有只报告项、可以怎么处理”。
         resultRows += '<div class="wz-result-row"><div class="wz-result-row-head">' +
-          '<strong>剩余 · ' + reportOnly + ' 项（' + spotbugsCount + ' 可 AI 尝试，' +
-          Math.max(0, reportOnly - spotbugsCount) + ' 需人工）</strong><span class="wz-result-tag info">按边界保留</span></div>' +
-          '<div class="wz-result-why">这些不是“漏修”，是 AI 按可逆小改边界主动留下的；SpotBugs 多数是编码/防御性规范，不是业务语义，可让 AI 逐条给 diff。配置安全、AST 与密钥仍需人工判断。手动：按来源筛选问题，打开文件行修改；密钥先轮换再改引用。' +
+          '<strong>只报告项</strong><span class="wz-result-tag info">AI 不自动改</span></div>' +
+          '<div class="wz-result-why">这些不是“漏修”，是 AI 按可逆小改边界主动留下的；条数、为什么留、落在哪些规则，见上方「下一步」里的发布策略卡与授权页的规则族清单。' +
           '<button class="wz-result-btn wz-result-inline" data-wz="copyReportOnly">尝试修复只报告项</button></div>' +
-          '<div class="wz-result-list">' + reportRows.map(function (line) {
-            return '<div class="wz-result-why">· ' + esc(line) + '</div>';
-          }).join('') + '</div></div>';
+          '</div>';
       }
       }
       var staleNote = f.stale
@@ -2866,21 +2870,11 @@ export function getHtml(nonce: string): string {
           ' · 发布就绪：' + (f.releaseReady ? '是' : '否') + '</div>';
       }
       var readinessHtml = '';
-      if (f.readiness) {
-        var readinessLabel = f.readiness.level === 'ready' ? '🟢 可发布' :
-          f.readiness.level === 'conditional' ? '🟡 有条件可发布' : '🔴 不可发布';
-        var readinessWhy = f.readiness.blockers.length
-          ? '阻断：' + f.readiness.blockers.join('；')
-          : f.readiness.conditions.length
-            ? '条件：' + f.readiness.conditions.join('；')
-            : '没有阻断项，也没有发布条件。';
-        readinessHtml = '<div class="wz-result-row"><div class="wz-result-row-head">' +
-          '<strong>发布就绪度 · ' + readinessLabel + '</strong><span class="wz-result-tag">' +
-          (f.readiness.level === 'ready' ? '通过' : '为什么不是绿') + '</span></div>' +
-          '<div class="wz-result-why">' + esc(readinessWhy) + '</div>' +
-          (f.readiness.nextActions.length ? '<div class="wz-result-why">' +
-            esc(f.readiness.nextActions.slice(0, 3).join('；')) + '</div>' : '') +
-          '</div>';
+      if (f.readiness && f.readiness.blockers.length) {
+        // 结论只在一处（顶部的 AI 状态卡）：这里不再重复一整套阻断清单，
+        // 否则同一条“收尾未通过”会在三处各说一遍，还各说各的数字。
+        readinessHtml = '<div class="wz-result-row wz-result-point"><div class="wz-result-why">' +
+          '收尾结论与你要决定的事项，统一在上方「下一步」里；这里只放结果数字与证据。</div></div>';
       }
       var releaseHtml = '';
       if (f.releaseConfigError) {
@@ -2995,11 +2989,6 @@ export function getHtml(nonce: string): string {
         (resultCells ? '<div class="wz-result-grid">' + resultCells + '</div>' : '') +
         (f.newlyVisible && f.newlyVisible.length ? '<div class="wz-result-why">首次可见（不是回归）：' + esc(f.newlyVisible.join(', ')) + '</div>' : '') +
         resultRows +
-        (f.stale ? '' : '<div class="wz-result-row wz-result-next"><div class="wz-result-row-head"><strong>下一步怎么做</strong></div>' +
-        '<div class="wz-result-why">' + esc(nextText) + '</div>' +
-        '<div class="wz-result-why">AI 继续修：点「AI 修复剩余项」，提示里已带上可写范围、构建门禁和不可越过的阻塞。</div>' +
-        '<div class="wz-result-why">手动修复：点「手动逐项处理」按来源筛选，代码/配置问题直接打开文件和行；密钥先轮换再改引用。</div>' +
-        '</div>') +
         (f.stale ? '' : '<div class="wz-result-actions">' + resultActions + '</div>') +
         '</div>';
       // 上一轮结果默认折叠并沉到底部：当前计划占首屏，历史只在需要时展开
@@ -3038,7 +3027,7 @@ export function getHtml(nonce: string): string {
         overviewNotes.push(decisionCount + ' 项间接依赖待你授权');
       }
       overview = '<div class="wz-overview"><div class="wz-overview-head"><strong>扫描结果总览</strong>' +
-        '<span class="head-right"><span>' + issueTotal + ' 项问题</span>' +
+        '<span class="head-right"><span>' + ((f && f.currentTotal) || issueTotal) + ' 项问题</span>' +
         '<button class="wz-report-link" data-msg="openReport" title="在编辑器页签打开本次扫描报告">查看报告</button></span></div>' +
         (scanInputText ? '<div class="wz-overview-note wz-scan-input">' + esc(scanInputText) + '</div>' : '') +
         (overviewCells ? '<div class="wz-overview-grid">' + overviewCells + '</div>' : '') +
@@ -3088,9 +3077,14 @@ export function getHtml(nonce: string): string {
     function buildGate(includeDependency) {
       var out = '';
       var policyBlocked = (n.blockers || []).some(function (b) { return b.code === 'policy-blocked'; });
-      var globalBlocks = { 'build-failed': 1, 'pom-drift': 1, 'mvn-missing': 1 };
+      var gateIds = (state.gateAsks || []).map(function (ask) { return ask.id; });
+      var hasAsk = function (id) { return gateIds.indexOf(id) >= 0; };
+      // 收尾级别的阻断（构建失败、待授权）已经由顶部状态卡与「下一步」逐条承接，
+      // 这里只保留计划层面的、还没进入下一步的问题，避免同一句话在四处重复。
+      var planLevelBlocks = { 'pom-drift': 1, 'mvn-missing': 1, 'empty-plan': 1, 'cross-line-confirm': 1 };
       (n.blockers || []).slice(0, 2).forEach(function (b) {
-        if (!includeDependency && !globalBlocks[b.code]) return;
+        if (!includeDependency && !planLevelBlocks[b.code]) return;
+        if (!planLevelBlocks[b.code]) return;
         var blockTitle = ({
           'build-failed': '构建未通过',
           'pom-drift': 'pom 已偏离计划',
@@ -3125,7 +3119,7 @@ export function getHtml(nonce: string): string {
           (w.code === 'plan-stale' ? planDiffHtml() : '') +
           '</div>';
       });
-      if (includeDependency && decisionCount && !policyBlocked) {
+      if (includeDependency && decisionCount && !policyBlocked && !hasAsk('auth')) {
         out += '<div class="wz-gate warn"><div class="wz-gate-head">需要你决定 · ' + decisionCount + ' 项间接依赖</div>' +
           '<div class="wz-gate-msg">这些包由其他依赖间接带入；当前策略只允许直接依赖升级。</div>' +
           '<div class="wz-gate-tip">打开预览后可逐项授权，只写版本锁定，不手改 pom。' +
@@ -3200,7 +3194,7 @@ export function getHtml(nonce: string): string {
         { key: 'secrets', label: '密钥', detail: '只报告 ' + scopeStats.secrets.report + '（先轮换）' },
         { key: 'static', label: '静态缺陷', detail:
           (scopeStats.static.auto ? '可自动 ' + scopeStats.static.auto + ' · ' : '') +
-          '可逐条尝试 ' + scopeStats.static.ai + ' · 仅可逆小改' }
+          '其余逐条给 diff 再改（条数见下一步）' }
       ];
       var validPick = scopeOptions.filter(function (o) { return scopeStats[o.key].count > 0 && scopePick.indexOf(o.key) >= 0; });
       var availableCount = scopeOptions.filter(function (o) { return scopeStats[o.key].count > 0; }).length;
@@ -3338,6 +3332,11 @@ export function getHtml(nonce: string): string {
         if (decisionCount) {
           primary = btn('copyRemaining', 'AI 处理待确认 ' + decisionCount + ' 项', true);
           primaryHint = '先让 AI 查引入路径并给升级/排除/迁移方案，用户确认后才写入；不再先跳授权页。';
+        } else if (state.final && reportOnly && scopeBar && !planUnusable) {
+          // 下面已经有「AI 处理 · 先选范围」这一处唯一入口：
+          // 再摆一个「让 AI 继续修剩余项」会让人以为是两件事，或者以为要连点两下。
+          primary = '';
+          primaryHint = '';
         } else if (state.final && reportOnly) {
           primary = btn('copyRemaining', '让 AI 继续修剩余项', true);
           primaryHint = '复制剩余项与边界；AI 只做可逆小改，超出范围的继续列人工。';
@@ -3435,7 +3434,23 @@ export function getHtml(nonce: string): string {
       planFocus = '<div class="wz-plan-focus">' + planStateCard() + primaryRow + '</div>';
       primaryRow = '';
     }
+    // 已经由「下一步」承接的入口：这里不再放一遍同名按钮，避免同一动作有两个出口
+    var dupBtnKeys = [];
+    if (hasGateAsk('auth')) dupBtnKeys.push('openPolicy', 'authorizeStart');
+    if (hasGateAsk('build-gate')) dupBtnKeys.push('buildGate');
+    var btnKey = function (html) {
+      var m = /data-wz="([^"]+)"/.exec(html);
+      return m ? m[1] : '';
+    };
+    secondary = secondary.filter(function (html) { return dupBtnKeys.indexOf(btnKey(html)) < 0; });
+    if (primary && dupBtnKeys.indexOf(btnKey(primary)) >= 0) {
+      primary = '';
+      primaryHint = hasGateAsk('auth')
+        ? '授权入口在「下一步」里：点「去授权」按规则族勾选，提交即签字。'
+        : '验证入口在「下一步」里，按那里的选择继续。';
+    }
     var hasWriteSecondary = appliedCount > 0;
+    if (hasGateAsk('auth')) manualHint = '';
     var secondaryNote = [manualHint, hasWriteSecondary ? '修改类操作会先打开预览，确认后才写入；失败可回滚。' : '']
       .filter(function (line) { return !!line; }).join(' ');
     var secondaryRow = secondary.length
@@ -3542,11 +3557,12 @@ export function getHtml(nonce: string): string {
   function scopeTruthText(picked) {
     var t = scopeTotals(picked);
     if (!picked || !picked.length) return '未选择类别';
-    return '已选 <strong>' + t.count + '</strong> 项：自动 <strong>' + t.auto + '</strong>' +
-      ' · 需确认 <strong>' + t.confirm + '</strong>' +
-      (t.ai ? ' · AI 可试 <strong>' + t.ai + '</strong>' : '') +
-      ' · 只报告 <strong>' + t.report + '</strong>' +
-      (t.auth ? ' · 另有 <strong>' + t.auth + '</strong> 项待授权' : '');
+    // 这里以前报「AI 可试 3841」，和「下一步」里的 934 项人工判断、2209 项可执行是三套数。
+    // 范围只决定“AI 允许碰哪些类别”，具体条数以收尾账本为准，所以只给类别与待确认量。
+    return '已选 <strong>' + picked.length + '</strong> 类（约 <strong>' + t.count + '</strong> 项）：' +
+      '自动 <strong>' + t.auto + '</strong> · 需确认 <strong>' + t.confirm + '</strong>' +
+      (t.auth ? ' · 待授权 <strong>' + t.auth + '</strong>' : '') +
+      '；具体可执行条数以「下一步」与授权页为准';
   }
 
   function updateScopePickerUI() {

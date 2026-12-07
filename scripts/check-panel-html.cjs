@@ -91,7 +91,7 @@ const checks = {
   chooseUpgradeOpensPreview: chooseBranch.includes("postMessage({ type: 'upgradeDeps' })") &&
     !chooseBranch.includes("routePick = 'upgrade'"),
   routeGate: h.includes('function buildGate(includeDependency)') &&
-    h.includes('globalBlocks') && h.includes('buildGate(upgradeFlow || !hubMode)') &&
+    h.includes('planLevelBlocks') && h.includes('buildGate(upgradeFlow || !hubMode)') &&
     h.includes('buildGate(false)') === false,
   routeBack: h.includes("btn('showRoutes'") && h.includes('wz-route-head') &&
     h.includes('升级计划明细'),
@@ -158,7 +158,7 @@ const checks = {
   finalResultCard: h.includes('本次修复结果') && h.includes('wz-result') &&
     h.includes('state.final') && h.includes('bySource'),
   finalResultExplainsLimits: h.includes('待授权 · ') && h.includes('跨大版本 · ') &&
-    h.includes('剩余 · ') && h.includes('可 AI 尝试'),
+    h.includes('只报告项') && h.includes('AI 不自动改'),
   finalResultDecisionActions: h.includes("data-wz=\"openPolicy\"") &&
     h.includes("data-wz=\"openHandoff\"") && h.includes("data-wz=\"copyRemaining\"") &&
     h.includes("data-wz=\"openFinalReport\"") && h.includes("data-wz=\"focusIssues\""),
@@ -166,13 +166,13 @@ const checks = {
     provider.includes("case 'copyRemaining'") && provider.includes('copyRemainingPrompt') &&
     provider.includes('openFinalReport()'),
   finalResultManualGuidance: h.includes('逐项授权') &&
-    h.includes('手动：按来源筛选问题') && h.includes('查看说明'),
-  finalResultEntry: h.includes("focus('查看结果', 'wizard')") &&
-    h.includes('项未自动处理'),
+    h.includes('入口在「下一步」的「去授权」') && h.includes('查看说明'),
+  finalResultEntry: h.includes("focus('查看结果', 'wizard')") === false &&
+    h.includes("hasGateAsk('auth')") && h.includes('统一在上方「下一步」里'),
   finalResultStaleVisible: h.includes('上一轮修复结果') && h.includes('wz-result-stale') &&
     h.includes('currentPlanId') && provider.includes("staleReason: 'new-plan'") &&
     provider.includes("'newer-scan'"),
-  finalScanNotice: h.includes('正在重新扫描') && h.includes('扫描完成后刷新') &&
+  finalScanNotice: h.includes('正在重新扫描') && h.includes('扫描完成后面板会自动刷新') &&
     h.includes('重扫中') && extension.includes('agentRunActive') &&
     provider.includes('agentRunActive(): boolean'),
   finalHistoryCollapsed: h.includes('wz-result-history') && h.includes('wz-history-report') &&
@@ -191,8 +191,8 @@ const checks = {
   currentPlanCrossLineConfirm: h.includes('项跨大版本待确认'),
   planMetaDistinctUnits: h.includes('升级计划 ') && h.includes('当前问题 '),
   scanSecondaryWhenResult: h.includes('#scan.secondary') && h.includes('重新扫描：刷新问题结果'),
-  staticAiAttempt: h.includes('AI 可试') && h.includes('scopeStats.static.ai') &&
-    h.includes('totals.ai') && h.includes('AI 先给 diff'),
+  staticAiAttempt: h.includes('ai: spotbugsCount') &&
+    h.includes('其余逐条给 diff 再改') && h.includes('具体可执行条数以「下一步」与授权页为准'),
   finalResultPlanScoped: h.includes('f.planSkipped') && h.includes('f.planCrossLine') &&
     provider.includes('planSkipped') && provider.includes('planCrossLine') &&
     provider.includes("'plan.json'"),
@@ -346,8 +346,7 @@ const checks = {
     finalize.includes('releaseConfigError'),
   // 同一屏只报一次收尾结论：消息栏给阻断摘要，比对结果必须换成中性标题，不能再说「未收尾」
   finalizeReportedOnce: h.includes('var gateShown = false;') && h.includes('gateShown = true;') &&
-    h.includes('var merged = gateShown && f.status === \'blocked\';') &&
-    h.includes('📊 本轮比对（仅供比对）：'),
+    h.includes('收尾结论由下方状态卡承担') && h.includes('📊 本轮比对（仅供比对）') === false,
   // 状态相关的动作必须都同级可点：主操作、中性查看、授权各自一个按钮，不再藏成 10px 链接
   actionsAreButtonsSameRow: h.includes('button.quiet') && h.includes('button.authbtn') &&
     h.includes('<button class="quiet" data-open-decisions="1"') &&
@@ -430,6 +429,16 @@ const checks = {
   authorizationLongRuleListCollapsed: authPage.includes('rules-more') && authPage.includes('另有'),
   manualGateShowsComposition: gates.includes('breakdown') && gates.includes('manual?.note') &&
     provider.includes('residualDuplicated') && provider.includes('familyExecutable'),
+  // 一处结论、一处动作：同一件事不能在状态卡、消息栏、结果卡各说一遍，还各说一套数
+  singleVerdictSurface: h.includes('收尾结论与你要决定的事项，统一在上方') &&
+    h.includes('消息栏只留运行态与环境问题'),
+  overviewUsesFinalTotal: h.includes('((f && f.currentTotal) || issueTotal)'),
+  noDuplicateAuthActions: h.includes('dupBtnKeys') && h.includes("'openPolicy', 'authorizeStart'") &&
+    h.includes('授权入口在「下一步」里'),
+  manualCountNormalizedOnce: provider.includes('fixLegacyManual') &&
+    provider.includes('const manualCorrected = residualDuplicated') &&
+    fs.readFileSync(path.join(__dirname, '..', 'src', 'panel', 'html.ts'), 'utf8').includes('manualBreakdown?:'),
+  scopeBarDefersToLedger: h.includes('具体可执行条数以「下一步」与授权页为准'),
   // 长路径与长类名必须能断行，底部按钮不能被说明文字挤变形
   authorizationPageNoOverflow: authPage.includes('overflow-wrap: anywhere') &&
     authPage.includes('word-break: break-all') &&

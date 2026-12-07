@@ -353,6 +353,32 @@ function readFinalSummary(
       issuesAt && String(current.at ?? '') && Date.parse(issuesAt) > Date.parse(String(current.at ?? '')) + 2000
         ? 'newer-scan'
         : undefined;
+    // 旧版收尾（≤0.32.60）把“已授权、AI 可批量处理”的规则族重复算进人工：
+    // static-residual 恰好等于可执行族合计。报告是既成事实，但面板不能跟着显示假数字，
+    // 所以在这里做一次统一校正——所有卡（流程、总览、下一步）都读同一份，才不会互相打脸。
+    const rawCompletionItems = Array.isArray(raw.completion?.items)
+      ? (raw.completion.items as Record<string, any>[]).map((item) => ({
+          kind: item.kind !== undefined ? String(item.kind) : undefined,
+          id: item.id !== undefined ? String(item.id) : undefined,
+          count: item.count !== undefined ? Number(item.count) : undefined,
+          status: item.status !== undefined ? String(item.status) : undefined,
+          reason: item.reason !== undefined ? String(item.reason) : undefined
+        }))
+      : undefined;
+    const familyExecutable = (rawCompletionItems ?? [])
+      .filter((item) => item.kind === 'rule-family' && item.status !== 'manual')
+      .reduce((sum, item) => sum + Number(item.count ?? 0), 0);
+    const residualDuplicated =
+      familyExecutable > 0 &&
+      (rawCompletionItems ?? []).some(
+        (item) => item.id === 'static-residual' && Number(item.count ?? 0) === familyExecutable
+      );
+    const manualRaw = Number(raw.completion?.manual ?? 0);
+    const manualCorrected = residualDuplicated ? Math.max(0, manualRaw - familyExecutable) : manualRaw;
+    const countsRaw = raw.counts && typeof raw.counts === 'object' ? raw.counts : undefined;
+    const fixLegacyManual = (text: string): string =>
+      residualDuplicated ? text.split(String(manualRaw)).join(String(manualCorrected)) : text;
+    const readinessRaw = raw.readiness && typeof raw.readiness === 'object' ? raw.readiness : undefined;
     return {
       baselineTotal: Number(baseline.total ?? 0),
       currentTotal: Number(current.total ?? 0),
@@ -373,10 +399,31 @@ function readFinalSummary(
       completion: raw.completion && typeof raw.completion === 'object'
         ? {
             eligibleRemaining: Number(raw.completion.eligibleRemaining ?? 0),
-            manual: Number(raw.completion.manual ?? 0),
+            manual: manualCorrected,
             blocked: Number(raw.completion.blocked ?? 0)
           }
         : undefined,
+      ...(rawCompletionItems ? { completionItems: rawCompletionItems } : {}),
+      ...(Array.isArray(raw.manualBreakdown) && raw.manualBreakdown.length
+        ? {
+            manualBreakdown: (raw.manualBreakdown as Record<string, any>[]).map((item) => ({
+              id: String(item.id ?? ''),
+              label: String(item.label ?? ''),
+              count: Number(item.count ?? 0),
+              why: String(item.why ?? ''),
+              rules: Array.isArray(item.rules)
+                ? (item.rules as Record<string, any>[]).map((rule) => ({
+                    rule: String(rule.rule ?? ''),
+                    count: Number(rule.count ?? 0)
+                  }))
+                : undefined,
+              open: item.open === 'authorization' || item.open === 'decisions' ? item.open : undefined
+            }))
+          }
+        : {}),
+      ...(typeof raw.releasePolicy?.maxManualItems === 'number'
+        ? { maxManualItems: Number(raw.releasePolicy.maxManualItems) }
+        : {}),
       scopeNotRun: Array.isArray(raw.scopeCoverage)
         ? raw.scopeCoverage
             .filter((item: Record<string, any>) => item.status === 'not-run' && Number(item.openCount ?? 0) > 0)
@@ -388,13 +435,13 @@ function readFinalSummary(
       currentInformational:
         current.informational !== undefined ? Number(current.informational) : undefined,
       currentEffective: current.effectiveTotal !== undefined ? Number(current.effectiveTotal) : undefined,
-      counts: raw.counts && typeof raw.counts === 'object'
+      counts: countsRaw
         ? {
-            fixed: Number(raw.counts.fixed ?? 0),
-            eligibleRemaining: Number(raw.counts.eligibleRemaining ?? 0),
-            blockedPolicy: Number(raw.counts.blockedPolicy ?? 0),
-            manual: Number(raw.counts.manual ?? 0),
-            acceptedRisk: Number(raw.counts.acceptedRisk ?? 0)
+            fixed: Number(countsRaw.fixed ?? 0),
+            eligibleRemaining: Number(countsRaw.eligibleRemaining ?? 0),
+            blockedPolicy: Number(countsRaw.blockedPolicy ?? 0),
+            manual: residualDuplicated ? manualCorrected : Number(countsRaw.manual ?? 0),
+            acceptedRisk: Number(countsRaw.acceptedRisk ?? 0)
           }
         : undefined,
       risks: Array.isArray(raw.risks)
@@ -419,20 +466,20 @@ function readFinalSummary(
               : undefined
           }))
         : undefined,
-      readiness: raw.readiness && typeof raw.readiness === 'object'
+      readiness: readinessRaw
         ? {
             level:
-              raw.readiness.level === 'ready' || raw.readiness.level === 'conditional'
-                ? raw.readiness.level
+              readinessRaw.level === 'ready' || readinessRaw.level === 'conditional'
+                ? readinessRaw.level
                 : 'blocked',
-            blockers: Array.isArray(raw.readiness.blockers)
-              ? raw.readiness.blockers.map((item: unknown) => String(item))
+            blockers: Array.isArray(readinessRaw.blockers)
+              ? readinessRaw.blockers.map((item: unknown) => fixLegacyManual(String(item)))
               : [],
-            conditions: Array.isArray(raw.readiness.conditions)
-              ? raw.readiness.conditions.map((item: unknown) => String(item))
+            conditions: Array.isArray(readinessRaw.conditions)
+              ? readinessRaw.conditions.map((item: unknown) => fixLegacyManual(String(item)))
               : [],
-            nextActions: Array.isArray(raw.readiness.nextActions)
-              ? raw.readiness.nextActions.map((item: unknown) => String(item))
+            nextActions: Array.isArray(readinessRaw.nextActions)
+              ? readinessRaw.nextActions.map((item: unknown) => fixLegacyManual(String(item)))
               : []
           }
         : undefined,
@@ -863,6 +910,8 @@ function computeGateAsks(
       manual?: number;
       items?: { kind?: string; id?: string; count?: number; status?: string; reason?: string }[];
     };
+    completionItems?: { kind?: string; id?: string; count?: number; status?: string; reason?: string }[];
+    maxManualItems?: number;
     manualBreakdown?: {
       id: string;
       label: string;
@@ -885,23 +934,10 @@ function computeGateAsks(
     const decided = Boolean(risk.decision && risk.decision.confirmed);
     return !accepted && !decided;
   }).length;
-  const manualCountRaw = Number(final.completion?.manual ?? 0);
-  const manualItemsRaw = (final.completion?.items ?? []).filter(
+  const manualCount = Number(final.completion?.manual ?? 0);
+  const manualItems = (final.completionItems ?? final.completion?.items ?? []).filter(
     (item) => item.status === 'manual' && Number(item.count ?? 0) > 0
   );
-  // 旧版收尾（≤0.32.60）把「已授权、AI 可批量处理」的规则族又算了一遍人工，
-  // 于是出现 static-residual == 可执行族合计 的重复计数（本项目上是多算 2197）。
-  // 报告不能就地改，但面板不能继续显示一个假数字：命中这个特征就剔除该行并注明。
-  const familyExecutable = (final.completion?.items ?? [])
-    .filter((item) => item.kind === 'rule-family' && item.status !== 'manual')
-    .reduce((sum, item) => sum + Number(item.count ?? 0), 0);
-  const residualDuplicated =
-    familyExecutable > 0 &&
-    manualItemsRaw.some((item) => item.id === 'static-residual' && Number(item.count ?? 0) === familyExecutable);
-  const manualItems = residualDuplicated
-    ? manualItemsRaw.filter((item) => item.id !== 'static-residual')
-    : manualItemsRaw;
-  const manualCount = residualDuplicated ? manualCountRaw - familyExecutable : manualCountRaw;
   // 老报告没有 manualBreakdown：用账本条目兜底，能现算规则的就把规则补上
   const fallbackBreakdown = manualItems.map((item) => ({
     label:
@@ -917,7 +953,8 @@ function computeGateAsks(
     count: Number(item.count ?? 0),
     why: String(item.reason ?? '')
   }));
-  const derived = root ? manualBreakdownFromIssues(root, manualItems) : undefined;  return buildGateAsks({
+  const derived = root ? manualBreakdownFromIssues(root, manualItems) : undefined;
+  return buildGateAsks({
     readiness: final.readiness,
     auth,
     planStale: Boolean(next && next.state === 'stale' && next.plan),
@@ -926,12 +963,7 @@ function computeGateAsks(
       ? {
           manual: {
             count: manualCount,
-            limit: Number(final.releasePolicy?.maxManualItems ?? 0),
-            ...(residualDuplicated
-              ? {
-                  note: `（旧报告把 ${familyExecutable} 项已授权、AI 可批量处理的规则族重复算成了人工，已从总数里剔除；重新收尾后报告本身也会改。）`
-                }
-              : {}),
+            limit: Number(final.maxManualItems ?? final.releasePolicy?.maxManualItems ?? 0),
             breakdown: final.manualBreakdown ?? derived ?? fallbackBreakdown
           }
         }
