@@ -274,7 +274,7 @@ const checks = {
     provider.includes('若 quality_next 仍提示计划') &&
     !provider.includes('第 0 步先调用 quality_upgrade_plan'),
   authorizationReachable: h.includes('data-authorize-all') && h.includes("type: 'authorizeStart'") &&
-    h.includes('生成授权') && provider.includes('describeAuthorization') &&
+    h.includes('去授权') && provider.includes('describeAuthorization') &&
     provider.includes('auth: authInfo') &&
     provider.includes('authorization.json 缺失或已失效'),
   blockedMeansGateNotHung: h.includes("'⛔ 收尾未通过 · 等你决定'") &&
@@ -361,7 +361,7 @@ const checks = {
   // 按钮文案不带编号和解释性括号：单独的 ② 会被读成“还有 2 项”
   copyDecisionLabelShort: h.includes('>复制决策给 AI</button>') &&
     !h.includes('② ') && !h.includes('计划过期时先重算') &&
-    h.includes('>生成授权</button>') && !h.includes('按规则族一次性授权</button>'),
+    h.includes('>去授权</button>') && !h.includes('按规则族一次性授权</button>'),
   // 没有未交付决策时主操作换成「复制给 AI 继续」，不再让人复制一份空的决策
   copyDecisionNeedsDelta: h.includes('var undelivered') &&
     h.includes('r.decision && r.decision.confirmed && !r.decision.delivered') &&
@@ -419,6 +419,11 @@ const checks = {
     gates.includes('writeGateAnswer') && gates.includes('pruneAnswers'),
   gateAnswersReachAi: provider.includes('gate-answers.json') &&
     agentPromptSrc.includes('gate-answers.json') && gates.includes('buildGatePrompt'),
+  // 选项必须等宽左对齐：flex 子项要 flex:1，网格要固定单列，否则每条问题跟着自己最长文案变形
+  gateOptionsAligned: h.includes('grid-template-columns: minmax(0, 1fr)') &&
+    h.includes('flex: 1 1 auto; width: 100%') && h.includes('gate-dot') && h.includes('gate-opt-text'),
+  // 每个问题的备注框给各自的例子，别统一写“变量名/先修哪个类”
+  gateNotePlaceholders: gates.includes('notePlaceholder') && gates.includes('QC_DB_PASSWORD'),
   // 面板内联脚本不能出现依赖反斜杠的正则（TS 模板字符串会吞掉 backslash）
   panelRegexNoBackslash: !/match\(\/\\[a-z]/.test(h) && !/[^\\]\\d\+/.test(h),
   // 每秒定时重绘不能重建节点：否则鼠标停在按钮上，title 提示会被反复打断，看着像一直闪
@@ -429,4 +434,5 @@ console.log(checks);
 if (Object.values(checks).some((value) => !value)) {
   process.exit(1);
 }
+
 

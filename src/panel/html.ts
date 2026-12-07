@@ -292,6 +292,7 @@ export interface Snapshot {
     hint: string;
     options: { id: string; label: string; detail: string }[];
     allowNote: boolean;
+    notePlaceholder?: string;
     open?: 'decisions' | 'authorization';
   }[];
   /** 已作答的选择（gate-answers.json 的投影） */
@@ -533,19 +534,28 @@ export function getHtml(nonce: string): string {
   .gate-n { flex: 0 0 auto; margin-top: 1px; width: 15px; height: 15px; border-radius: 50%; text-align: center;
     line-height: 15px; font-size: 9px; background: var(--vscode-badge-background, rgba(128,128,128,.35));
     color: var(--vscode-badge-foreground, inherit); }
-  .gate-body { display: grid; gap: 2px; min-width: 0; font-size: 11.5px; line-height: 1.45; }
+  /* flex 里必须让正文占满剩余宽度：否则每条问题的宽度跟着自己最长的选项走，选项左边界就对不齐 */
+  .gate-body { display: grid; gap: 2px; min-width: 0; flex: 1 1 auto; width: 100%; font-size: 11.5px; line-height: 1.45; }
   .gate-body b { font-weight: 600; }
   .gate-h { color: var(--vscode-descriptionForeground); font-size: 11px; }
-  /* 每个选项就是一次作答：点一下就落盘，不再要求“选完再点确认” */
-  .gate-opts { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
+  /* 选项竖排：固定单列，每行都撑满同一宽度、左对齐，窄侧栏里不会出现“孤零零换行”的错位感 */
+  .gate-opts { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; margin-top: 4px; }
   .gate-opt {
-    flex: 0 0 auto; padding: 3px 8px; font-size: 11px; line-height: 16px;
+    display: flex; align-items: center; gap: 6px; width: 100%; box-sizing: border-box;
+    padding: 4px 8px; font-size: 11px; line-height: 16px; text-align: left;
     background: transparent; color: var(--vscode-foreground);
-    border: 1px solid var(--vscode-panel-border); border-radius: 10px; white-space: nowrap;
+    border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, .45)); border-radius: 3px;
   }
+  .gate-dot {
+    flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%;
+    border: 1px solid var(--vscode-descriptionForeground, rgba(128, 128, 128, .8));
+  }
+  .gate-opt-text { flex: 1 1 auto; min-width: 0; }
   .gate-opt:hover { background: var(--vscode-list-hoverBackground, rgba(90, 93, 94, .35)); border-color: var(--vscode-focusBorder, #007acc); }
   .gate-opt.on { background: var(--vscode-button-background, #0e639c); border-color: var(--vscode-button-background, #0e639c); color: var(--vscode-button-foreground, #fff); }
-  .gate-open { border-style: dashed; opacity: .85; }
+  .gate-opt.on .gate-dot { background: currentColor; border-color: currentColor; }
+  .gate-open { border-style: dashed; }
+  .gate-open .gate-dot { border-radius: 2px; }
   .gate-note {
     margin-top: 4px; width: 100%; box-sizing: border-box; font-size: 11px; padding: 3px 6px;
     background: var(--vscode-input-background); color: var(--vscode-input-foreground);
@@ -2123,9 +2133,10 @@ export function getHtml(nonce: string): string {
       act.push('<button class="secondary wide" data-copy-flow="1" title="把当前阶段、阻断项和下一步拼成一段话，复制到剪贴板后贴给 Trae 的 AI">复制给 AI 继续</button>');
       act.push('<button class="quiet" data-open-decisions="1" title="在编辑器查看阻断与风险卡详情">查看阻断</button>');
     }
-    // 授权入口：AI 只能用 authorization.json，写它必须由人触发，所以入口必须在面板里
-    if (authRequired && authMissing) {
-      act.push('<button class="authbtn" data-authorize-all="1" title="按规则族逐项勾选，写入 .quality-center/authorization.json（只写策略与例外，不改业务代码）；人工触发，AI 不能代签">生成授权</button>');
+    // 授权入口：AI 只能用 authorization.json，写它必须由人触发，所以入口必须在面板里。
+    // 授权那条问题里已经有「去授权」，这里就不再重复一颗按钮。
+    if (authRequired && authMissing && !gateAsks.some(function (ask) { return ask.id === 'auth'; })) {
+      act.push('<button class="authbtn" data-authorize-all="1" title="按规则族逐项勾选，写入 .quality-center/authorization.json（只写策略与例外，不改业务代码）；人工触发，AI 不能代签">去授权</button>');
     }
     var actions = act.length ? '<div class="pipeline-actions">' + act.join('') + '</div>' : '';
     if (auth && auth.active && auth.authorizationId) {
@@ -2143,21 +2154,22 @@ export function getHtml(nonce: string): string {
           : '') +
         gateAsks.map(function (ask, i) {
           var answer = gateAnswers[ask.id] || {};
+          // 选项竖排、每行等宽左对齐：窄侧栏里胶囊换行会留下孤零零的一颗，看着像错位
           var options = (ask.options || []).map(function (option) {
             var on = answer.optionId === option.id;
             return '<button class="gate-opt' + (on ? ' on' : '') + '" data-gate-ask="' + esc(ask.id) +
               '" data-gate-opt="' + esc(option.id) + '" title="' + esc(option.detail) + '">' +
-              (on ? '✓ ' : '') + esc(option.label) + '</button>';
+              '<span class="gate-dot"></span><span class="gate-opt-text">' + esc(option.label) + '</span></button>';
           }).join('');
           var opener = '';
           if (ask.open === 'authorization') {
-            opener = '<button class="gate-opt gate-open" data-authorize-all="1" title="打开授权页逐项勾选，提交即写入 authorization.json">打开授权页</button>';
+            opener = '<button class="gate-opt gate-open" data-authorize-all="1" title="打开授权页逐项勾选，提交即写入 .quality-center/authorization.json；AI 不能代签">去授权</button>';
           } else if (ask.open === 'decisions') {
-            opener = '<button class="gate-opt gate-open" data-open-decisions="1" title="在新页面逐张选方案">打开决策页</button>';
+            opener = '<button class="gate-opt gate-open" data-open-decisions="1" title="打开决策页逐张选方案">去决策</button>';
           }
           var note = ask.allowNote
             ? '<input class="gate-note" data-gate-note="' + esc(ask.id) + '" value="' + esc(answer.note || '') +
-              '" placeholder="备注（可选）：变量名 / 先修哪个类 / 排除口径" />'
+              '" placeholder="' + esc(ask.notePlaceholder || '备注（可选）') + '" />'
             : '';
           return '<div class="gate' + (answer.optionId || answer.note ? ' answered' : '') + '">' +
             '<span class="gate-n">' + (i + 1) + '</span>' +

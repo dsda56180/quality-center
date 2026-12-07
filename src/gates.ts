@@ -21,6 +21,8 @@ export interface GateAsk {
   hint: string;
   options: GateOption[];
   allowNote: boolean;
+  /** 备注框占位文字：每个问题的例子不一样，别让用户猜该写什么 */
+  notePlaceholder?: string;
   /** 需要在别的页面完成的（决策页 / 授权页），面板给一个跳转入口而不是选项 */
   open?: 'decisions' | 'authorization';
 }
@@ -110,6 +112,7 @@ export function buildGateAsks(input: {
       title: '密钥轮换：' + (count ? `还有 ${count[0]} 项未轮换/清理` : String(secretLine).replace('仍有', '').trim()),
       hint: '原值绝不进对话；轮换本身要在签发系统侧做，这里只定「代码怎么引用新值」。',
       allowNote: true,
+      notePlaceholder: '变量名，例如 QC_DB_PASSWORD（不要贴原值）',
       options: [
         { id: 'env', label: '环境变量引用', detail: '改成 ${ENV_NAME} 占位，部署侧注入；备注里写变量名' },
         { id: 'config-center', label: '配置中心 key', detail: '改成配置中心 key，由配置中心下发；备注里写 key 前缀' },
@@ -125,6 +128,7 @@ export function buildGateAsks(input: {
       title: '构建门禁：' + String(buildLine),
       hint: 'AI 不会自己归因，选哪条它就走哪条；备注里可以点名先修哪个测试类。',
       allowNote: true,
+      notePlaceholder: '先修哪个测试类，例如 InvalidTestClass',
       options: [
         { id: 'ci', label: '归为 CI/profile 环境依赖', detail: '本地 package 不含测试，测试在 CI 跑；报告里登记为该门禁口径' },
         { id: 'fix', label: '逐个定位真实缺陷', detail: '按失败用例逐个修到 package 通过；备注写优先修的类名' },
@@ -149,14 +153,20 @@ export function buildGateAsks(input: {
 
   const thresholdLine = conditions.find((line) => /人工判断|范围决策|明确排除/.test(String(line)));
   if (thresholdLine) {
+    // 原文是「人工判断 3131 项，超过发布策略阈值 0，最高只能到 conditional」——术语堆在一起没人看得懂，
+    // 这里翻成：哪些项算“人工判断”、上限是什么意思、两个选择各承诺什么。
+    const numbers = String(thresholdLine).match(/[0-9]+/g) || [];
+    const manualCount = numbers[0] ?? '';
+    const limit = numbers[1] ?? '';
     asks.push({
       id: 'threshold',
-      title: '发布策略阈值：' + String(thresholdLine),
-      hint: '要么放宽阈值，要么把这些项明确排除在本次范围外。',
+      title: `发布策略：${manualCount} 项只能人工判断，允许上限 ${limit}`,
+      hint: '「人工判断」= 插件不敢自动改的项（业务语义、架构、安全设计）。上限是发布策略要求的人力预算，超出就只能给 conditional。要么放宽上限并承诺上线前人工过一遍，要么把它们排除在本次范围外。',
       allowNote: true,
+      notePlaceholder: '放宽理由 / 排除口径，例如 只处理 P0、P1',
       options: [
-        { id: 'relax', label: '放宽阈值', detail: '改 release-policy.json 的人工项上限，并在报告里写明放宽理由' },
-        { id: 'exclude', label: '明确排除', detail: '把这些项登记为范围外条件，不声称已修；备注写排除口径' }
+        { id: 'relax', label: '放宽上限（上线前人工过一遍）', detail: '改 release-policy.json 的人工项上限并写明理由；这些项仍要在上线前人工确认并留记录' },
+        { id: 'exclude', label: '明确排除在本次范围外', detail: '登记为范围外条件，不声称已修；发布结论保持 conditional，报告里写清排除口径' }
       ]
     });
   }
