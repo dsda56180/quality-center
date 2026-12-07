@@ -285,6 +285,17 @@ export interface Snapshot {
     authorizationId?: string;
     expiresAt?: string;
   };
+  /** 「下一步」的结构化问题：每项带选项，选一个就是作答，答案由扩展落盘 */
+  gateAsks?: {
+    id: string;
+    title: string;
+    hint: string;
+    options: { id: string; label: string; detail: string }[];
+    allowNote: boolean;
+    open?: 'decisions' | 'authorization';
+  }[];
+  /** 已作答的选择（gate-answers.json 的投影） */
+  gateAnswers?: Record<string, { optionId: string; note?: string; at: string }>;
   deepFix?: { stage: string; startedAt: number; total?: number; done?: number } | null;
   /** 普通扫描后的深度预演结果；只记录可改文件数，不自动应用 */
   deepScan?: { status: 'running' | 'done' | 'empty' | 'failed' | 'unavailable'; files: number; at: number } | null;
@@ -517,6 +528,7 @@ export function getHtml(nonce: string): string {
   /* “需要你决定”的逐条清单：和 AI 报告里的三项一一对应，不再各说一句 */
   .pipeline-gates { display: grid; gap: 7px; }
   .pipeline-gates-head { font-weight: 600; font-size: 11.5px; }
+  .pipeline-gates-note { color: var(--vscode-descriptionForeground); font-size: 10.5px; line-height: 1.4; }
   .gate { display: flex; gap: 6px; align-items: flex-start; }
   .gate-n { flex: 0 0 auto; margin-top: 1px; width: 15px; height: 15px; border-radius: 50%; text-align: center;
     line-height: 15px; font-size: 9px; background: var(--vscode-badge-background, rgba(128,128,128,.35));
@@ -524,6 +536,22 @@ export function getHtml(nonce: string): string {
   .gate-body { display: grid; gap: 2px; min-width: 0; font-size: 11.5px; line-height: 1.45; }
   .gate-body b { font-weight: 600; }
   .gate-h { color: var(--vscode-descriptionForeground); font-size: 11px; }
+  /* 每个选项就是一次作答：点一下就落盘，不再要求“选完再点确认” */
+  .gate-opts { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
+  .gate-opt {
+    flex: 0 0 auto; padding: 3px 8px; font-size: 11px; line-height: 16px;
+    background: transparent; color: var(--vscode-foreground);
+    border: 1px solid var(--vscode-panel-border); border-radius: 10px; white-space: nowrap;
+  }
+  .gate-opt:hover { background: var(--vscode-list-hoverBackground, rgba(90, 93, 94, .35)); border-color: var(--vscode-focusBorder, #007acc); }
+  .gate-opt.on { background: var(--vscode-button-background, #0e639c); border-color: var(--vscode-button-background, #0e639c); color: var(--vscode-button-foreground, #fff); }
+  .gate-open { border-style: dashed; opacity: .85; }
+  .gate-note {
+    margin-top: 4px; width: 100%; box-sizing: border-box; font-size: 11px; padding: 3px 6px;
+    background: var(--vscode-input-background); color: var(--vscode-input-foreground);
+    border: 1px solid var(--vscode-input-border, var(--vscode-panel-border)); border-radius: 3px;
+  }
+  .gate.answered .gate-n { background: var(--vscode-button-background, #0e639c); color: var(--vscode-button-foreground, #fff); }
   /* 两列等宽网格：主操作占整行，其余动作各占一格，避免长短不一的按钮把行拉乱 */
   .pipeline-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 6px; }
   .pipeline-actions button { width: 100%; min-height: 26px; padding: 4px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -2049,49 +2077,18 @@ export function getHtml(nonce: string): string {
     var authMissing = !auth.active;
     // 下一步必须和 AI 侧同一份结论：以前这里只从“决策/阻断”里挑一句，
     // 于是面板说“把阻断交给 AI”，AI 却在报告里等你定三件事（构建归属、密钥方案、授权）。
-    // 现在把 readiness.blockers / conditions 里“只有人能决定”的项逐条摊开，跟 AI 报告逐条对齐。
-    var gateList = [];
-    if (pendingRisks.length) {
-      gateList.push({
-        t: '风险卡：还有 ' + pendingRisks.length + ' 张没拍板',
-        h: '在决策页逐张选方案，选任意一项即确认；AI 不会替你选。'
-      });
-    }
-    var secretBlocker = blockers.filter(function (line) { return /密钥|secret/i.test(String(line)); })[0];
-    if (secretBlocker) {
-      var secretNum = String(secretBlocker).match(/[0-9]+/);
-      gateList.push({
-        t: '密钥轮换：' + (secretNum ? '还有 ' + secretNum[0] + ' 项未轮换/清理' : String(secretBlocker).replace('仍有', '').trim()),
-        h: '轮换要在签发系统侧做，插件不能代做；给 AI 注入方案（环境变量名 / 配置中心 key）它才改引用。'
-      });
-    }
-    var buildBlocker = blockers.filter(function (line) { return /构建|package|测试项|InvalidTestClass|测试/.test(String(line)); })[0];
-    if (buildBlocker) {
-      gateList.push({
-        t: '构建门禁：' + String(buildBlocker),
-        h: '两条路：把测试归为 CI/profile 环境依赖，或逐个定位真实代码缺陷。选哪条要你明确说，AI 不会自己归因。'
-      });
-    }
-    if (authRequired && authMissing) {
-      gateList.push({
-        t: '一次性授权：authorization.json 还没生成',
-        h: '授权后 AI 才能按规则族批量处理未授权项；不授权它只能停在闸门或写进终态报告。'
-      });
-    }
-    var thresholdLine = (f && f.readiness && f.readiness.conditions ? f.readiness.conditions : []).filter(function (line) {
-      return /人工判断|范围决策|明确排除/.test(String(line));
-    })[0];
-    if (thresholdLine && !gateList.length) {
-      gateList.push({ t: String(thresholdLine), h: '这是发布策略阈值：要么放宽阈值，要么在范围决策里明确排除。' });
-    }
-    if (planStale) {
-      gateList.push({
-        t: '升级计划已过期（pom 已改）',
-        h: '复制给 AI 后它按 quality_next 提示决定是否先重算基线；这不是回滚。'
-      });
-    }
+    // 现在插件把“只有人能定”的项算成带选项的问题（gateAsks），面板只负责渲染与回收答案：
+    // 选一个选项 = 作答，答案落 gate-answers.json，复制出去 AI 直接按它执行。
+    var gateAsks = state.gateAsks || [];
+    var gateAnswers = state.gateAnswers || {};
+    var answeredCount = gateAsks.filter(function (ask) {
+      return ask.options && ask.options.length > 0 && gateAnswers[ask.id];
+    }).length;
+    var answerableCount = gateAsks.filter(function (ask) {
+      return ask.options && ask.options.length > 0;
+    }).length;
 
-    if (!gateList.length) {
+    if (!gateAsks.length) {
       if (hasRisks && undelivered) {
         nextText = '下一步：决策已完成，复制给 AI 继续';
       } else if (hasRisks) {
@@ -2111,7 +2108,11 @@ export function getHtml(nonce: string): string {
     // 一张卡只问一件事：主操作（整行）按当前状态给；其余动作两列等宽、用颜色区分性质。
     // 编号前缀去掉——单独一个序号不指向任何前置步骤，读起来像“还有 2 项要做”。
     var act = [];
-    if (pendingRisks.length) {
+    if (answeredCount > 0) {
+      // 只要答过一条，主操作就是“把答案交给 AI”，不再让人复述一遍
+      act.push('<button class="secondary wide" data-copy-gate="1" title="把每条选择拼成一段短指令复制到剪贴板，贴给 AI 它就按选择执行，不再问你第二遍">复制答复给 AI（' + answeredCount + ' 项）</button>');
+      act.push('<button class="quiet" data-open-decisions="1" title="在编辑器查看阻断与风险卡详情">查看阻断</button>');
+    } else if (pendingRisks.length) {
       act.push('<button class="secondary wide" data-open-decisions="1" title="在编辑器新页面逐张选择方案，选任意一项即确认">去决策（' + pendingRisks.length + ' 项）</button>');
       act.push('<button class="quiet" data-ask-ai="1" title="把阻断和风险交给 AI，让它列方案与推荐，你拍板后它再继续（它不会替你放行）">让 AI 帮我列选项</button>');
     } else if (hasRisks && undelivered) {
@@ -2133,13 +2134,38 @@ export function getHtml(nonce: string): string {
     }
 
     var nextBlock;
-    if (gateList.length) {
+    if (gateAsks.length) {
       nextBlock = '<div class="pipeline-next"><div class="pipeline-gates">' +
-        '<div class="pipeline-gates-head">下一步 · ' + gateList.length + ' 件事等你定（AI 就停在这里）</div>' +
-        gateList.map(function (gate, i) {
-          return '<div class="gate"><span class="gate-n">' + (i + 1) + '</span>' +
-            '<span class="gate-body"><b>' + esc(gate.t) + '</b>' +
-            '<span class="gate-h">' + esc(gate.h) + '</span></span></div>';
+        '<div class="pipeline-gates-head">下一步 · ' + gateAsks.length + ' 件事等你定' +
+        (answerableCount > 0 ? '（已答 ' + answeredCount + '/' + answerableCount + '）' : '') + '</div>' +
+        (answerableCount > 0
+          ? '<div class="pipeline-gates-note">点选项即作答，答案写进 .quality-center/gate-answers.json；答完点下面「复制答复给 AI」，它就不用再问一遍。</div>'
+          : '') +
+        gateAsks.map(function (ask, i) {
+          var answer = gateAnswers[ask.id] || {};
+          var options = (ask.options || []).map(function (option) {
+            var on = answer.optionId === option.id;
+            return '<button class="gate-opt' + (on ? ' on' : '') + '" data-gate-ask="' + esc(ask.id) +
+              '" data-gate-opt="' + esc(option.id) + '" title="' + esc(option.detail) + '">' +
+              (on ? '✓ ' : '') + esc(option.label) + '</button>';
+          }).join('');
+          var opener = '';
+          if (ask.open === 'authorization') {
+            opener = '<button class="gate-opt gate-open" data-authorize-all="1" title="打开授权页逐项勾选，提交即写入 authorization.json">打开授权页</button>';
+          } else if (ask.open === 'decisions') {
+            opener = '<button class="gate-opt gate-open" data-open-decisions="1" title="在新页面逐张选方案">打开决策页</button>';
+          }
+          var note = ask.allowNote
+            ? '<input class="gate-note" data-gate-note="' + esc(ask.id) + '" value="' + esc(answer.note || '') +
+              '" placeholder="备注（可选）：变量名 / 先修哪个类 / 排除口径" />'
+            : '';
+          return '<div class="gate' + (answer.optionId || answer.note ? ' answered' : '') + '">' +
+            '<span class="gate-n">' + (i + 1) + '</span>' +
+            '<span class="gate-body"><b>' + esc(ask.title) + '</b>' +
+            '<span class="gate-h">' + esc(ask.hint) + '</span>' +
+            (options || opener ? '<span class="gate-opts">' + options + opener + '</span>' : '') +
+            note +
+            '</span></div>';
         }).join('') +
         '</div></div>';
     } else {
@@ -2166,6 +2192,22 @@ export function getHtml(nonce: string): string {
         vscode.postMessage({ type: 'copyFlowPrompt' });
         return;
       }
+      if (target.getAttribute('data-copy-gate')) {
+        vscode.postMessage({ type: 'copyGateAnswers' });
+        return;
+      }
+      // 点一个选项就是作答：不再要求“选完再点确认”，但备注框里的内容要一起带上
+      if (target.getAttribute('data-gate-ask')) {
+        var askId = target.getAttribute('data-gate-ask');
+        var box = el.querySelector('[data-gate-note="' + askId + '"]');
+        vscode.postMessage({
+          type: 'gateAnswer',
+          askId: askId,
+          optionId: target.getAttribute('data-gate-opt') || '',
+          note: box ? box.value : ''
+        });
+        return;
+      }
       if (target.getAttribute('data-copy-decisions')) {
         vscode.postMessage({ type: 'copyAllDecisions' });
         return;
@@ -2181,6 +2223,16 @@ export function getHtml(nonce: string): string {
       if (target.getAttribute('data-open-decisions')) {
         vscode.postMessage({ type: 'openDecisions' });
       }
+    };
+    // 备注框失焦/回车才写盘：边打字边提交会让面板重绘把光标顶掉
+    el.onchange = function (event) {
+      var target = event.target;
+      if (!target || !target.getAttribute || !target.getAttribute('data-gate-note')) {
+        return;
+      }
+      var askId = target.getAttribute('data-gate-note');
+      var answer = gateAnswers[askId] || {};
+      vscode.postMessage({ type: 'gateAnswer', askId: askId, optionId: answer.optionId || '', note: target.value });
     };
   }
 

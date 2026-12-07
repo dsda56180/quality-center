@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.32.55
+
+- 「下一步」从叙述变成**能回答的问题**：新增 `src/gates.ts`，把 `readiness` 里只有人能定的项算成 `GateAsk`（id / 标题 / 说明 / 2-3 个选项 / 是否允许备注），面板不再靠正则猜
+  - 风险卡待拍板 → 打开决策页；密钥轮换 → 环境变量 / 配置中心 / 本轮只报告（可写变量名）
+  - 构建门禁 → 归为 CI/profile 环境依赖 / 逐个定位真实缺陷（可写先修哪个测试类）/ 本轮不修
+  - 一次性授权 → 打开授权页 / 本轮不授权；发布策略阈值 → 放宽 / 明确排除；计划过期 → 重算 / 沿用
+- 侧栏每条问题渲染成选项胶囊：点一下就是作答（不再要“选完再点确认”），有备注框（失焦才写盘，边打字不重绘）；答过的那条打勾并高亮序号，标题显示「已答 1/5」
+- 答案落 `.quality-center/gate-answers.json`，问题消失后旧答案自动失效（`pruneAnswers`），不会继续算“已答”
+- 答过任意一条后，主操作变成「复制答复给 AI（N 项）」，复制出来是 5-10 行：每条选择 + 备注 + 「按 gate-answers.json 执行到收尾，不要再复述问题」
+- 治「AI 总停」的一半根因：AI 提示词新增第 10 条——先读 `gate-answers.json`，有答案就执行；没答案时把这几项**整理成带选项的问题**直接问，不要输出「需要你决定的下一步」清单报告；`copyFlowPrompt` 也把已答项一并带上，不再要求 AI“逐条列出来等我回复”
+- 实测：`buildGateAsks` 在真实 final-report 上出 5 条（密钥/构建/授权/阈值/计划），`writeGateAnswer` + `buildGatePrompt` 往返正确，问题消失后 `pruneAnswers` 归零；面板内联脚本实测点「环境变量引用」提交 `{type:gateAnswer, askId:secrets, optionId:env, note:"QC_DB_PASSWORD …"}`，横向溢出 0
+- `scripts/check-panel-html.cjs` 新增 `gateAnswerWired` / `gateAnswersReachAi`
+
 ## 0.32.54
 
 - 修「鼠标停在“生成授权”上一直闪」：侧栏每秒定时器无条件 `innerHTML = ...` 重建 flow 卡，按钮节点每秒被替换一次，原生 `title` 提示刚弹出就被销毁重来，看起来像在闪。现在把渲染结果和上一次比对，内容没变就不碰 DOM（`pipelineMarkup`），节点保持同一个

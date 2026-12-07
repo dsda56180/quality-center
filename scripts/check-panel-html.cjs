@@ -11,8 +11,10 @@ const planFile = fs.readFileSync(path.join(__dirname, '..', 'src', 'upgradePlanF
 const planReport = fs.readFileSync(path.join(__dirname, '..', 'src', 'panel', 'planDiffReport.ts'), 'utf8');
 const agentApi = fs.readFileSync(path.join(__dirname, '..', 'src', 'agentApi.ts'), 'utf8');
 const agentOps = fs.readFileSync(path.join(__dirname, '..', 'src', 'agentOps.ts'), 'utf8');
+const agentPromptSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'agentPrompt.ts'), 'utf8');
 const decisionsPage = fs.readFileSync(path.join(__dirname, '..', 'src', 'panel', 'decisionsPage.ts'), 'utf8');
 const authPage = fs.readFileSync(path.join(__dirname, '..', 'src', 'panel', 'authorizationPage.ts'), 'utf8');
+const gates = fs.readFileSync(path.join(__dirname, '..', 'src', 'gates.ts'), 'utf8');
 let panelScriptOk = true;
 try {
   const tagStart = h.indexOf('<script nonce="');
@@ -273,7 +275,7 @@ const checks = {
     !provider.includes('第 0 步先调用 quality_upgrade_plan'),
   authorizationReachable: h.includes('data-authorize-all') && h.includes("type: 'authorizeStart'") &&
     h.includes('生成授权') && provider.includes('describeAuthorization') &&
-    provider.includes('auth: root ? describeAuthorization(root) : undefined') &&
+    provider.includes('auth: authInfo') &&
     provider.includes('authorization.json 缺失或已失效'),
   blockedMeansGateNotHung: h.includes("'⛔ 收尾未通过 · 等你决定'") &&
     h.includes('这是收尾门禁的结论') && !h.includes("'⛔ AI 已阻塞'"),
@@ -401,16 +403,22 @@ const checks = {
   authorizationAppliedFromPage: provider.includes('applyAuthorizationFromPage') &&
     provider.includes('const dmPackages = payload.includeDm ? dmSkipped : [];') &&
     provider.includes('payload.terminalPolicy === \'stop-at-gates\''),
-  // 侧栏“下一步”必须把只有人能定的项逐条摊开：AI 报告里的构建/密钥/授权三项都要出现，不能只挑一句阻断
-  pipelineListsEveryHumanGate: h.includes('pipeline-gates-head') &&
-    h.includes(' 件事等你定（AI 就停在这里）') &&
-    h.includes("t: '密钥轮换：'") &&
-    h.includes("t: '构建门禁：'") &&
-    h.includes("t: '一次性授权：authorization.json 还没生成'") &&
-    h.includes("t: '升级计划已过期（pom 已改）'") &&
-    h.includes('gate-n') && h.includes('gate-h'),
+  // 侧栏“下一步”必须是可回答的问题：插件侧算 ask + 选项，面板渲染成可点选项与备注框，答完能复制
+  pipelineListsEveryHumanGate: gates.includes("id: 'secrets'") &&
+    gates.includes("id: 'build-gate'") && gates.includes("id: 'auth'") &&
+    gates.includes("id: 'plan-stale'") && gates.includes('buildGateAsks') &&
+    provider.includes('computeGateAsks') && provider.includes('gateAsks') &&
+    provider.includes('gateAnswers') && provider.includes('writeGateAnswer') &&
+    h.includes('data-gate-ask') && h.includes('data-gate-opt') && h.includes('data-gate-note') &&
+    h.includes('data-copy-gate') && h.includes('gate-opt'),
   // 没有“只有人能定”的项时必须回落到一句普通下一步，不能留一片空白
-  pipelineGatesFallback: h.includes('if (!gateList.length)') && h.includes('esc(nextText)'),
+  pipelineGatesFallback: h.includes('if (!gateAsks.length)') && h.includes('esc(nextText)'),
+  // 作答要真的落盘、真的能被复制出去，AI 提示词也要指向同一份答案文件
+  gateAnswerWired: h.includes("type: 'gateAnswer'") && provider.includes('saveGateAnswer') &&
+    provider.includes('writeGateAnswer') && provider.includes('copyGateAnswers') &&
+    gates.includes('writeGateAnswer') && gates.includes('pruneAnswers'),
+  gateAnswersReachAi: provider.includes('gate-answers.json') &&
+    agentPromptSrc.includes('gate-answers.json') && gates.includes('buildGatePrompt'),
   // 面板内联脚本不能出现依赖反斜杠的正则（TS 模板字符串会吞掉 backslash）
   panelRegexNoBackslash: !/match\(\/\\[a-z]/.test(h) && !/[^\\]\\d\+/.test(h),
   // 每秒定时重绘不能重建节点：否则鼠标停在按钮上，title 提示会被反复打断，看着像一直闪

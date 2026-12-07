@@ -64,6 +64,7 @@ import {
 import { getHtml, Snapshot, SnapshotIssue } from './html';
 import { getDecisionsHtml } from './decisionsPage';
 import { getAuthorizationHtml, type AuthorizationFamily } from './authorizationPage';
+import { buildGateAsks, buildGatePrompt, pruneAnswers, readGateAnswers, writeGateAnswer, type GateAsk } from '../gates';
 import { readReleaseGateHistory } from '../releaseGateHistory';
 import { explainReleaseChecks } from '../releaseGateReport';
 import {
@@ -775,6 +776,33 @@ function describeAuthorization(
     authorizationId: loaded.value?.authorizationId,
     expiresAt: loaded.value?.expiresAt
   };
+}
+
+/**
+ * 把收尾结论里「只有人能定」的项变成带选项的问题（面板和复制走同一份，避免两套判断）。
+ */
+function computeGateAsks(
+  final: {
+    readiness?: { blockers?: string[]; conditions?: string[] };
+    risks?: { acceptance?: { status?: string }; decision?: { confirmed?: boolean } }[];
+  } | undefined,
+  next: { state?: string; plan?: unknown } | undefined,
+  auth: { active?: boolean } | undefined
+): GateAsk[] {
+  if (!final) {
+    return [];
+  }
+  const pendingRisks = (final.risks ?? []).filter((risk) => {
+    const accepted = risk.acceptance && risk.acceptance.status === 'accepted';
+    const decided = Boolean(risk.decision && risk.decision.confirmed);
+    return !accepted && !decided;
+  }).length;
+  return buildGateAsks({
+    readiness: final.readiness,
+    auth,
+    planStale: Boolean(next && next.state === 'stale' && next.plan),
+    pendingRisks
+  });
 }
 
 /**
@@ -1649,6 +1677,9 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       riskId?: string;
       mitigation?: string;
       expiresAt?: string;
+      askId?: string;
+      optionId?: string;
+      note?: string;
     }) => {
       void this.handleMessage(message);
     });
@@ -1689,12 +1720,16 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
     riskId?: string;
     mitigation?: string;
     expiresAt?: string;
+    askId?: string;
+    optionId?: string;
+    note?: string;
   }): Promise<void> {
     const readOnly = new Set([
       'copy', 'copyIssue', 'openAgent', 'copySuggestion', 'explainBuild', 'openHandoff',
       'copyDrivePrompt', 'copyFlowPrompt', 'askAiDecisions', 'openDecisions', 'refreshDecisions',
       'closeDecisions', 'copyAllDecisions', 'copyScope', 'copyScopes', 'copyRemaining', 'copyReportOnly', 'analyzeStalePlan', 'checkMcp', 'openMcpConfig', 'open', 'openLink', 'openReport', 'openPlanDiff', 'saveSettings',
-      'pauseScan', 'stopScan', 'cancelTask', 'openReleaseGate', 'previewReleaseWaiver'
+      'pauseScan', 'stopScan', 'cancelTask', 'openReleaseGate', 'previewReleaseWaiver',
+      'gateAnswer', 'copyGateAnswers'
     ]);
     if (message.type && !readOnly.has(message.type) && this.runLocked()) {
       void vscode.window.showWarningMessage(
@@ -1829,6 +1864,12 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
         break;
       case 'copyAllDecisions':
         await this.copyAllDecisions();
+        break;
+      case 'gateAnswer':
+        await this.saveGateAnswer(message);
+        break;
+      case 'copyGateAnswers':
+        await this.copyGateAnswers();
         break;
       case 'askAiDecisions':
         await this.askAiDecisions();
@@ -4325,6 +4366,53 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
    * 把「当前阶段 + 收尾阻断 + 待接受风险 + 下一步要求」拼成一段话复制给 AI，
    * 用户贴到 Trae 聊天框即可让 AI 弹出决策项，不用自己复述上下文。
    */
+  /** 侧栏「下一步」的作答：落盘 gate-answers.json，AI 下一轮读它，不必再问一遍 */
+  private async saveGateAnswer(message: { askId?: string; optionId?: string; note?: string }): Promise<void> {
+    const root = this.runner.root();
+    if (!root || !message.askId) {
+      return;
+    }
+    try {
+      writeGateAnswer(root, message.askId, String(message.optionId ?? ''), message.note);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      this.log(`记录下一步答案失败：${detail}`);
+      void vscode.window.showErrorMessage(`记录答案失败：${detail}`);
+      return;
+    }
+    this.log(`下一步答案：${message.askId}=${message.optionId ?? ''}`);
+    this.push();
+  }
+
+  /** 把已作答的选择拼成一段短指令，复制给 AI；没答完就只复制缺失清单 */
+  private async copyGateAnswers(): Promise<void> {
+    const root = this.runner.root();
+    if (!root) {
+      void vscode.window.showInformationMessage('还没有打开项目。');
+      return;
+    }
+    const run = runSnapshot(root);
+    const final = readFinalSummary(root, run);
+    let next: ReturnType<typeof buildNextAction> | undefined;
+    try {
+      next = fs.existsSync(path.join(root, 'pom.xml')) ? buildNextAction(root, { writeHandoff: false }) : undefined;
+    } catch {
+      next = undefined;
+    }
+    const asks = computeGateAsks(final, next, describeAuthorization(root));
+    const answers = pruneAnswers(asks, readGateAnswers(root));
+    const answered = asks.filter((ask) => answers[ask.id]);
+    const text = buildGatePrompt(asks, answers);
+    await vscode.env.clipboard.writeText(text);
+    this.log(`复制下一步答复：已答 ${answered.length}/${asks.filter((ask) => ask.options.length > 0).length}`);
+    void vscode.window.showInformationMessage(
+      answered.length > 0
+        ? `已复制 ${answered.length} 项作答，贴给 AI 它就会按选择继续。`
+        : '还没有作答：复制的是缺口清单，先选一项再复制更省事。'
+    );
+    this.push();
+  }
+
   private async copyFlowPrompt(): Promise<void> {
     const root = this.runner.root();
     if (!root) {
@@ -4371,9 +4459,21 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       lines.push('', `待接受风险卡（${pending.length} 张）：`);
       pending.forEach((risk) => lines.push(`- ${risk.riskId}（${risk.level}）：${risk.title}`));
     }
+    // 侧栏答过的「下一步」一起带上：AI 照着执行，不要再来一轮“需要你决定”
+    const answers = readGateAnswers(root);
+    const answerEntries = Object.entries(answers);
+    if (answerEntries.length) {
+      lines.push('', `我对「下一步」的作答（${answerEntries.length} 项，同时写在 .quality-center/gate-answers.json）：`);
+      answerEntries.forEach(([askId, item]) =>
+        lines.push(`- ${askId} = ${item.optionId || '（仅备注）'}${item.note ? `（${item.note}）` : ''}`)
+      );
+    }
     lines.push(
       '',
-      '请先调用 quality_next 取最新状态，然后把需要我拍板的项逐条列出来（接受 / 驳回 / 跳过分别有什么影响），等我回复后再继续。' +
+      (answerEntries.length
+        ? '先读上面的作答并执行，不要再问我一遍；'
+        : '先读 .quality-center/gate-answers.json（可能为空）；') +
+        '仍未答的项请用**带选项的问题**直接问我（每条 2-3 个选项，允许一句备注），不要输出「需要你决定的下一步」这类清单报告。' +
         '不要替我放行未授权项，也不要跳过 verify 和收尾。'
     );
     await vscode.env.clipboard.writeText(lines.join('\n'));
@@ -5692,11 +5792,16 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
         active: project.id === this.activeProjectId
       };
     });
+    const authInfo = root ? describeAuthorization(root) : undefined;
+    const gateAsks = root ? computeGateAsks(final, next, authInfo) : [];
+    const gateAnswers = root ? pruneAnswers(gateAsks, readGateAnswers(root)) : {};
     const snapshot: Snapshot = {
       type: 'state',
       run,
       final,
-      auth: root ? describeAuthorization(root) : undefined,
+      auth: authInfo,
+      gateAsks,
+      gateAnswers,
       signer: os.userInfo().username || 'panel',
       releaseEditor: root ? readReleaseWaiverEditor(root) : undefined,
       projects: projectSummaries,
