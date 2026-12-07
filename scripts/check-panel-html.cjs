@@ -232,10 +232,10 @@ const checks = {
   flowPipeline: h.includes('renderPipeline') && h.includes('id="pipeline"') &&
     h.includes('data-copy-flow') && h.includes('流程 · 当前') && h.includes('下一步：') &&
     provider.includes('copyFlowPrompt') && provider.includes('quality_next'),
-  decisionBeforeHandoff: h.includes('① 去决策') && h.includes('② 复制给 AI 继续') &&
+  decisionBeforeHandoff: h.includes('去决策（') && h.includes('复制给 AI 继续') &&
     h.includes('data-ask-ai') && h.includes('让 AI 帮我列选项') &&
     provider.includes('askAiDecisions'),
-  decisionEntryWired: h.includes("action('① 去决策（") && !h.includes("focus('去决策'") &&
+  decisionEntryWired: h.includes("action('去决策（") && !h.includes("focus('去决策'") &&
     h.includes("focus.getAttribute('data-focus') === 'decisions'") &&
     h.includes('data-copy-decisions') && h.includes('risk.decision && risk.decision.confirmed') &&
     provider.includes('applyPanelDecisions') && provider.includes('收到打开决策页请求'),
@@ -256,7 +256,7 @@ const checks = {
     provider.includes('若 quality_next 仍提示计划') &&
     !provider.includes('第 0 步先调用 quality_upgrade_plan'),
   authorizationReachable: h.includes('data-authorize-all') && h.includes("type: 'authorizeStart'") &&
-    h.includes('按规则族一次性授权') && provider.includes('describeAuthorization') &&
+    h.includes('生成授权') && provider.includes('describeAuthorization') &&
     provider.includes('auth: root ? describeAuthorization(root) : undefined') &&
     provider.includes('authorization.json 缺失或已失效'),
   blockedMeansGateNotHung: h.includes("'⛔ 收尾未通过 · 等你决定'") &&
@@ -335,9 +335,26 @@ const checks = {
     h.includes('<button class="authbtn" data-authorize-all="1"') &&
     h.includes('<button class="quiet" data-ask-ai="1"') &&
     !h.includes('<button class="linklike"') &&
-    h.includes('act.join(\'\')') && h.includes('flex-wrap: wrap'),
-  // 按钮文案按用户要求去掉解释性括号
-  copyDecisionLabelShort: h.includes('② 复制决策给 AI') && !h.includes('计划过期时先重算')
+    h.includes('act.join(\'\')') &&
+    // 两列网格 + 主操作整行，避免长短不一的按钮把行拉乱
+    h.includes('grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px;') &&
+    h.includes('.pipeline-actions button.wide { grid-column: 1 / -1; }') &&
+    h.includes('class="secondary wide"'),
+  // 按钮文案不带编号和解释性括号：单独的 ② 会被读成“还有 2 项”
+  copyDecisionLabelShort: h.includes('>复制决策给 AI</button>') &&
+    !h.includes('② ') && !h.includes('计划过期时先重算') &&
+    h.includes('>生成授权</button>') && !h.includes('按规则族一次性授权</button>'),
+  // 没有未交付决策时主操作换成「复制给 AI 继续」，不再让人复制一份空的决策
+  copyDecisionNeedsDelta: h.includes('var undelivered') &&
+    h.includes('r.decision && r.decision.confirmed && !r.decision.delivered') &&
+    h.includes('} else if (hasRisks && undelivered) {') &&
+    h.includes('决策都已交付过，把剩余阻断交给 AI 继续'),
+  // 授权按钮必须有即时反应：先读盘上计划，只有没计划时才现算，并且带进度通知
+  authorizeNoHeavyReplan: provider.includes('收到一次性授权请求') &&
+    provider.includes('createPlanForAuthorization') &&
+    provider.includes('盘上已有，未重算') &&
+    provider.includes('生成升级计划（读取仓库元数据，可能要几十秒）') &&
+    provider.includes('授权流程失败')
 };
 console.log(checks);
 if (Object.values(checks).some((value) => !value)) {

@@ -514,8 +514,10 @@ export function getHtml(nonce: string): string {
   .pipeline-row.current .pipeline-label { font-weight: 600; }
   .pipeline-row.blocked .pipeline-label { color: var(--vscode-errorForeground, #f48771); font-weight: 600; }
   .pipeline-next { margin-top: 6px; font-size: 10px; opacity: .88; word-break: break-word; }
-  .pipeline-actions { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
-  .pipeline-actions button { flex: 0 0 auto; }
+  /* 两列等宽网格：主操作占整行，其余动作各占一格，避免长短不一的按钮把行拉乱 */
+  .pipeline-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 6px; }
+  .pipeline-actions button { width: 100%; min-height: 26px; padding: 4px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pipeline-actions button.wide { grid-column: 1 / -1; }
   /* 同一行里区分主次与性质：主操作=填充，只读查看=中性描边，需要人签字=警示色 */
   button.quiet {
     background: transparent;
@@ -2013,6 +2015,10 @@ export function getHtml(nonce: string): string {
 
     var nextText = '';
     var hasRisks = ((f && f.risks) || []).length > 0;
+    // 还能不能“再复制一次决策”：只有已确认但没交付给 AI 的才有增量
+    var undelivered = ((f && f.risks) || []).filter(function (r) {
+      return r.decision && r.decision.confirmed && !r.decision.delivered;
+    }).length;
     var planStale = !!(state.next && state.next.state === 'stale' && state.next.plan);
     // 需要补齐一次性授权：AI 会要求补 authorization.json，但用户不该去翻文件 —— 面板给出入口
     var authLines = [];
@@ -2033,7 +2039,9 @@ export function getHtml(nonce: string): string {
     } else if (hasRisks && planStale) {
       nextText = '下一步：决策已完成，复制给 AI 继续；升级计划与当前 pom 不一致，AI 会按 quality_next 提示决定是否先重算基线';
     } else if (hasRisks) {
-      nextText = '下一步：决策已完成，一次性复制给 AI 继续';
+      nextText = undelivered
+        ? '下一步：决策已完成，复制给 AI 继续'
+        : '下一步：决策都已交付过，把剩余阻断交给 AI 继续';
     } else if (blockers.length) {
       nextText = '下一步：风险已处理，可以把剩余阻断交给 AI —— ' + blockers[0] +
         (blockers.length > 1 ? '（共 ' + blockers.length + ' 项）' : '');
@@ -2048,22 +2056,23 @@ export function getHtml(nonce: string): string {
       nextText += '；还缺一次性授权，AI 会停在授权闸门等你';
     }
 
-    // 一张卡只问一件事：主操作按当前状态给；其余动作与主操作同级，用颜色区分性质，
-    // 不再把「查看/修改决策」「按规则族一次性授权」藏成 10px 的链接文字。
+    // 一张卡只问一件事：主操作（整行）按当前状态给；其余动作两列等宽、用颜色区分性质。
+    // 编号前缀去掉——单独一个序号不指向任何前置步骤，读起来像“还有 2 项要做”。
     var act = [];
     if (pendingRisks.length) {
-      act.push('<button class="secondary" data-open-decisions="1" title="在编辑器新页面逐张选择方案，选任意一项即确认">① 去决策（' + pendingRisks.length + ' 项）</button>');
+      act.push('<button class="secondary wide" data-open-decisions="1" title="在编辑器新页面逐张选择方案，选任意一项即确认">去决策（' + pendingRisks.length + ' 项）</button>');
       act.push('<button class="quiet" data-ask-ai="1" title="把阻断和风险交给 AI，让它列方案与推荐，你拍板后它再继续（它不会替你放行）">让 AI 帮我列选项</button>');
-    } else if (hasRisks) {
-      act.push('<button class="secondary" data-copy-decisions="1" title="把已确认的决策一次性复制给 AI；计划是否过期由 AI 侧 quality_next 判断">② 复制决策给 AI</button>');
+    } else if (hasRisks && undelivered) {
+      act.push('<button class="secondary wide" data-copy-decisions="1" title="把已确认的决策一次性复制给 AI">复制决策给 AI</button>');
       act.push('<button class="quiet" data-open-decisions="1" title="回到决策页查看或修改已确认的决策">查看/修改决策</button>');
     } else if (blockedNow) {
-      act.push('<button class="secondary" data-copy-flow="1" title="把当前阶段、阻断项和下一步拼成一段话，复制到剪贴板后贴给 Trae 的 AI">② 复制给 AI 继续</button>');
-      act.push('<button class="quiet" data-open-decisions="1" title="在编辑器查看阻断详情">查看阻断</button>');
+      // 决策都已交付过，再复制一次没有增量：这时主操作是把剩余阻断交给 AI 继续
+      act.push('<button class="secondary wide" data-copy-flow="1" title="把当前阶段、阻断项和下一步拼成一段话，复制到剪贴板后贴给 Trae 的 AI">复制给 AI 继续</button>');
+      act.push('<button class="quiet" data-open-decisions="1" title="在编辑器查看阻断与风险卡详情">查看阻断</button>');
     }
     // 授权入口：AI 只能用 authorization.json，写它必须由人触发，所以入口必须在面板里
     if (authRequired && authMissing) {
-      act.push('<button class="authbtn" data-authorize-all="1" title="按规则族逐项勾选，写入 .quality-center/authorization.json（只写策略与例外，不改业务代码）；人工触发，AI 不能代签">按规则族一次性授权</button>');
+      act.push('<button class="authbtn" data-authorize-all="1" title="按规则族逐项勾选，写入 .quality-center/authorization.json（只写策略与例外，不改业务代码）；人工触发，AI 不能代签">生成授权</button>');
     }
     var actions = act.length ? '<div class="pipeline-actions">' + act.join('') + '</div>' : '';
     if (auth && auth.active && auth.authorizationId) {
@@ -2234,7 +2243,7 @@ export function getHtml(nonce: string): string {
           return !(r.acceptance && r.acceptance.status === 'accepted') && !decided;
         });
         if (pendingRisks.length) {
-          add('warn', '⏸ ' + pendingRisks.length + ' 张风险卡待你接受（P0 未接受不可上线）', action('① 去决策（' + pendingRisks.length + ' 项）', 'openDecisions', '在编辑器新页面逐张选择方案并确认'));
+          add('warn', '⏸ ' + pendingRisks.length + ' 张风险卡待你接受（P0 未接受不可上线）', action('去决策（' + pendingRisks.length + ' 项）', 'openDecisions', '在编辑器新页面逐张选择方案并确认'));
         }
       }
     }

@@ -1780,7 +1780,15 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
         await this.upgradeNextGroup();
         break;
       case 'authorizeStart':
-        await this.authorizeStart();
+        // 授权流程里有 QuickPick/InputBox，任何一步抛错都必须显式报出来，
+        // 否则用户只会看到“点了没反应”。
+        try {
+          await this.authorizeStart();
+        } catch (error) {
+          const detail = error instanceof Error ? error.message : String(error);
+          this.log(`授权流程失败：${detail}`);
+          void vscode.window.showErrorMessage(`授权流程失败：${detail}`);
+        }
         break;
       case 'openPolicyPreview':
         await this.openPolicyPreview();
@@ -3481,6 +3489,7 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
    */
   private async authorizeStart(): Promise<void> {
     const root = this.runner.root();
+    this.log('收到一次性授权请求');
     // 不依赖“面板自己扫过一次”：收尾阶段点授权时，runner.result 往往是空的，
     // 但 .quality-center/issues.json 已经在盘上，够用来列规则族和候选。
     const issues = root ? readIssues(root) : [];
@@ -3503,15 +3512,24 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
         return;
       }
     }
+    // 盘上已有的计划直接读（毫秒级）。以前这里无条件重算计划：点一下按钮，扩展宿主就在同步拉
+    // 仓库元数据（repo-cache 被动过），面板看起来就是“点了完全没反应”。
     let planFile: ReturnType<typeof createUpgradePlan>['plan'];
+    let planReused = true;
     try {
-      planFile = createUpgradePlan(root, issues, { reuse: true, source: 'panel' }).plan;
-    } catch (error) {
-      void vscode.window.showErrorMessage(
-        `生成升级计划失败：${error instanceof Error ? error.message : String(error)}`
-      );
-      return;
+      planFile = readUpgradePlan(root);
+    } catch {
+      planReused = false;
+      try {
+        planFile = await this.createPlanForAuthorization(root, issues);
+      } catch (error) {
+        void vscode.window.showErrorMessage(
+          `生成升级计划失败：${error instanceof Error ? error.message : String(error)}`
+        );
+        return;
+      }
     }
+    this.log(`授权基于计划 ${planFile.planId}（${planReused ? '盘上已有，未重算' : '现算'}）`);
     const crossLine = planFile.candidates.filter((item) => item.crossLine);
     const dmSkipped = planFile.skipped.filter(
       (item) => item.decision === 'policy-denied' || /dependencyManagement|策略未授权/.test(item.reason ?? '')
@@ -3669,6 +3687,7 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
     await vscode.window.showTextDocument(sampleDoc, { preview: true });
     const summary = [
       `授权 ${document.authorizationId}（${document.grantedBy}）`,
+      `依据计划：${planFile.planId}${planReused ? '（盘上已有，未重算）' : '（本次现算）'}`,
       `终态：${terminalPick.label}`,
       `跨大版本：${crossLinePackages.map((item) => `${item.packageName}@${item.to}`).join('、') || '无'}`,
       `dependencyManagement：${dmSkipped.length} 项`,
@@ -3693,6 +3712,26 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
     void vscode.window.showInformationMessage('授权已生效：清单外的跨线/DM/族会写入终态报告，不再逐项中断。');
     this.push();
     await this.copyDrivePrompt();
+  }
+
+  /** 只有盘上没有任何计划时才现算；用进度通知顶住，避免用户以为按钮没反应 */
+  private async createPlanForAuthorization(
+    root: string,
+    issues: ReturnType<typeof readIssues>
+  ): Promise<ReturnType<typeof createUpgradePlan>['plan']> {
+    this.log('盘上没有升级计划，开始现算（读取仓库元数据，可能要几十秒）');
+    return vscode.window.withProgress(
+      {
+        location: vscode.ProgressLocation.Notification,
+        title: '质量中心：生成升级计划（读取仓库元数据，可能要几十秒）',
+        cancellable: false
+      },
+      async () => {
+        // 先让通知绘制出来，再做同步的重活
+        await new Promise((resolve) => setTimeout(resolve, 60));
+        return createUpgradePlan(root, issues, { reuse: true, source: 'panel' }).plan;
+      }
+    );
   }
 
   private async upgradeNextGroup(): Promise<void> {

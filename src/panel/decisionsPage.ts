@@ -192,6 +192,20 @@ export function getDecisionsHtml(input: DecisionsPageInput): string {
     ? `另有 <strong>${settled}</strong> 张已接受或已交付 AI 执行过，不再重复提交。`
     : '';
   const openLabel = unresolved.length ? '待你处理' : '待提交';
+  // 一张待决策都没有时不要再说“已确认 0/0、还差 0 张”：那不是信息，只是噪音
+  const footSummary = open.length
+    ? `已确认 <strong>${confirmedCount}/${open.length}</strong> 张新决策${
+        allDecided ? '，可以一次性交给 AI。' : `；还差 ${unresolved.length} 张：${unresolved
+          .map((risk) => esc(risk.riskId))
+          .join('、')}`
+      }${settledLine ? ` ${settledLine}` : ''}`
+    : `没有待提交的新决策${settled ? `；${settled} 张已接受或已交付 AI 执行过` : ''}。`;
+  const footActions = open.length
+    ? `<button class="primary" data-copy-all="1">${copyAllLabel}</button>
+      <button class="secondary" data-copy-flow="1">只复制流程状态</button>
+      <button class="secondary" data-ask="1">让 AI 列方案</button>`
+    : `<button class="primary" data-copy-flow="1">复制给 AI 继续</button>
+      <button class="secondary" data-ask="1">让 AI 列方案</button>`;
   return `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -305,15 +319,9 @@ export function getDecisionsHtml(input: DecisionsPageInput): string {
   </div>
 
   <div class="foot">
-    <div class="summary">已确认 <strong>${confirmedCount}/${open.length}</strong> 张新决策${
-      allDecided ? '，可以一次性交给 AI。' : `；还差 ${unresolved.length} 张：${unresolved
-        .map((risk) => esc(risk.riskId))
-        .join('、')}`
-    }${settledLine ? ` ${settledLine}` : ''}</div>
+    <div class="summary">${footSummary}</div>
     <div class="foot-actions">
-      <button class="primary" data-copy-all="1">${copyAllLabel}</button>
-      <button class="secondary" data-copy-flow="1">只复制流程状态</button>
-      <button class="secondary" data-ask="1">让 AI 列方案</button>
+      ${footActions}
     </div>
   </div>
 </div>
