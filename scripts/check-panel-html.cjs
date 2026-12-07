@@ -15,6 +15,7 @@ const agentPromptSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'agentP
 const decisionsPage = fs.readFileSync(path.join(__dirname, '..', 'src', 'panel', 'decisionsPage.ts'), 'utf8');
 const authPage = fs.readFileSync(path.join(__dirname, '..', 'src', 'panel', 'authorizationPage.ts'), 'utf8');
 const gates = fs.readFileSync(path.join(__dirname, '..', 'src', 'gates.ts'), 'utf8');
+const zh = fs.readFileSync(path.join(__dirname, '..', 'src', 'zh.ts'), 'utf8');
 let panelScriptOk = true;
 try {
   const tagStart = h.indexOf('<script nonce="');
@@ -408,6 +409,15 @@ const checks = {
     authPage.includes('role="link"') && !authPage.includes('class="loc" href="#"'),
   authorizationLocationReuseColumn: provider.includes('authorizationLocationColumn') &&
     provider.includes('?? vscode.ViewColumn.Beside') && provider.includes('showTextDocument(document'),
+  // 每条问题都要写“真实问题 + 风险 + 等级”，不能再出现“复制给 AI 评估”这种没信息量的话
+  issueTextHasRisk: zh.includes('risk?: string') && zh.includes('SPOTBUGS_CATEGORY_RISK') &&
+    zh.includes('QCSEC_RISK') && zh.includes('AST_RISK') && zh.includes('localizeIssue') &&
+    !zh.includes('字节码层识别为安全风险') && !zh.includes('把该条问题复制给 AI 评估'),
+  authorizationSamplesShowRisk: authPage.includes('sample-risk') && authPage.includes('SEVERITY_TEXT') &&
+    authPage.includes('原始扫描信息') && authPage.includes('sev-k'),
+  issueDetailShowsRisk: h.includes('风险（') && h.includes('issue.risk'),
+  issuesRelocalizedOnRead: fs.readFileSync(path.join(__dirname, '..', 'src', 'upgradePlanFile.ts'), 'utf8')
+    .includes('localizeIssue(normalizeIssue(item))'),
   // 长路径与长类名必须能断行，底部按钮不能被说明文字挤变形
   authorizationPageNoOverflow: authPage.includes('overflow-wrap: anywhere') &&
     authPage.includes('word-break: break-all') &&

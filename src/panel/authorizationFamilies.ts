@@ -35,9 +35,13 @@ export function buildAuthorizationFamilyCards(
     file: issue.file,
     line: issue.line,
     rule: issue.rule,
-    message: issue.message || issue.zhSummary,
+    // 中文说明优先：英文原始信息留到最后一行的佐证，不再当主文案
+    message: issue.zhSummary || issue.message,
     zhSummary: issue.zhSummary,
-    advice: issue.advice
+    advice: issue.advice,
+    risk: issue.risk,
+    raw: issue.message,
+    severity: issue.severity
   });
   const scopeOf = (familyId: string, action: string): AuthorizationScope | undefined => {
     const list = allByFamily.get(familyId) ?? [];

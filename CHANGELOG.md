@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.32.60
+
+- 不再用一句“该问题由 FindSecBugs 在字节码层识别为安全风险…把详情复制给 AI 评估”打发人。每条问题现在都给三行：**真实问题**（什么写法、为什么出事）、**风险**（会造成什么、攻击者能做什么）、**建议**（改哪一行）；右上角带严重度（严重/高危/中危/低危）
+- 补齐中文词典：`SPOTBUGS_ZH` 从 25 条扩到 89 条，覆盖本次扫描的全部 89 个 SpotBugs/FindSecBugs 规则（含 BEAN_PROPERTY_INJECTION、IMPROPER_UNICODE、SE_BAD_FIELD、MS_MUTABLE_COLLECTION、PERMISSIVE_CORS、SPRING_CSRF_PROTECTION_DISABLED 等）；配置安全 10 条、AST 语义 9 条也各自补了后果说明
+- 新增 `Issue.risk` 字段与 `localizeIssue()` 分发：SpotBugs / Checkstyle / Gitleaks / qcsec / AST / Trivy 六个来源都会填 risk，Trivy 的风险按 CVSS + 修复版本自动生成
+- **读盘时重新中文化**：`readIssues()` 现在会按当前词典重算 `zhSummary/risk/advice`，所以旧 `issues.json`（0.32.60 之前扫的）不用重扫也能看到新文案——这正是你截图里还是老话的原因
+- 授权页样本改成「中文问题为主 + 风险 + 建议 + 原始扫描信息（英文，折叠成一行佐证）」，严重度以彩色徽标展示；`SPRING_ENDPOINT` 明确标注为“端点标记，不是缺陷”（834 条，避免被当成工程量）
+- 侧栏问题详情的「问题说明」下方新增「风险（等级）」一节；Checkstyle 兜底也去掉了“复制给 AI 处理”
+- `check-panel-html` 新增 `issueTextHasRisk` / `authorizationSamplesShowRisk` / `issueDetailShowsRisk` / `issuesRelocalizedOnRead`
+
 ## 0.32.59
 
 - 修「点几处示例就多出几个编辑器组」：以前每次都 `ViewColumn.Beside`，每点一下就从当前组再切一刀，几次之后变成一排窗口。现在第一次开一个组并记住列号（`authorizationLocationColumn`），之后所有示例都在同一组里换文件；列被关掉时自动退回重开一次

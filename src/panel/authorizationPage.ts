@@ -12,6 +12,11 @@ export interface AuthorizationSample {
   message?: string;
   zhSummary?: string;
   advice?: string;
+  /** 中文风险说明：这条会造成什么 */
+  risk?: string;
+  /** 英文原始扫描信息，作为佐证放在最后一行 */
+  raw?: string;
+  severity?: string;
 }
 
 export interface AuthorizationFamily {
@@ -65,6 +70,15 @@ function esc(value: unknown): string {
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
 }
+
+/** 严重度中文：和列表页保持同一套叫法 */
+const SEVERITY_TEXT: Record<string, string> = {
+  critical: '严重',
+  high: '高危',
+  medium: '中危',
+  low: '低危',
+  info: '提示'
+};
 
 /** 族级动作翻译成人话：用户只需要知道“勾了会发生什么” */
 const ACTION_TEXT: Record<string, { badge: string; tone: string; what: string }> = {
@@ -190,11 +204,20 @@ function sampleRows(samples: AuthorizationSample[]): string {
   }
   return `<div class="samples">${samples
     .map((sample) => {
-      const extra = [sample.zhSummary, sample.advice].filter((item) => item && String(item).trim());
+      const raw = String(sample.raw ?? '').trim();
+      const zh = String(sample.zhSummary ?? '').trim();
+      const main = zh || String(sample.message ?? '').trim();
+      const advice = String(sample.advice ?? '').trim();
+      const risk = String(sample.risk ?? '').trim();
+      const sev = SEVERITY_TEXT[sample.severity ?? ''] ?? '';
       return `<div class="sample">
-        <div class="sample-head">${locLink(sample)}${sample.rule ? `<span class="rule">${esc(sample.rule)}</span>` : ''}</div>
-        <div class="sample-msg">${esc(sample.message)}</div>
-        ${extra.length ? `<div class="sample-extra">${extra.map((item) => esc(item)).join(' · ')}</div>` : ''}
+        <div class="sample-head">${locLink(sample)}${sample.rule ? `<span class="rule">${esc(sample.rule)}</span>` : ''}${
+        sev ? `<span class="sev ${esc(sample.severity ?? '')}">${esc(sev)}</span>` : ''
+      }</div>
+        <div class="sample-msg">${esc(main)}</div>
+        ${risk ? `<div class="sample-risk"><span class="sev-k">风险</span>${esc(risk)}</div>` : ''}
+        ${advice ? `<div class="sample-extra"><span class="sev-k">建议</span>${esc(advice)}</div>` : ''}
+        ${raw && raw !== main ? `<div class="sample-raw" title="${esc(raw)}">原始扫描信息：${esc(raw)}</div>` : ''}
       </div>`;
     })
     .join('')}</div>`;
@@ -359,6 +382,18 @@ export function getAuthorizationHtml(input: AuthorizationPageInput): string {
   .sample-head .rule { font-size: 11px; color: var(--vscode-descriptionForeground); }
   .sample-msg { margin-top: 2px; }
   .sample-extra { margin-top: 2px; font-size: 11px; color: var(--vscode-descriptionForeground); }
+  /* 风险与严重度：用户要先知道"这条会出什么事"，再看怎么修 */
+  .sample-risk { margin-top: 3px; font-size: 11px; color: var(--vscode-foreground); }
+  .sev-k { display: inline-block; margin-right: 6px; font-size: 10px; padding: 0 5px; border-radius: 8px;
+    color: var(--vscode-descriptionForeground); border: 1px solid var(--vscode-panel-border, rgba(128,128,128,.45)); }
+  .sev { font-size: 10px; padding: 0 6px; border-radius: 8px; white-space: nowrap; border: 1px solid currentColor;
+    color: var(--vscode-descriptionForeground); }
+  .sev.critical { color: var(--vscode-errorForeground, #f48771); }
+  .sev.high { color: var(--vscode-editorError-foreground, #f14c4c); }
+  .sev.medium { color: var(--vscode-editorWarning-foreground, #cca700); }
+  .sev.low { color: var(--vscode-charts-blue, #3794ff); }
+  .sample-raw { margin-top: 3px; font-size: 10px; color: var(--vscode-descriptionForeground);
+    opacity: .8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .choice { display: flex; gap: 8px; align-items: center; margin-top: 10px; font-size: 12px; cursor: pointer; }
   .choice.off { color: var(--vscode-descriptionForeground); cursor: default; }
   .hint { margin-top: 6px; font-size: 11px; color: var(--vscode-descriptionForeground); }

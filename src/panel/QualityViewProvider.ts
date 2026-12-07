@@ -5756,6 +5756,7 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
         fixedVersion: issue.fixedVersion ?? '',
         zhSummary: issue.zhSummary ?? '',
         advice: issue.advice ?? '',
+        risk: issue.risk ?? '',
         title: issue.title ?? '',
         description: issue.description ?? '',
         cvss: issue.cvss ?? 0,

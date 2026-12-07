@@ -23,6 +23,8 @@ export interface Issue {
   zhSummary?: string;
   /** 中文修复建议 */
   advice?: string;
+  /** 中文风险说明：这条问题会造成什么、攻击者能做什么（与 severity 一起展示） */
+  risk?: string;
   /** 英文原标题（CVE） */
   title?: string;
   /** 英文原描述（CVE），已截断 */

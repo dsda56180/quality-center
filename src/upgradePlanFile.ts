@@ -26,6 +26,7 @@ import { readRunState } from './runState';
 import { verifyCompanionVersions } from './compatibility';
 import { isManagedFrameworkProperty } from './explain';
 import { resolveAvailableTarget } from './repoAvailability';
+import { localizeIssue } from './zh';
 import {
   appendUpgradeEvent,
   refreshUpgradeIndex,
@@ -309,7 +310,8 @@ export function readIssues(root: string): Issue[] {
         : [];
     return list
       .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
-      .map((item) => normalizeIssue(item));
+      // 读盘时按当前词典重新中文化：issues.json 是旧版本扫描写的，文案改进后不必重扫才能生效
+      .map((item) => localizeIssue(normalizeIssue(item)));
   } catch {
     return [];
   }

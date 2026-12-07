@@ -18,6 +18,8 @@ export interface SnapshotIssue {
   fixedVersion: string;
   zhSummary: string;
   advice: string;
+  /** 中文风险说明（会造成什么），与 severity 一起展示 */
+  risk: string;
   title: string;
   description: string;
   cvss: number;
@@ -1579,6 +1581,11 @@ export function getHtml(nonce: string): string {
     }
     if (issue.zhSummary) {
       html += '<div class="d-sec">问题说明</div><div class="d-en">' + esc(issue.zhSummary) + '</div>';
+    }
+    if (issue.risk) {
+      // 风险要和严重度一起看：同一句话在“严重”和“提示”下处理优先级完全不同
+      html += '<div class="d-sec">风险（' + esc(SEV_LABEL[issue.severity] || issue.severity) + '）</div>' +
+        '<div class="d-en">' + esc(issue.risk) + '</div>';
     }
     if (issue.advice) {
       html += '<div class="d-sec">修复建议</div><div class="d-en">' + esc(issue.advice) + '</div>';
