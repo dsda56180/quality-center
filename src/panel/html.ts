@@ -514,8 +514,26 @@ export function getHtml(nonce: string): string {
   .pipeline-row.current .pipeline-label { font-weight: 600; }
   .pipeline-row.blocked .pipeline-label { color: var(--vscode-errorForeground, #f48771); font-weight: 600; }
   .pipeline-next { margin-top: 6px; font-size: 10px; opacity: .88; word-break: break-word; }
-  .pipeline-actions { display: flex; gap: 6px; margin-top: 6px; }
+  .pipeline-actions { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
   .pipeline-actions button { flex: 0 0 auto; }
+  /* 同一行里区分主次与性质：主操作=填充，只读查看=中性描边，需要人签字=警示色 */
+  button.quiet {
+    background: transparent;
+    color: var(--vscode-foreground);
+    border: 1px solid var(--vscode-panel-border);
+    opacity: .9;
+  }
+  button.quiet:hover {
+    background: var(--vscode-list-hoverBackground, rgba(90, 93, 94, .35));
+    border-color: var(--vscode-focusBorder, #007acc);
+    opacity: 1;
+  }
+  button.authbtn {
+    background: var(--vscode-inputValidation-warningBackground, rgba(184, 149, 0, .12));
+    color: var(--vscode-editorWarning-foreground, #cca700);
+    border: 1px solid var(--vscode-inputValidation-warningBorder, #b89500);
+  }
+  button.authbtn:hover { background: var(--vscode-inputValidation-warningBorder, #b89500); color: #1e1e1e; }
   .pipeline-alt { margin-top: 4px; font-size: 10px; opacity: .85; }
   .linklike { background: none; border: none; padding: 0; margin: 0; color: var(--vscode-textLink-foreground);
     text-decoration: underline; cursor: pointer; font-size: 10px; flex: 0 0 auto; }
@@ -2011,9 +2029,9 @@ export function getHtml(nonce: string): string {
     var authMissing = !auth.active;
     if (pendingRisks.length) {
       nextText = '下一步：先决定 ' + pendingRisks.length + ' 张风险卡，完成后再交给 AI 继续' +
-        (planStale ? '（升级计划已过期，提交时会先按当前 pom 重算基线）' : '');
+        (planStale ? '（升级计划已过期，AI 会按 quality_next 提示重算基线）' : '');
     } else if (hasRisks && planStale) {
-      nextText = '下一步：决策已完成；升级计划与当前 pom 不一致，复制后按 quality_next 的提示决定是否先重算基线';
+      nextText = '下一步：决策已完成，复制给 AI 继续；升级计划与当前 pom 不一致，AI 会按 quality_next 提示决定是否先重算基线';
     } else if (hasRisks) {
       nextText = '下一步：决策已完成，一次性复制给 AI 继续';
     } else if (blockers.length) {
@@ -2027,35 +2045,28 @@ export function getHtml(nonce: string): string {
       nextText = '下一步：等待 AI 调用 quality_next 拉取最新阶段';
     }
     if (authRequired && authMissing) {
-      nextText += '；另外还缺一次性授权（authorization.json），AI 会停在授权闸门等你补';
+      nextText += '；还缺一次性授权，AI 会停在授权闸门等你';
     }
 
-    // 决策和交接是先后关系，不能并列摆两个平级按钮：
-    // 还有待决项时只给「去决策」；决策完成后直接给「一次性复制决策」，不再走“复制流程状态”。
-    var actions = '';
+    // 一张卡只问一件事：主操作按当前状态给；其余动作与主操作同级，用颜色区分性质，
+    // 不再把「查看/修改决策」「按规则族一次性授权」藏成 10px 的链接文字。
+    var act = [];
     if (pendingRisks.length) {
-      actions = '<div class="pipeline-actions">' +
-        '<button class="secondary" data-open-decisions="1" title="在编辑器新页面展示全部阻断与风险卡细节">① 去决策（' + pendingRisks.length + ' 项）</button>' +
-        '</div>' +
-        '<div class="pipeline-alt">不想逐张判断？<button class="linklike" data-ask-ai="1" title="把阻断和风险交给 AI，让它列方案与推荐，你拍板后它再继续">让 AI 帮我列选项</button>（它不会替你放行）</div>';
+      act.push('<button class="secondary" data-open-decisions="1" title="在编辑器新页面逐张选择方案，选任意一项即确认">① 去决策（' + pendingRisks.length + ' 项）</button>');
+      act.push('<button class="quiet" data-ask-ai="1" title="把阻断和风险交给 AI，让它列方案与推荐，你拍板后它再继续（它不会替你放行）">让 AI 帮我列选项</button>');
     } else if (hasRisks) {
-      actions = '<div class="pipeline-actions">' +
-        '<button class="secondary" data-copy-decisions="1" title="把已确认的全部决策一次性复制给 AI；计划过期时会先要求重算基线">' +
-        (planStale ? '② 复制决策给 AI（计划过期时先重算）' : '② 一次性复制决策给 AI') + '</button>' +
-        '</div>' +
-        '<div class="pipeline-alt"><button class="linklike" data-open-decisions="1" title="回到决策页查看或修改已确认的决策">查看/修改决策</button></div>';
+      act.push('<button class="secondary" data-copy-decisions="1" title="把已确认的决策一次性复制给 AI；计划是否过期由 AI 侧 quality_next 判断">② 复制决策给 AI</button>');
+      act.push('<button class="quiet" data-open-decisions="1" title="回到决策页查看或修改已确认的决策">查看/修改决策</button>');
     } else if (blockedNow) {
-      actions = '<div class="pipeline-actions">' +
-        '<button class="secondary" data-copy-flow="1" title="把当前阶段、阻断项和下一步拼成一段话，复制到剪贴板后贴给 Trae 的 AI">② 复制给 AI 继续</button>' +
-        '<button class="secondary" data-open-decisions="1" title="在编辑器查看阻断详情">查看阻断</button>' +
-        '</div>';
+      act.push('<button class="secondary" data-copy-flow="1" title="把当前阶段、阻断项和下一步拼成一段话，复制到剪贴板后贴给 Trae 的 AI">② 复制给 AI 继续</button>');
+      act.push('<button class="quiet" data-open-decisions="1" title="在编辑器查看阻断详情">查看阻断</button>');
     }
     // 授权入口：AI 只能用 authorization.json，写它必须由人触发，所以入口必须在面板里
     if (authRequired && authMissing) {
-      actions += '<div class="pipeline-alt">缺一次性授权？' +
-        '<button class="linklike" data-authorize-all="1" title="按规则族逐项勾选，写入 .quality-center/authorization.json（只写策略与例外，不改业务代码）">按规则族一次性授权</button>' +
-        '（人工触发，AI 不能代签）</div>';
-    } else if (auth && auth.active && auth.authorizationId) {
+      act.push('<button class="authbtn" data-authorize-all="1" title="按规则族逐项勾选，写入 .quality-center/authorization.json（只写策略与例外，不改业务代码）；人工触发，AI 不能代签">按规则族一次性授权</button>');
+    }
+    var actions = act.length ? '<div class="pipeline-actions">' + act.join('') + '</div>' : '';
+    if (auth && auth.active && auth.authorizationId) {
       actions += '<div class="pipeline-alt">一次性授权 ' + esc(auth.authorizationId) +
         ' 生效中' + (auth.expiresAt ? '（' + esc(String(auth.expiresAt).slice(0, 10)) + ' 到期）' : '') + '</div>';
     }
@@ -2146,6 +2157,9 @@ export function getHtml(nonce: string): string {
 
     // AI 执行情况：执行中/阻塞/待确认/未收尾时给一条可回溯到状态卡的摘要
     var run = state.run;
+    // 收尾闸门只报一次：上面报了「收尾未通过」，下面就不能再报一条「未收尾/收尾未通过」，
+    // 否则同一件事被拆成两句互相矛盾的话。
+    var gateShown = false;
     if (run && (run.needsContinue || run.status === 'running' || run.status === 'blocked' || run.status === 'needs_confirm')) {
       var age = run.updatedAt ? Math.max(0, Math.floor((Date.now() - Date.parse(run.updatedAt)) / 1000)) : 0;
       var terminalPhase = !!(['done', 'idle', 'paused'].indexOf(run.phase) >= 0);
@@ -2177,6 +2191,7 @@ export function getHtml(nonce: string): string {
           ? blockers.length + ' 项阻断：' + esc(blockers.slice(0, 3).join('；')) + (blockers.length > 3 ? ' 等' : '')
           : esc(run.lastTool || '等待处理') + blockErr;
         add('error', '⛔ 收尾未通过 · ' + brief, focus('查看详情', 'aistatus'));
+        gateShown = true;
       } else if (run.status === 'needs_confirm') {
         add('warn', '⏸ AI 等待你确认 · ' + esc(run.lastTool || '继续执行'), focus('查看详情', 'aistatus'));
       } else if (run.needsContinue) {
@@ -2201,10 +2216,13 @@ export function getHtml(nonce: string): string {
       }
       // 上一轮验收默认不在消息栏重复；历史明细已折叠在结果区，避免和本轮扫描混淆
       if (!f.stale) {
-        var finalLabel = f.status === 'blocked'
-          ? '⛔ 本轮收尾未通过（结果仅供比对）：'
-          : (state.scanning ? '🧾 最终验收（正在重新扫描）：' : '🧾 最终验收：');
-        add(f.status === 'blocked' ? 'warn' : 'info', finalLabel + f.baselineTotal + ' → ' + f.currentTotal + ' 项（' +
+        var merged = gateShown && f.status === 'blocked';
+        var finalLabel = merged
+          ? '📊 本轮比对（仅供比对）：'
+          : (f.status === 'blocked'
+            ? '⛔ 本轮收尾未通过（结果仅供比对）：'
+            : (state.scanning ? '🧾 最终验收（正在重新扫描）：' : '🧾 最终验收：'));
+        add(merged ? 'info' : (f.status === 'blocked' ? 'warn' : 'info'), finalLabel + f.baselineTotal + ' → ' + f.currentTotal + ' 项（' +
           (f.totalChange >= 0 ? '+' : '') + f.totalChange + '，新增 ' + f.added + ' / 消失 ' + f.removed + '）' +
           (f.planId ? ' · 计划 ' + (f.planApplied ?? 0) + '/' + (f.planTotal ?? 0) : '') +
           (finalPending ? ' · ' + finalPending + ' 项未自动处理' : '') +

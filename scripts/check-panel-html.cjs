@@ -324,7 +324,20 @@ const checks = {
     provider.includes("schemaVersion: raw.release.schemaVersion === '1'"),
   releaseConfigError: h.includes('生产准入 · 配置无效') && h.includes('fail-closed') &&
     h.includes('修复配置') && provider.includes('releaseConfigError') &&
-    finalize.includes('releaseConfigError')
+    finalize.includes('releaseConfigError'),
+  // 同一屏只报一次收尾结论：消息栏给阻断摘要，比对结果必须换成中性标题，不能再说「未收尾」
+  finalizeReportedOnce: h.includes('var gateShown = false;') && h.includes('gateShown = true;') &&
+    h.includes('var merged = gateShown && f.status === \'blocked\';') &&
+    h.includes('📊 本轮比对（仅供比对）：'),
+  // 状态相关的动作必须都同级可点：主操作、中性查看、授权各自一个按钮，不再藏成 10px 链接
+  actionsAreButtonsSameRow: h.includes('button.quiet') && h.includes('button.authbtn') &&
+    h.includes('<button class="quiet" data-open-decisions="1"') &&
+    h.includes('<button class="authbtn" data-authorize-all="1"') &&
+    h.includes('<button class="quiet" data-ask-ai="1"') &&
+    !h.includes('<button class="linklike"') &&
+    h.includes('act.join(\'\')') && h.includes('flex-wrap: wrap'),
+  // 按钮文案按用户要求去掉解释性括号
+  copyDecisionLabelShort: h.includes('② 复制决策给 AI') && !h.includes('计划过期时先重算')
 };
 console.log(checks);
 if (Object.values(checks).some((value) => !value)) {
