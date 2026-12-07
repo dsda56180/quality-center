@@ -152,6 +152,14 @@ export function ruleFamilyIds(): string[] {
   return TABLE.map((family) => family.id);
 }
 
+/** 单个 issue 落在哪个族：授权页要按族抓真实样本，必须和统计用同一套匹配 */
+export function familyIdOfIssue(issue: Issue): string | undefined {
+  if (!STATIC_SOURCES.has(issue.source)) {
+    return undefined;
+  }
+  return findFamily(issue)?.id;
+}
+
 /**
  * 写入校验：只接受规则表里真实存在的族。
  * 未知规则名（backlog）不能被当成族决定，否则 finalize 会把人工条件读成“已决定”。

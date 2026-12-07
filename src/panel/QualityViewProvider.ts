@@ -28,7 +28,7 @@ import { defaultPolicyDocument, loadPolicy } from '../upgradePolicy';
 import { dependencyManagementGranted, isAuthorizationActive, isWeakCompatEvidence, loadAuthorization } from '../authorization';
 import { applyAuthorization, previewAuthorization } from '../authorize';
 import { writeCompatEvidence } from '../compatibility';
-import { buildRuleFamilies } from '../ruleFamilies';
+import { buildRuleFamilies, familyIdOfIssue } from '../ruleFamilies';
 import { readRuleFamilyDecisions } from '../ruleFamilyState';
 import { buildAgentPrompt, type AgentScope } from '../agentPrompt';
 import { McpStatus, mcpSession, probeMcp } from '../mcpStatus';
@@ -63,6 +63,7 @@ import {
 } from '../recipes';
 import { getHtml, Snapshot, SnapshotIssue } from './html';
 import { getDecisionsHtml } from './decisionsPage';
+import { getAuthorizationHtml, type AuthorizationFamily } from './authorizationPage';
 import { readReleaseGateHistory } from '../releaseGateHistory';
 import { explainReleaseChecks } from '../releaseGateReport';
 import {
@@ -840,6 +841,8 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
   private lastRunObserved?: { runId: string; status: string };
   private autoRescannedRuns = new Set<string>();
   private decisionsPanel: vscode.WebviewPanel | undefined;
+  /** 授权页：和决策页一样开独立标签，逐族给解释与样本 */
+  private authorizationPanel: vscode.WebviewPanel | undefined;
   /** MCP 接入状态：面板只显示缓存，真正的检测由按钮/初始化触发 */
   private mcpStatus: McpStatus = {
     state: 'checking',
@@ -3488,29 +3491,25 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
    * 流程保持“先看清单、再确认、才写入”：选族 → 填跨线兼容证据 → 选终态策略 → 摘要确认。
    */
   private async authorizeStart(): Promise<void> {
+    await this.showAuthorizationPage();
+  }
+
+  /** 授权必须在编辑器标签里逐项看清楚：QuickPick 只有族名和内部术语，用户没法判断同意了什么 */
+  private async showAuthorizationPage(): Promise<void> {
     const root = this.runner.root();
     this.log('收到一次性授权请求');
-    // 不依赖“面板自己扫过一次”：收尾阶段点授权时，runner.result 往往是空的，
-    // 但 .quality-center/issues.json 已经在盘上，够用来列规则族和候选。
-    const issues = root ? readIssues(root) : [];
-    if (!root || !issues.length) {
+    if (!root) {
+      void vscode.window.showInformationMessage('还没有打开项目。');
+      return;
+    }
+    const issues = readIssues(root);
+    if (!issues.length) {
       void vscode.window.showInformationMessage('还没有可用的扫描结果，请先执行扫描再授权。');
       return;
     }
     if (this.runLocked()) {
       void vscode.window.showWarningMessage('当前有 AI 运行在推进，先等它结束或暂停，再由人授权。');
       return;
-    }
-    const existing = loadAuthorization(root);
-    if (existing.exists && isAuthorizationActive(existing)) {
-      const confirmed = await vscode.window.showWarningMessage(
-        `已有生效授权 ${existing.value?.authorizationId}。重新授权会覆盖它，且旧授权立即失效。继续吗？`,
-        { modal: true },
-        '重新授权'
-      );
-      if (confirmed !== '重新授权') {
-        return;
-      }
     }
     // 盘上已有的计划直接读（毫秒级）。以前这里无条件重算计划：点一下按钮，扩展宿主就在同步拉
     // 仓库元数据（repo-cache 被动过），面板看起来就是“点了完全没反应”。
@@ -3529,82 +3528,201 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
         return;
       }
     }
-    this.log(`授权基于计划 ${planFile.planId}（${planReused ? '盘上已有，未重算' : '现算'}）`);
-    const crossLine = planFile.candidates.filter((item) => item.crossLine);
-    const dmSkipped = planFile.skipped.filter(
-      (item) => item.decision === 'policy-denied' || /dependencyManagement|策略未授权/.test(item.reason ?? '')
-    );
+    let stalePlan = false;
+    try {
+      const next = buildNextAction(root, { writeHandoff: false });
+      stalePlan = (next.state === 'stale' || next.state === 'drift') && Boolean(next.plan);
+    } catch {
+      stalePlan = false;
+    }
 
     const families = buildRuleFamilies(issues, readRuleFamilyDecisions(root)).filter(
       (family) => family.action !== 'informational' && family.count > 0
     );
-    const familyPicks = families.length
-      ? await vscode.window.showQuickPick(
-          families.map((family) => ({
-            label: family.label,
-            description: `${family.count} 项 · ${family.action}`,
-            detail: `族 ID：${family.id}；不勾选按人工处理`,
-            familyId: family.id
-          })),
-          {
-            canPickMany: true,
-            title: '一次性授权：规则族',
-            placeHolder: '勾选同意按族批量处理的规则族；不勾选的登记为人工，不再逐族中断'
-          }
+    // 每个族抓 3 条真实命中当样本：用户要看到的是“具体改哪个文件哪一行”，不是族名
+    const samplesByFamily = new Map<string, Issue[]>();
+    for (const issue of issues) {
+      const familyId = familyIdOfIssue(issue);
+      if (!familyId) {
+        continue;
+      }
+      const bucket = samplesByFamily.get(familyId) ?? [];
+      if (bucket.length < 3) {
+        bucket.push(issue);
+        samplesByFamily.set(familyId, bucket);
+      }
+    }
+    const familyCards: AuthorizationFamily[] = families.map((family) => ({
+      id: family.id,
+      label: family.label,
+      action: family.action,
+      count: family.count,
+      rules: family.rules,
+      reason: family.reason,
+      samples: (samplesByFamily.get(family.id) ?? []).map((issue) => ({
+        file: issue.file,
+        line: issue.line,
+        rule: issue.rule,
+        message: issue.message || issue.zhSummary,
+        zhSummary: issue.zhSummary,
+        advice: issue.advice
+      }))
+    }));
+
+    const existing = loadAuthorization(root);
+    const active = existing.exists && isAuthorizationActive(existing);
+
+    if (!this.authorizationPanel) {
+      this.authorizationPanel = vscode.window.createWebviewPanel(
+        'qualityCenterAuthorization',
+        '质量中心 · 一次性授权',
+        vscode.ViewColumn.Active,
+        { enableScripts: true, retainContextWhenHidden: true }
+      );
+      this.authorizationPanel.onDidDispose(() => {
+        this.authorizationPanel = undefined;
+      });
+      this.authorizationPanel.webview.onDidReceiveMessage(
+        (message: {
+          type?: string;
+          families?: string[];
+          evidence?: Record<string, string>;
+          terminalPolicy?: string;
+          includeDm?: boolean;
+        }) => {
+          void this.handleAuthorizationPageMessage(message);
+        }
+      );
+    }
+    this.authorizationPanel.title = `质量中心 · 一次性授权（${path.basename(root)}）`;
+    this.authorizationPanel.webview.html = getAuthorizationHtml({
+      project: path.basename(root),
+      nonce: createNonce(),
+      cspSource: this.authorizationPanel.webview.cspSource,
+      signer: os.userInfo().username || 'panel',
+      planId: planFile.planId,
+      planReused,
+      stalePlan,
+      totalItems: issues.length,
+      families: familyCards,
+      crossLine: planFile.candidates
+        .filter((item) => item.crossLine)
+        .map((item) => ({
+          packageName: item.packageName,
+          from: item.from,
+          to: item.to,
+          riskId: this.crossLineRiskId(item.packageName, item.to),
+          cveCount: item.cveCount
+        })),
+      dm: planFile.skipped
+        .filter(
+          (item) => item.decision === 'policy-denied' || /dependencyManagement|策略未授权/.test(item.reason ?? '')
         )
-      : [];
-    if (familyPicks === undefined) {
+        .map((item) => ({ packageName: item.packageName, reason: item.reason, cveCount: item.cveCount })),
+      terminalPolicy: 'report-and-finish',
+      existing: active
+        ? { authorizationId: existing.value?.authorizationId, expiresAt: existing.value?.expiresAt }
+        : undefined
+    });
+    this.authorizationPanel.reveal(vscode.ViewColumn.Active, true);
+    this.log('授权页已渲染');
+  }
+
+  private crossLineRiskId(packageName: string, to?: string): string {
+    const artifact = packageName.split(':').pop() ?? packageName;
+    return `R-CROSSLINE-${artifact}-${to ?? ''}`.replace(/[^A-Za-z0-9._-]/g, '-').toUpperCase();
+  }
+
+  private async handleAuthorizationPageMessage(message: {
+    type?: string;
+    families?: string[];
+    evidence?: Record<string, string>;
+    terminalPolicy?: string;
+    includeDm?: boolean;
+  }): Promise<void> {
+    switch (message.type) {
+      case 'closeAuthorization':
+        this.authorizationPanel?.dispose();
+        break;
+      case 'authorizationApply':
+        await this.applyAuthorizationFromPage({
+          families: message.families ?? [],
+          evidence: message.evidence ?? {},
+          terminalPolicy: message.terminalPolicy,
+          includeDm: message.includeDm !== false
+        });
+        break;
+      default:
+        break;
+    }
+  }
+
+  /** 页面只提供“选择”；族清单、跨线清单、DM 清单仍然从盘上重算，避免 UI 传来的结构被信任 */
+  private async applyAuthorizationFromPage(payload: {
+    families: string[];
+    evidence: Record<string, string>;
+    terminalPolicy?: string;
+    includeDm: boolean;
+  }): Promise<void> {
+    const root = this.runner.root();
+    if (!root) {
       return;
     }
+    const issues = readIssues(root);
+    let planFile: ReturnType<typeof createUpgradePlan>['plan'];
+    try {
+      planFile = readUpgradePlan(root);
+    } catch {
+      try {
+        planFile = await this.createPlanForAuthorization(root, issues);
+      } catch (error) {
+        void vscode.window.showErrorMessage(
+          `生成升级计划失败：${error instanceof Error ? error.message : String(error)}`
+        );
+        return;
+      }
+    }
+    const crossLine = planFile.candidates.filter((item) => item.crossLine);
+    const dmSkipped = planFile.skipped.filter(
+      (item) => item.decision === 'policy-denied' || /dependencyManagement|策略未授权/.test(item.reason ?? '')
+    );
+    const families = buildRuleFamilies(issues, readRuleFamilyDecisions(root)).filter(
+      (family) => family.action !== 'informational' && family.count > 0
+    );
 
+    // 跨大版本：只接受能复核的证据；弱证据直接打回页面，不静默跳过
+    const errors: string[] = [];
     const crossLinePackages: Array<{ packageName: string; to: string; riskId: string; compatEvidence: string }> = [];
     for (const item of crossLine) {
-      const artifact = item.packageName.split(':').pop() ?? item.packageName;
-      const riskId = `R-CROSSLINE-${artifact}-${item.to}`.replace(/[^A-Za-z0-9._-]/g, '-').toUpperCase();
-      const evidence = await vscode.window.showInputBox({
-        title: `跨大版本兼容证据：${item.packageName} ${item.from} → ${item.to}`,
-        prompt: '至少写依赖树差异、受影响 API 引用点或命中路径的测试；只写“构建通过”会被拒绝',
-        placeHolder: '例如：dependency:tree 无新增冲突；受影响 API 引用点 3 处已逐条核对；导出冒烟通过',
-        ignoreFocusOut: true,
-        validateInput: (value) =>
-          isWeakCompatEvidence(value)
-            ? '证据不足：必须说明依赖树/API 差异/测试或冒烟，不能只写构建通过'
-            : undefined
-      });
-      if (evidence === undefined) {
-        return;
+      const evidence = String(payload.evidence[item.packageName] ?? '').trim();
+      if (!evidence) {
+        continue;
+      }
+      if (isWeakCompatEvidence(evidence)) {
+        errors.push(
+          `${item.packageName}：证据不足，必须写依赖树差异 / 受影响 API 引用点 / 测试或冒烟，不能只写构建通过`
+        );
+        continue;
       }
       crossLinePackages.push({
         packageName: item.packageName,
         to: item.to,
-        riskId,
-        compatEvidence: evidence.trim()
+        riskId: this.crossLineRiskId(item.packageName, item.to),
+        compatEvidence: evidence
       });
     }
-
-    const terminalPick = await vscode.window.showQuickPick(
-      [
-        {
-          label: '一次到底（report-and-finish）',
-          description: '未授权项写入终态报告，不再逐项中断',
-          value: 'report-and-finish' as const
-        },
-        {
-          label: '停在闸门（stop-at-gates）',
-          description: '到未授权项时停下等确认（0.32.13 行为）',
-          value: 'stop-at-gates' as const
-        }
-      ],
-      { title: '终态策略', placeHolder: '默认一次到底；未授权项仍然不会被写' }
-    );
-    if (!terminalPick) {
+    if (errors.length) {
+      void this.authorizationPanel?.webview.postMessage({ type: 'authorizationErrors', errors });
       return;
     }
 
+    const familiesAccepted = families
+      .map((family) => family.id)
+      .filter((id) => payload.families.includes(id));
+    const familiesManual = families.map((family) => family.id).filter((id) => !familiesAccepted.includes(id));
+    const terminalPolicy = payload.terminalPolicy === 'stop-at-gates' ? 'stop-at-gates' : 'report-and-finish';
     const now = new Date();
     const stamp = now.toISOString().replace(/[-:]/g, '').replace(/\..*$/, '').replace('T', '-');
-    const familiesAccepted = (familyPicks ?? []).map((item) => item.familyId);
-    const familiesManual = families.map((item) => item.id).filter((id) => !familiesAccepted.includes(id));
     const policy = loadPolicy(root).policy;
     const crossLineWithEvidence = crossLinePackages.map((item) => {
       const written = writeCompatEvidence(
@@ -3623,6 +3741,7 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       );
       return;
     }
+    const dmPackages = payload.includeDm ? dmSkipped : [];
     const document = {
       schemaVersion: '1',
       authorizationId: `auth-${stamp}`,
@@ -3632,7 +3751,7 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       expiresAt: new Date(now.getTime() + 7 * 24 * 3600 * 1000).toISOString(),
       runId: null,
       oneRunOnly: true,
-      terminalPolicy: terminalPick.value,
+      terminalPolicy,
       scopes: ['all'],
       upgrade: {
         runTests: policy.runTests,
@@ -3649,7 +3768,7 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
         },
         dependencyManagement: {
           mode: 'allow-list',
-          packages: dmSkipped.map((item) => ({
+          packages: dmPackages.map((item) => ({
             packageName: item.packageName,
             reason: item.reason && item.reason.length >= 4 ? item.reason : '间接依赖 CVE，需要按项锁定版本'
           }))
@@ -3666,7 +3785,10 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
     };
     const preview = previewAuthorization(root, document);
     if (!preview.ok) {
-      void vscode.window.showErrorMessage(`授权未写入：\n${preview.errors.join('\n')}`);
+      void this.authorizationPanel?.webview.postMessage({
+        type: 'authorizationErrors',
+        errors: preview.errors
+      });
       return;
     }
     const samplePage = path.join(root, '.quality-center', 'sample-diff', '授权样本预览.md');
@@ -3683,36 +3805,20 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
     }
     await vscode.workspace.fs.createDirectory(vscode.Uri.file(path.dirname(samplePage)));
     await vscode.workspace.fs.writeFile(vscode.Uri.file(samplePage), Buffer.from(sampleLines.join('\n'), 'utf8'));
-    const sampleDoc = await vscode.workspace.openTextDocument(samplePage);
-    await vscode.window.showTextDocument(sampleDoc, { preview: true });
-    const summary = [
-      `授权 ${document.authorizationId}（${document.grantedBy}）`,
-      `依据计划：${planFile.planId}${planReused ? '（盘上已有，未重算）' : '（本次现算）'}`,
-      `终态：${terminalPick.label}`,
-      `跨大版本：${crossLinePackages.map((item) => `${item.packageName}@${item.to}`).join('、') || '无'}`,
-      `dependencyManagement：${dmSkipped.length} 项`,
-      `规则族：接受 ${familiesAccepted.length} / 人工 ${familiesManual.length}`,
-      `样本页：${(preview.samples ?? []).reduce((sum, sample) => sum + sample.items.length, 0)} 条，已逐族打开 ${path.relative(root, samplePage)}`,
-      '写入文件：authorization.json、upgrade-policy.json、release-policy.json、rule-family-decisions.json、sample-diff/'
-    ];
-    const confirmed = await vscode.window.showWarningMessage(
-      summary.join('\n') + '\n\n确认写入并开始本轮？',
-      { modal: true },
-      '授权并开始'
-    );
-    if (confirmed !== '授权并开始') {
-      return;
-    }
     const applied = applyAuthorization(root, document, { sampleAck: true });
     if (!applied.ok) {
-      void vscode.window.showErrorMessage(`写入失败：\n${applied.errors.join('\n')}`);
+      void this.authorizationPanel?.webview.postMessage({ type: 'authorizationErrors', errors: applied.errors });
       this.push();
       return;
     }
-    void vscode.window.showInformationMessage('授权已生效：清单外的跨线/DM/族会写入终态报告，不再逐项中断。');
+    void vscode.window.showInformationMessage(
+      `授权已生效（${document.authorizationId}）：跨线 ${crossLineWithEvidence.length} 项、DM ${dmPackages.length} 项、规则族 ${familiesAccepted.length} 个；清单外的项会写入终态报告。`
+    );
+    this.authorizationPanel?.dispose();
     this.push();
     await this.copyDrivePrompt();
   }
+
 
   /** 只有盘上没有任何计划时才现算；用进度通知顶住，避免用户以为按钮没反应 */
   private async createPlanForAuthorization(

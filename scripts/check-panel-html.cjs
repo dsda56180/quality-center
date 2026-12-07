@@ -12,6 +12,7 @@ const planReport = fs.readFileSync(path.join(__dirname, '..', 'src', 'panel', 'p
 const agentApi = fs.readFileSync(path.join(__dirname, '..', 'src', 'agentApi.ts'), 'utf8');
 const agentOps = fs.readFileSync(path.join(__dirname, '..', 'src', 'agentOps.ts'), 'utf8');
 const decisionsPage = fs.readFileSync(path.join(__dirname, '..', 'src', 'panel', 'decisionsPage.ts'), 'utf8');
+const authPage = fs.readFileSync(path.join(__dirname, '..', 'src', 'panel', 'authorizationPage.ts'), 'utf8');
 let panelScriptOk = true;
 try {
   const tagStart = h.indexOf('<script nonce="');
@@ -21,8 +22,23 @@ try {
 } catch {
   panelScriptOk = false;
 }
+// 授权页的内联脚本以前没被编译过，写错一个括号就整个页面点不动
+let authScriptOk = true;
+try {
+  const { getAuthorizationHtml } = require('../out/panel/authorizationPage.js');
+  const authHtml = getAuthorizationHtml({
+    project: 'p', nonce: 'n', cspSource: 'x', signer: 's', planId: 'up-1', planReused: true,
+    stalePlan: false, totalItems: 1, families: [], crossLine: [], dm: [], terminalPolicy: 'report-and-finish'
+  });
+  const start = authHtml.indexOf('<script nonce="');
+  const bodyStart = authHtml.indexOf('>', start) + 1;
+  new Function(authHtml.slice(bodyStart, authHtml.lastIndexOf('</script>')));
+} catch {
+  authScriptOk = false;
+}
 const checks = {
   panelScriptSyntax: panelScriptOk,
+  authPageScriptSyntax: authScriptOk,
   aiBusy: h.includes('body.ai-busy'),  aiStatus: h.includes('id="aistatus"'),
   aiBeforeSummary: h.indexOf('id="aistatus"') >= 0 && h.indexOf('id="aistatus"') < h.indexOf('id="summary"'),
   mcpButton: h.includes('id="mcpbtn"') && h.includes('>MCP</button>'),
@@ -352,9 +368,34 @@ const checks = {
   // 授权按钮必须有即时反应：先读盘上计划，只有没计划时才现算，并且带进度通知
   authorizeNoHeavyReplan: provider.includes('收到一次性授权请求') &&
     provider.includes('createPlanForAuthorization') &&
-    provider.includes('盘上已有，未重算') &&
+    provider.includes('planReused') &&
+    authPage.includes('盘上已有，未重算') &&
     provider.includes('生成升级计划（读取仓库元数据，可能要几十秒）') &&
-    provider.includes('授权流程失败')
+    provider.includes('授权流程失败'),
+  // 授权必须在编辑器标签里逐项说明并给真实样本，不再用 QuickPick 只列族名
+  authorizationPageDetailed: authPage.includes('getAuthorizationHtml') &&
+    authPage.includes('真实命中样本') &&
+    authPage.includes('data-family-card') &&
+    authPage.includes('data-evidence') &&
+    authPage.includes('只能人工') &&
+    authPage.includes('可批量改') &&
+    authPage.includes('先看样本再批量') &&
+    !provider.includes('showQuickPick(\n          families.map') &&
+    !provider.includes('title: \'一次性授权：规则族\'') &&
+    provider.includes('showAuthorizationPage') &&
+    provider.includes('authorizationApply') &&
+    provider.includes('authorizationErrors') &&
+    provider.includes('getAuthorizationHtml({') &&
+    provider.includes('familyIdOfIssue'),
+  authorizationPageSamples: authPage.includes('sample.file') && authPage.includes('sample.line') &&
+    authPage.includes('sample.advice'),
+  // 决策页在没有待提交决策时不再显示 0/0
+  decisionsPageEmptyState: decisionsPage.includes('没有待提交的新决策') &&
+    decisionsPage.includes('footSummary') && decisionsPage.includes('footActions'),
+  // 授权页提交后按选择写入，而不是重新弹窗确认
+  authorizationAppliedFromPage: provider.includes('applyAuthorizationFromPage') &&
+    provider.includes('const dmPackages = payload.includeDm ? dmSkipped : [];') &&
+    provider.includes('payload.terminalPolicy === \'stop-at-gates\'')
 };
 console.log(checks);
 if (Object.values(checks).some((value) => !value)) {
