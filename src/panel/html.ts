@@ -544,6 +544,7 @@ export function getHtml(nonce: string): string {
   .pipeline-gates { display: grid; gap: 7px; }
   .pipeline-gates-head { font-weight: 600; font-size: 11.5px; }
   .pipeline-gates-note { color: var(--vscode-descriptionForeground); font-size: 10.5px; line-height: 1.4; }
+  .pipeline-gates-actions { display: flex; margin-top: 2px; }
   .gate { display: flex; gap: 6px; align-items: flex-start; }
   .gate-n { flex: 0 0 auto; margin-top: 1px; width: 15px; height: 15px; border-radius: 50%; text-align: center;
     line-height: 15px; font-size: 9px; background: var(--vscode-badge-background, rgba(128,128,128,.35));
@@ -2225,15 +2226,12 @@ export function getHtml(nonce: string): string {
         '<div class="pipeline-gates-head">下一步 · ' + openAsks.length + ' 件事等你定' +
         (doneAsks.length ? ' · ' + doneAsks.length + ' 项已定案' : '') + '</div>' +
         (openAsks.length
-          ? '<div class="pipeline-gates-note">这些问题的选项都在编辑器页里：逐条选、一次确认，答案写进 .quality-center/gate-answers.json；保存时可一并复制给 AI。</div>' +
-            (openAsks.some(function (ask) { return (ask.options || []).length > 0 && !ask.open; })
-              ? '<button class="gate-opt gate-open" data-open-gate="1" title="在编辑器新标签页里逐条选、一次确认，答案写到 .quality-center/gate-answers.json">去设置 · 逐条选完确认</button>'
-              : '')
+          ? '<div class="pipeline-gates-note">这里只列「问你什么」；每条的构成、选项和确认都在编辑器页里，选一次就落盘。</div>'
           : '') +
         openAsks.map(function (ask, i) {
           var answer = gateAnswers[ask.id] || {};
-          // 带选项的问题统一去编辑器页作答：侧栏 340px 放不下确认步骤，点一下即写盘又没有回退余地。
-          // 入口在整块顶部只出现一次，每张卡不再各挂一颗一样的「去设置」。
+          // 带选项的问题统一去编辑器页作答：侧栏 340px 放不下构成与确认步骤，点一下即写盘又没有回退余地。
+          // 详细内容（每类条数、为什么人工、具体规则）不在侧栏重复一遍，只留标题。
           var needsPage = (ask.options || []).length > 0 && !ask.open;
           var options = needsPage ? '' : (ask.options || []).map(function (option) {
             var on = answer.optionId === option.id;
@@ -2251,26 +2249,19 @@ export function getHtml(nonce: string): string {
             ? '<input class="gate-note" data-gate-note="' + esc(ask.id) + '" value="' + esc(answer.note || '') +
               '" placeholder="' + esc(ask.notePlaceholder || '备注（可选）') + '" />'
             : '';
-          // 光给总数没法核对：把“这 N 项是什么、为什么算人工、具体哪条规则”摊在他眼前
-          var breakdown = (ask.breakdown || []).filter(function (row) { return row.count > 0; }).map(function (row) {
-            var rules = (row.rules || []).slice(0, 4).map(function (rule) {
-              return '<code class="gate-rule">' + esc(rule.rule) + '</code> ' + rule.count;
-            }).join(' · ');
-            return '<span class="gate-bd">' +
-              '<span class="gate-bd-top"><b>' + esc(row.label) + '</b><span class="gate-bd-n">' + row.count + ' 项</span></span>' +
-              '<span class="gate-bd-why">' + esc(row.why) + '</span>' +
-              (rules ? '<span class="gate-bd-rules">' + rules + '</span>' : '') +
-              '</span>';
-          }).join('');
           return '<div class="gate' + (answer.optionId || answer.note ? ' answered' : '') + '">' +
             '<span class="gate-n">' + (i + 1) + '</span>' +
             '<span class="gate-body"><b>' + esc(ask.title) + '</b>' +
-            '<span class="gate-h">' + esc(ask.hint) + '</span>' +
-            (breakdown ? '<span class="gate-bds">' + breakdown + '</span>' : '') +
+            (needsPage ? '' : '<span class="gate-h">' + esc(ask.hint) + '</span>') +
             (options || opener ? '<span class="gate-opts">' + options + opener + '</span>' : '') +
             note +
             '</span></div>';
         }).join('') +
+        (openAsks.some(function (ask) { return (ask.options || []).length > 0 && !ask.open; })
+          ? '<div class="pipeline-gates-actions">' +
+            '<button class="gate-opt gate-open" data-open-gate="1" title="在编辑器新标签页里逐条选、一次确认，答案写到 .quality-center/gate-answers.json">去设置 · 逐条选完确认</button>' +
+            '</div>'
+          : '') +
         '</div>' + doneBlock + '</div>';
     } else {
       nextBlock = '<div class="pipeline-next">' + esc(nextText) + '</div>';

@@ -404,7 +404,14 @@ function readFinalSummary(
             blocked: Number(raw.completion.blocked ?? 0)
           }
         : undefined,
-      ...(rawCompletionItems ? { completionItems: rawCompletionItems } : {}),
+      ...(rawCompletionItems
+        ? {
+            // 旧报告里 static-residual 这一条正是重复计入可执行族的那份，留着会让「934」的构成加起来还是 3131
+            completionItems: residualDuplicated
+              ? rawCompletionItems.filter((item) => item.id !== 'static-residual')
+              : rawCompletionItems
+          }
+        : {}),
       ...(Array.isArray(raw.manualBreakdown) && raw.manualBreakdown.length
         ? {
             manualBreakdown: (raw.manualBreakdown as Record<string, any>[]).map((item) => ({

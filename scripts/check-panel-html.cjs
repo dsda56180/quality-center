@@ -418,9 +418,13 @@ const checks = {
   issueDetailShowsRisk: h.includes('风险（') && h.includes('issue.risk'),
   issuesRelocalizedOnRead: fs.readFileSync(path.join(__dirname, '..', 'src', 'upgradePlanFile.ts'), 'utf8')
     .includes('localizeIssue(normalizeIssue(item))'),
-  // “3131 项人工判断”这类总数必须能摊开：逐类条数 + 为什么 + 具体规则，且不能把已授权族重复算进人工
-  gateManualBreakdownShown: gates.includes('breakdown?:') && h.includes('gate-bds') &&
-    h.includes('gate-bd-why') && h.includes('gate-rule'),
+  // “3131 项人工判断”这类总数必须能摊开：逐类条数 + 为什么 + 具体规则，且不能把已授权族重复算进人工。
+  // 摊开的位置是编辑器页（去设置），侧栏只留标题，不再把 6 行构成塞进 340px。
+  gateManualBreakdownShown: gates.includes('breakdown?:') &&
+    gatePage.includes('bd-why') && gatePage.includes('bd-rules') &&
+    h.includes('<span class="gate-bds">') === false,
+  // 旧报告的 static-residual（重复计入可执行族的那条）必须从构成里剔除，否则 934 的明细加起来仍是 3131
+  legacyResidualRowDropped: provider.includes("item.id !== 'static-residual'"),
   manualBreakdownNoDoubleCount: fs.readFileSync(path.join(__dirname, '..', 'src', 'finalize.ts'), 'utf8')
     .includes('reportOnlyTotal - familyCoveredTotal - backlogCount') &&
     fs.readFileSync(path.join(__dirname, '..', 'src', 'finalize.ts'), 'utf8').includes('manualBreakdown,'),
@@ -462,7 +466,7 @@ const checks = {
     h.includes('data-copy-gate') && h.includes('gate-opt'),
   // 「发布策略」这类带选项的问题必须和授权/决策一样走编辑器页：侧栏只留入口，选完在页里一次确认
   gateAnswersInEditorTab: h.includes('data-open-gate="1"') && h.includes('去设置') &&
-    h.includes('点选项即作答') === false &&
+    h.includes('点选项即作答') === false && h.includes('pipeline-gates-actions') &&
     gatePage.includes('gatePageSave') && gatePage.includes('保存这些选择') &&
     gatePage.includes('保存并复制给 AI') && gatePage.includes('data-ask-card') &&
     provider.includes('showGatePage') && provider.includes('renderGatePage') &&
