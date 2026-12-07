@@ -22,6 +22,23 @@ export interface AuthorizationFamily {
   rules: string[];
   reason: string;
   samples: AuthorizationSample[];
+  /** 这一族摊开到项目里有多广：命中多少、落在多少文件、集中在哪几个文件、大概改多少行 */
+  scope?: AuthorizationScope;
+  /** 全部命中（截断到上限），用于「查看全部命中」按需展开 */
+  all?: AuthorizationSample[];
+  allTotal?: number;
+}
+
+export interface AuthorizationScope {
+  hits: number;
+  files: number;
+  dirs: number;
+  perFile: number;
+  topFiles: Array<{ file: string; count: number }>;
+  /** 命中最多的 3 个文件占全部命中的比例（0-1） */
+  top3Share: number;
+  /** 估计要改的行数区间；没有可靠口径时为 undefined（不编数字） */
+  lines?: [number, number];
 }
 
 export interface AuthorizationPageInput {
@@ -99,18 +116,80 @@ function shortPath(file?: string): string {
   return `…/${parts.slice(-2).join('/')}`;
 }
 
+/** 命中位置做成可点链接：点一下直接在编辑器打开并定位到那一行 */
+function locLink(sample: AuthorizationSample, lineFallback = 1): string {
+  if (!sample.file) {
+    return '<span class="hint">未定位到文件</span>';
+  }
+  const line = sample.line || lineFallback;
+  const label = `${shortPath(sample.file)}${sample.line ? ':' + sample.line : ''}`;
+  return `<a class="loc" href="#" data-open-loc="${esc(sample.file)}" data-line="${esc(line)}" title="点击在编辑器打开 ${esc(
+    sample.file
+  )}:${esc(line)}">${esc(label)}</a>`;
+}
+
+/** 这一族摊开到项目里有多广、大概要改多少行 */
+function scopeBlock(family: AuthorizationFamily): string {
+  const scope = family.scope;
+  if (!scope || !scope.hits) {
+    return '';
+  }
+  const max = scope.topFiles.reduce((top, item) => Math.max(top, item.count), 1);
+  const bars = scope.topFiles
+    .map(
+      (item) => `<div class="bar-row">
+        <a class="loc" href="#" data-open-loc="${esc(item.file)}" data-line="1" title="点击打开 ${esc(item.file)}">${esc(
+        shortPath(item.file)
+      )}</a>
+        <span class="bar"><i style="width:${Math.max(2, Math.round((item.count / max) * 100))}%"></i></span>
+        <span class="bar-n">${item.count}</span>
+      </div>`
+    )
+    .join('');
+  const spread = `共 <b>${scope.hits}</b> 处，落在 <b>${scope.files}</b> 个文件、<b>${scope.dirs}</b> 个目录，平均每文件 ${
+    scope.perFile
+  } 处；最集中的 3 个文件占 ${Math.round(scope.top3Share * 100)}%`;
+  const manualOnly = family.action === 'manual' || family.action === 'informational' || family.action === 'backlog';
+  const size = scope.lines
+    ? `按每处 ${
+        family.action === 'batch-auto' ? '1-2' : '1-3'
+      } 行估，合计约 <b>${scope.lines[0]}-${scope.lines[1]}</b> 行改动`
+    : manualOnly
+    ? '这一族 AI 不会动，改动量取决于你最后怎么判断，插件不编数字'
+    : '改动量随样本确认结果变化，插件不编数字';
+  const extra =
+    family.action === 'batch-auto'
+      ? '（机械改法：加防御性拷贝/统一转义/统一格式，不改业务分支）'
+      : family.action === 'batch-confirm'
+      ? '（改法会影响业务语义，逐条要先看样本 diff）'
+      : '';
+  return `<div class="scope">
+    <div class="scope-row"><span class="scope-k">范围</span><span>${spread}</span></div>
+    <div class="scope-row"><span class="scope-k">改动量</span><span>${size}${extra}</span></div>
+    ${bars ? `<div class="scope-bars">${bars}</div>` : ''}
+  </div>`;
+}
+
+function hitRows(samples: AuthorizationSample[]): string {
+  return samples
+    .map((sample) => {
+      const msg = String(sample.message || sample.zhSummary || '').slice(0, 140);
+      return `<div class="hit-row">${locLink(sample)}${sample.rule ? `<span class="hit-rule">${esc(sample.rule)}</span>` : ''}<span class="hit-msg">${esc(
+        msg
+      )}</span></div>`;
+    })
+    .join('');
+}
+
 function sampleRows(samples: AuthorizationSample[]): string {
   if (!samples.length) {
     return '<div class="hint">这一类没有可展示的样本（已全部修复或未命中文件行）。</div>';
   }
   return `<div class="samples">${samples
     .map((sample) => {
-      const where = sample.file
-        ? `<code title="${esc(sample.file)}">${esc(shortPath(sample.file))}${sample.line ? ':' + esc(sample.line) : ''}</code>`
-        : '<span class="hint">未定位到文件</span>';
       const extra = [sample.zhSummary, sample.advice].filter((item) => item && String(item).trim());
       return `<div class="sample">
-        <div class="sample-head">${where}${sample.rule ? `<span class="rule">${esc(sample.rule)}</span>` : ''}</div>
+        <div class="sample-head">${locLink(sample)}${sample.rule ? `<span class="rule">${esc(sample.rule)}</span>` : ''}</div>
         <div class="sample-msg">${esc(sample.message)}</div>
         ${extra.length ? `<div class="sample-extra">${extra.map((item) => esc(item)).join(' · ')}</div>` : ''}
       </div>`;
@@ -134,8 +213,19 @@ function familyCard(family: AuthorizationFamily): string {
       <span>族 ID <code>${esc(family.id)}</code></span>
       ${family.rules.length ? `<span>规则 ${family.rules.map((rule) => `<code>${esc(rule)}</code>`).join(' ')}</span>` : ''}
     </div>
-    <div class="samples-title">真实命中样本（最多 3 条）</div>
+    ${scopeBlock(family)}
+    <div class="samples-title">真实命中样本（最多 3 条，点路径直接跳转到那一行）</div>
     ${sampleRows(family.samples)}
+    ${
+      family.all && family.all.length
+        ? `<button class="ghost" data-toggle="${esc(family.id)}">查看全部 ${family.allTotal ?? family.all.length} 处${
+            (family.allTotal ?? family.all.length) > family.all.length
+              ? `（列出前 ${family.all.length} 条，其余同样规则）`
+              : '（逐条列出，点路径可跳转）'
+          }</button>
+        <div class="all-hits" data-hits="${esc(family.id)}">${hitRows(family.all)}</div>`
+        : ''
+    }
     <label class="choice${manualOnly ? ' off' : ''}">
       <input type="checkbox" data-family="${esc(family.id)}"${checked}${disabled}>
       ${manualOnly ? '这一族只能人工处理（不会授权给 AI 批量改）' : '同意这一族按上面的方式批量处理'}
@@ -232,6 +322,34 @@ export function getAuthorizationHtml(input: AuthorizationPageInput): string {
     background: var(--vscode-textCodeBlock-background, rgba(128,128,128,.15)); padding: 0 3px; border-radius: 2px;
     overflow-wrap: anywhere; word-break: break-all; }
   .samples-title { margin-top: 10px; font-size: 11px; color: var(--vscode-descriptionForeground); }
+  /* 命中位置是可点链接：看起来像代码，点一下跳到编辑器那一行 */
+  .loc { font-family: var(--vscode-editor-font-family, monospace); font-size: 11px;
+    color: var(--vscode-textLink-foreground, #3794ff); text-decoration: none;
+    background: var(--vscode-textCodeBlock-background, rgba(128,128,128,.15)); padding: 0 3px; border-radius: 2px;
+    overflow-wrap: anywhere; word-break: break-all; }
+  .loc:hover { text-decoration: underline; }
+  .scope { margin-top: 8px; padding: 8px 10px; border-radius: 3px; font-size: 12px;
+    background: var(--vscode-textCodeBlock-background, rgba(128,128,128,.1)); }
+  .scope-row { display: flex; gap: 8px; align-items: baseline; }
+  .scope-row + .scope-row { margin-top: 4px; }
+  .scope-k { flex: 0 0 auto; font-size: 11px; color: var(--vscode-descriptionForeground); }
+  .scope-bars { margin-top: 8px; display: grid; gap: 3px; }
+  .bar-row { display: flex; gap: 8px; align-items: center; min-width: 0; }
+  .bar-row .loc { flex: 0 0 auto; max-width: 46%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bar { flex: 1 1 auto; min-width: 30px; height: 6px; border-radius: 3px;
+    background: var(--vscode-panel-border, rgba(128,128,128,.35)); overflow: hidden; }
+  .bar i { display: block; height: 100%; background: var(--vscode-charts-blue, #3794ff); }
+  .bar-n { flex: 0 0 auto; font-size: 11px; color: var(--vscode-descriptionForeground); min-width: 30px; text-align: right; }
+  .ghost { margin-top: 8px; font-size: 11px; padding: 3px 8px; background: transparent; min-width: 0;
+    color: var(--vscode-textLink-foreground, #3794ff); border: 1px solid var(--vscode-panel-border, rgba(128,128,128,.45)); }
+  .ghost:hover { background: var(--vscode-list-hoverBackground, rgba(90,93,94,.35)); }
+  .all-hits { display: none; margin-top: 6px; max-height: 340px; overflow: auto;
+    border: 1px solid var(--vscode-panel-border); border-radius: 3px; padding: 4px 6px; }
+  .all-hits.open { display: grid; gap: 2px; }
+  .hit-row { display: flex; gap: 8px; align-items: baseline; font-size: 11px; min-width: 0; white-space: nowrap; }
+  .hit-row .loc { flex: 0 0 auto; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hit-rule { flex: 0 0 auto; color: var(--vscode-descriptionForeground); }
+  .hit-msg { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .samples { margin-top: 4px; display: grid; gap: 6px; min-width: 0; }
   .sample { border-left: 2px solid var(--vscode-panel-border); padding: 4px 0 4px 9px; font-size: 12px; }
   .sample-head { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; min-width: 0; }
@@ -254,7 +372,7 @@ export function getAuthorizationHtml(input: AuthorizationPageInput): string {
   .policy small { color: var(--vscode-descriptionForeground); font-size: 11px; display: block; }
   /* 底部按钮不许被说明文字挤变形：按钮固定宽度、说明自己换行到下一行 */
   .foot { position: sticky; bottom: 0; margin-top: 18px; padding: 12px 0; display: flex; gap: 10px;
-    align-items: center; flex-wrap: wrap; background: var(--vscode-editor-background);
+    align-items: center; flex-wrap: wrap; background: var(--vscode-editor-background, #1f1f1f);
     border-top: 1px solid var(--vscode-panel-border); }
   button { font-size: 12px; padding: 5px 12px; border: none; border-radius: 2px; cursor: pointer;
     background: var(--vscode-button-background); color: var(--vscode-button-foreground);
@@ -368,6 +486,32 @@ export function getAuthorizationHtml(input: AuthorizationPageInput): string {
       terminalPolicy,
       includeDm: !!dm && dm.checked
     });
+  });
+
+  // 路径可点：发消息让扩展在编辑器打开并定位；「查看全部」只在本页展开，不新开页
+  document.addEventListener('click', (event) => {
+    const target = event.target && event.target.closest ? event.target.closest('[data-open-loc], [data-toggle]') : null;
+    if (!target) return;
+    const file = target.getAttribute('data-open-loc');
+    if (file) {
+      event.preventDefault();
+      vscode.postMessage({
+        type: 'openAuthorizationLocation',
+        file,
+        line: Number(target.getAttribute('data-line')) || 1
+      });
+      return;
+    }
+    const key = target.getAttribute('data-toggle');
+    if (key) {
+      event.preventDefault();
+      const box = document.querySelector('[data-hits="' + key + '"]');
+      if (box) {
+        if (!target.getAttribute('data-label')) target.setAttribute('data-label', target.textContent);
+        const open = box.classList.toggle('open');
+        target.textContent = open ? '收起命中清单' : target.getAttribute('data-label');
+      }
+    }
   });
 
   window.addEventListener('message', (event) => {

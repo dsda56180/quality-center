@@ -64,6 +64,7 @@ import {
 import { getHtml, Snapshot, SnapshotIssue } from './html';
 import { getDecisionsHtml } from './decisionsPage';
 import { getAuthorizationHtml, type AuthorizationFamily } from './authorizationPage';
+import { buildAuthorizationFamilyCards } from './authorizationFamilies';
 import { buildGateAsks, buildGatePrompt, pruneAnswers, readGateAnswers, writeGateAnswer, type GateAsk } from '../gates';
 import { readReleaseGateHistory } from '../releaseGateHistory';
 import { explainReleaseChecks } from '../releaseGateReport';
@@ -3577,38 +3578,8 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       stalePlan = false;
     }
 
-    const families = buildRuleFamilies(issues, readRuleFamilyDecisions(root)).filter(
-      (family) => family.action !== 'informational' && family.count > 0
-    );
-    // 每个族抓 3 条真实命中当样本：用户要看到的是“具体改哪个文件哪一行”，不是族名
-    const samplesByFamily = new Map<string, Issue[]>();
-    for (const issue of issues) {
-      const familyId = familyIdOfIssue(issue);
-      if (!familyId) {
-        continue;
-      }
-      const bucket = samplesByFamily.get(familyId) ?? [];
-      if (bucket.length < 3) {
-        bucket.push(issue);
-        samplesByFamily.set(familyId, bucket);
-      }
-    }
-    const familyCards: AuthorizationFamily[] = families.map((family) => ({
-      id: family.id,
-      label: family.label,
-      action: family.action,
-      count: family.count,
-      rules: family.rules,
-      reason: family.reason,
-      samples: (samplesByFamily.get(family.id) ?? []).map((issue) => ({
-        file: issue.file,
-        line: issue.line,
-        rule: issue.rule,
-        message: issue.message || issue.zhSummary,
-        zhSummary: issue.zhSummary,
-        advice: issue.advice
-      }))
-    }));
+    // 授权页的族卡（含每族范围/改动量与全部命中）统一由 authorizationFamilies 构建，预览脚本用同一份逻辑
+    const familyCards: AuthorizationFamily[] = buildAuthorizationFamilyCards(issues, readRuleFamilyDecisions(root));
 
     const existing = loadAuthorization(root);
     const active = existing.exists && isAuthorizationActive(existing);
@@ -3680,10 +3651,15 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
     evidence?: Record<string, string>;
     terminalPolicy?: string;
     includeDm?: boolean;
+    file?: string;
+    line?: number;
   }): Promise<void> {
     switch (message.type) {
       case 'closeAuthorization':
         this.authorizationPanel?.dispose();
+        break;
+      case 'openAuthorizationLocation':
+        await this.openAuthorizationLocation(String(message.file ?? ''), Number(message.line) || 1);
         break;
       case 'authorizationApply':
         await this.applyAuthorizationFromPage({
@@ -3695,6 +3671,31 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
         break;
       default:
         break;
+    }
+  }
+
+  /** 授权页里点命中路径：在编辑器打开该文件并跳到那一行（绝对路径直接用，相对路径按项目根解析） */
+  private async openAuthorizationLocation(file: string, line: number): Promise<void> {
+    const root = this.runner.root();
+    if (!file) {
+      return;
+    }
+    const candidate = path.isAbsolute(file) ? file : path.join(root ?? '', file.replace(/^[\\/]+/, ''));
+    try {
+      const uri = vscode.Uri.file(path.normalize(candidate));
+      const document = await vscode.workspace.openTextDocument(uri);
+      const position = new vscode.Position(Math.max(0, Math.min(line - 1, Math.max(0, document.lineCount - 1))), 0);
+      const range = new vscode.Range(position, position);
+      const editor = await vscode.window.showTextDocument(document, {
+        preview: false,
+        viewColumn: vscode.ViewColumn.Beside,
+        selection: range
+      });
+      editor.revealRange(range, vscode.TextEditorRevealType.InCenter);
+    } catch (error) {
+      void vscode.window.showWarningMessage(
+        `打不开命中位置：${candidate}（${error instanceof Error ? error.message : String(error)}）`
+      );
     }
   }
 

@@ -391,6 +391,18 @@ const checks = {
     provider.includes('familyIdOfIssue'),
   authorizationPageSamples: authPage.includes('sample.file') && authPage.includes('sample.line') &&
     authPage.includes('sample.advice'),
+  // 授权页必须能点开命中行、看到这一族摊开到哪（文件数/集中度/改动量），而不是只给一个数字
+  authorizationPageLocClickable: authPage.includes('data-open-loc') &&
+    authPage.includes('openAuthorizationLocation') &&
+    provider.includes("case 'openAuthorizationLocation'") &&
+    provider.includes('openAuthorizationLocation(') &&
+    provider.includes('showTextDocument'),
+  authorizationPageScopeVisible: authPage.includes('scopeBlock') &&
+    authPage.includes('个文件') && authPage.includes('个目录') &&
+    authPage.includes('最集中的 3 个文件占') && authPage.includes('行改动') &&
+    authPage.includes('查看全部') && authPage.includes('data-hits'),
+  authorizationPageScopeBuilt: fs.readFileSync(path.join(__dirname, '..', 'src', 'panel', 'authorizationFamilies.ts'), 'utf8')
+    .includes('top3Share'),
   // 长路径与长类名必须能断行，底部按钮不能被说明文字挤变形
   authorizationPageNoOverflow: authPage.includes('overflow-wrap: anywhere') &&
     authPage.includes('word-break: break-all') &&
