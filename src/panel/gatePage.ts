@@ -6,6 +6,8 @@
  * 授权页和决策页都是「点入口 → 编辑器新标签里看清楚 → 确认」，这里保持同一条路：
  * 侧栏只留构成和入口，选项与确认都在本页。
  */
+import { ruleDisplayName } from '../zh';
+
 export interface GatePageOption {
   id: string;
   label: string;
@@ -53,8 +55,9 @@ function breakdownHtml(ask: GatePageAsk): string {
     .map((row) => {
       const rules = (row.rules || [])
         .slice(0, 6)
-        .map((rule) => `<code>${esc(rule.rule)}</code> ${esc(rule.count)}`)
-        .join(' · ');
+        // 用户看的是“哪类问题”，规则代码只留作佐证（悬停可见）
+        .map((rule) => `<span class="bd-rule" title="${esc(rule.rule)}">${esc(ruleDisplayName(rule.rule))}<b>${esc(rule.count)}</b></span>`)
+        .join('');
       return `<div class="bd">
         <div class="bd-top"><b>${esc(row.label)}</b><span class="bd-n">${esc(row.count)} 项</span></div>
         <div class="bd-why">${esc(row.why)}</div>
@@ -134,8 +137,9 @@ export function getGatePageHtml(input: GatePageInput): string {
   .bd-top b { font-weight: 600; }
   .bd-n { margin-left: auto; font-size: 11px; color: var(--vscode-descriptionForeground); }
   .bd-why { font-size: 12px; color: var(--vscode-descriptionForeground); margin-top: 2px; }
-  .bd-rules { margin-top: 3px; font-size: 11px; color: var(--vscode-descriptionForeground); }
-  .bd-rules code { font-family: var(--vscode-editor-font-family, monospace); font-size: 11px; }
+  .bd-rules { margin-top: 4px; font-size: 11px; color: var(--vscode-descriptionForeground); display: flex; flex-wrap: wrap; gap: 4px 10px; }
+  .bd-rule { white-space: nowrap; }
+  .bd-rule b { margin-left: 4px; font-weight: 600; font-variant-numeric: tabular-nums; }
   .opts { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
   .opt { display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; border-radius: 4px; cursor: pointer;
     border: 1px solid var(--vscode-panel-border, rgba(128,128,128,.35)); }
@@ -149,8 +153,8 @@ export function getGatePageHtml(input: GatePageInput): string {
     color: var(--vscode-input-foreground, inherit); background: var(--vscode-input-background, transparent);
     border: 1px solid var(--vscode-input-border, rgba(128,128,128,.45)); border-radius: 3px; }
   .saved { margin-top: 6px; font-size: 11px; color: var(--vscode-testing-iconPassed, #3fa53f); }
-  .foot { position: sticky; bottom: 0; margin-top: 18px; padding: 12px 0; display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
-    border-top: 1px solid var(--vscode-panel-border, rgba(128,128,128,.35)); background: var(--vscode-editor-background); }
+  .foot { margin-top: 18px; padding: 12px 0 4px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+    border-top: 1px solid var(--vscode-panel-border, rgba(128,128,128,.35)); }
   .foot button { flex: 0 0 auto; padding: 6px 16px; border-radius: 3px; font-size: 13px; cursor: pointer; border: 1px solid transparent; white-space: nowrap; }
   .foot .primary { background: var(--vscode-button-background, #0e639c); color: var(--vscode-button-foreground, #fff); }
   .foot .primary:hover { background: var(--vscode-button-hoverBackground, #1177bb); }

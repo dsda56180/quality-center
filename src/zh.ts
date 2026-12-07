@@ -708,6 +708,36 @@ const SPOTBUGS_CATEGORY_RISK: Record<string, string> = {
   I18N: '在非英文环境或不同默认编码的机器上结果不同。'
 };
 
+/** 规则代码 → 中文说法：面板上给用户看名字，代码只做佐证 */
+const RULE_LABEL: Record<string, string> = {
+  SEC_PLAINTEXT_PASSWORD_PROPERTY: '配置里存明文口令',
+  SEC_DATASOURCE_DISABLED_SSL: '数据库连接未启用 SSL',
+  SEC_ACTUATOR_EXPOSE_ALL: 'Actuator 端点全部暴露',
+  SEC_MANAGEMENT_PORT_SHARED: '管理端点与业务端口混用',
+  SEC_HEALTH_SHOW_DETAILS: '健康检查暴露内部详情',
+  SEC_DRUID_STATVIEW_DEFAULT_PASSWORD: 'Druid 监控用默认口令',
+  SEC_MYBATIS_DOLLAR_SUBSTITUTION: 'MyBatis 用 ${} 拼接',
+  SEC_DRUID_STATVIEW_ALLOW_EMPTY: 'Druid 监控允许空账号访问',
+  SEC_DRUID_STATVIEW_RESET_ENABLED: 'Druid 监控允许重置数据源',
+  SEC_SQL_LOG_DEBUG: 'DEBUG 日志打印 SQL 与参数',
+  AST_UPLOAD_WITHOUT_VALIDATION: '文件上传未做校验',
+  AST_SSRF_EXTERNAL_URL: '外部 URL 请求未限制（SSRF）',
+  AST_UPLOAD_EXTENSION_UNCHECKED: '上传未限制扩展名',
+  AST_SQL_STRING_CONCAT: 'SQL 字符串拼接',
+  AST_ARBITRARY_FILE_READ: '路径可控导致任意文件读取',
+  AST_PERMIT_ALL_SENSITIVE_PATH: '敏感路径 permitAll',
+  AST_XSS_RESPONSE_WRITE: '响应直接写未转义内容',
+  AST_UNSAFE_DESERIALIZATION: '不安全反序列化',
+  AST_LOG_SENSITIVE_FIELD: '日志打印敏感字段'
+};
+
+export function ruleDisplayName(rule?: string): string {
+  const key = String(rule ?? '');
+  const hit = SPOTBUGS_ZH[key];
+  if (hit && hit.name) return hit.name;
+  return RULE_LABEL[key] ?? key;
+}
+
 /** 为 SpotBugs 问题补充中文字段 */
 export function localizeSpotbugs(issue: Issue): Issue {
   const text = SPOTBUGS_ZH[issue.rule];

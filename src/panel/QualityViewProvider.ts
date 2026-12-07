@@ -28,7 +28,8 @@ import { defaultPolicyDocument, loadPolicy } from '../upgradePolicy';
 import { dependencyManagementGranted, isAuthorizationActive, isWeakCompatEvidence, loadAuthorization } from '../authorization';
 import { applyAuthorization, previewAuthorization } from '../authorize';
 import { writeCompatEvidence } from '../compatibility';
-import { buildRuleFamilies, familyIdOfIssue } from '../ruleFamilies';
+import { buildRuleFamilies, familyIdOfIssue, RULE_FAMILY_TABLE } from '../ruleFamilies';
+import { ruleDisplayName } from '../zh';
 import { readRuleFamilyDecisions } from '../ruleFamilyState';
 import { buildAgentPrompt, type AgentScope } from '../agentPrompt';
 import { McpStatus, mcpSession, probeMcp } from '../mcpStatus';
@@ -876,28 +877,38 @@ function manualBreakdownFromIssues(
         .map(([rule, count]) => ({ rule, count }))
         .sort((left, right) => right.count - left.count)
         .slice(0, 12);
+    /**
+     * 老报告里的 reason 是机器话（“规则族 xxx 已转人工/被拒绝，不再自动批量处理”），
+     * 既不说是哪类问题，也不说为什么不能自动改。这里按规则族表重新写一遍人话。
+     */
     value = items
       .filter((item) => Number(item.count ?? 0) > 0)
       .map((item) => {
-        const familyId = item.kind === 'rule-family' ? String(item.id ?? '') : '';
-        const rules =
-          item.kind === 'rule-family'
-            ? top(familyId === 'backlog' ? 'backlog' : familyId)
-            : undefined;
+        const familyId = String(item.id ?? '');
+        const family = RULE_FAMILY_TABLE.find((candidate) => candidate.id === familyId);
+        const isBacklog = item.kind === 'rule-family' && familyId === 'backlog';
+        const rules = item.kind === 'rule-family' ? top(isBacklog ? 'backlog' : familyId) : undefined;
+        const label = isBacklog
+          ? '还没归类的 SpotBugs 规则'
+          : family
+            ? family.label
+            : item.kind === 'secrets'
+              ? '密钥历史清理'
+              : item.kind === 'manual'
+                ? '没进规则表的项'
+                : String(item.id ?? '人工项');
+        const why = isBacklog
+          ? '这些规则不在批量修复清单里（79 条，命中最多的几条列在下面），插件没有对应改法，只能人工逐条判断。'
+          : family
+            ? family.reason
+            : String(item.reason ?? '');
         return {
-          label:
-            item.kind === 'rule-family'
-              ? familyId === 'backlog'
-                ? '规则表之外的规则（还没归类）'
-                : `规则族 ${familyId}`
-              : item.kind === 'secrets'
-                ? '密钥历史清理'
-                : item.kind === 'manual'
-                  ? '未归类的报告项'
-                  : String(item.id ?? '人工项'),
+          label,
           count: Number(item.count ?? 0),
-          why: String(item.reason ?? ''),
-          ...(rules && rules.length ? { rules } : {})
+          why,
+          ...(rules && rules.length
+            ? { rules: rules.map((rule) => ({ rule: ruleDisplayName(rule.rule), count: rule.count })) }
+            : {})
         };
       });
   } catch {

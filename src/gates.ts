@@ -147,9 +147,9 @@ export function buildGateAsks(input: {
       allowNote: true,
       notePlaceholder: '变量名，例如 QC_DB_PASSWORD（不要贴原值）',
       options: [
-        { id: 'env', label: '环境变量引用', detail: '改成 ${ENV_NAME} 占位，部署侧注入；备注里写变量名' },
-        { id: 'config-center', label: '配置中心 key', detail: '改成配置中心 key，由配置中心下发；备注里写 key 前缀' },
-        { id: 'defer', label: '只报告，不改引用', detail: '不改引用，未轮换项写进终态报告与 carryover' }
+        { id: 'env', label: '改成读环境变量', detail: '代码里用环境变量占位（部署时注入），备注写变量名' },
+        { id: 'config-center', label: '改成读配置中心', detail: '代码里用配置中心的 key，部署时下发；备注写 key 前缀' },
+        { id: 'defer', label: '只报告，不改引用', detail: '代码先不动，未轮换的项写进终态报告和遗留清单' }
       ]
     });
   }
@@ -163,7 +163,7 @@ export function buildGateAsks(input: {
       allowNote: true,
       notePlaceholder: '先修哪个测试类，例如 InvalidTestClass',
       options: [
-        { id: 'ci', label: '归为 CI/profile 环境依赖', detail: '本地 package 不含测试，测试在 CI 跑；报告里登记为该门禁口径' },
+        { id: 'ci', label: '归为 CI/环境差异', detail: '本地 package 不含测试，测试其实在 CI 跑；报告里注明这个口径' },
         { id: 'fix', label: '逐个定位真实缺陷', detail: '按失败用例逐个修到 package 通过；备注写优先修的类名' },
         { id: 'defer', label: '不修，只记录', detail: '构建失败写进报告，不允许出“可上线”结论' }
       ]
@@ -200,17 +200,17 @@ export function buildGateAsks(input: {
       .join('、');
     asks.push({
       id: 'threshold',
-      title: `发布策略：${manualCount} 项没法自动改，允许上限 ${limit}`,
+      title: `发布策略：有 ${manualCount} 项要人工判断，允许遗留 ${limit} 项`,
       hint:
-        (breakdown.length > 1 && lead ? `${manualCount} 项不是一类东西：${lead}${breakdown.length > 3 ? ' 等' : ''}。下面逐类列了为什么。` : '') +
-        `「允许上限」是发布策略给的人力预算（release-policy.json 的 maxManualItems），现在是 ${limit}；超了就只能给 conditional。` +
+        (breakdown.length > 1 && lead ? `这 ${manualCount} 项分几类，下面逐类写了是什么、为什么不能自动改：${lead}${breakdown.length > 3 ? ' 等' : ''}。` : '') +
+        `「允许遗留」= 发布时最多能带多少项已知问题，现在设的是 ${limit} 项；超过，这次结论只能写「有条件通过」。` +
         (manual?.note ? `${manual.note}` : ''),
       allowNote: true,
-      notePlaceholder: '放宽理由 / 排除口径，例如 只处理 P0、P1',
+      notePlaceholder: '理由 / 排除口径，例如 只处理 P0、P1，其余登记遗留',
       ...(breakdown.length ? { breakdown } : {}),
       options: [
-        { id: 'relax', label: '放宽上限（上线前人工过一遍）', detail: '改 release-policy.json 的人工项上限并写明理由；这些项仍要在上线前人工确认并留记录' },
-        { id: 'exclude', label: '明确排除在本次范围外', detail: '登记为范围外条件，不声称已修；发布结论保持 conditional，报告里写清排除口径' }
+        { id: 'relax', label: '允许带着这些已知问题发布', detail: '把上限改到能覆盖这些项，并在备注写理由；发布前仍要人工过一遍并留记录' },
+        { id: 'exclude', label: '把这些项排除在本次范围外', detail: '登记为范围外条件，不声称已修；发布会标成「有条件通过」，报告里写清排除口径' }
       ]
     });
   }

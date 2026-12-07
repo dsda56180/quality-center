@@ -425,6 +425,12 @@ const checks = {
     h.includes('<span class="gate-bds">') === false,
   // 旧报告的 static-residual（重复计入可执行族的那条）必须从构成里剔除，否则 934 的明细加起来仍是 3131
   legacyResidualRowDropped: provider.includes("item.id !== 'static-residual'"),
+  // 构成必须说人话：类别用规则族中文名、为什么用规则族里的原因、规则显示中文名而不是只有代码
+  breakdownSpeaksHuman: provider.includes('RULE_FAMILY_TABLE.find') &&
+    gatePage.includes('ruleDisplayName(rule.rule)') &&
+    zh.includes("'文件上传未做校验'") && zh.includes('export function ruleDisplayName'),
+  gateTitlePlain: gates.includes('允许遗留') && gates.includes('有条件通过') &&
+    gates.includes('允许带着这些已知问题发布'),
   manualBreakdownNoDoubleCount: fs.readFileSync(path.join(__dirname, '..', 'src', 'finalize.ts'), 'utf8')
     .includes('reportOnlyTotal - familyCoveredTotal - backlogCount') &&
     fs.readFileSync(path.join(__dirname, '..', 'src', 'finalize.ts'), 'utf8').includes('manualBreakdown,'),

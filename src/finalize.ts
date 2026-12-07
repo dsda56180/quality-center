@@ -1044,7 +1044,7 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
       reason: '计划里的间接依赖不在本轮授权快照内；等新授权后重新生成计划，不得沿用旧授权写穿'
     });
   }
-  for (const { family, status, grant } of familyBuckets) {
+  for (const { family, status } of familyBuckets) {
     completionItems.push({
       kind: 'rule-family',
       id: family.id,
@@ -1052,10 +1052,10 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
       status,
       reason:
         status === 'manual'
-          ? `规则族 ${family.label} 已转人工/被拒绝，不再自动批量处理`
+          ? `已转人工：${family.reason}`
           : status === 'awaiting-authorization'
-            ? `规则族 ${family.label} 未在授权清单里；由人决定接受/拒绝/人工，AI 不得自批`
-            : `规则族 ${family.label} 已由授权登记为 ${grant ?? family.decision?.status ?? 'accepted'}，可按族批量处理`
+            ? `还没授权，AI 不能自己决定：${family.reason}`
+            : `已授权按族批量处理`
     });
   }
   if (backlogCount > 0) {
@@ -1064,7 +1064,7 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
       id: 'backlog',
       count: backlogCount,
       status: 'manual',
-      reason: 'Top10 之外的规则未归类，先登记人工，不做推断'
+      reason: '这些规则不在批量修复清单里，插件没有对应改法，只能人工逐条判断'
     });
   }
   if (consolidationCount > 0) {
@@ -1171,7 +1171,7 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
       const labelOf = (): string => {
         if (item.kind === 'rule-family') {
           if (item.id === 'backlog') {
-            return '规则表之外的规则（还没归类）';
+            return '还没归类的 SpotBugs 规则';
           }
           const family = ruleFamilies.find((candidate) => candidate.id === item.id);
           return family ? family.label : item.id;
@@ -1185,7 +1185,7 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
         if (item.kind === 'unavailable-fix') {
           return '漏洞修复版本不可用';
         }
-        return item.kind === 'manual' ? '未归类的报告项' : item.id;
+        return item.kind === 'manual' ? '没进规则表的项' : item.id;
       };
       const rules =
         item.kind === 'rule-family'
