@@ -389,6 +389,11 @@ const checks = {
     provider.includes('familyIdOfIssue'),
   authorizationPageSamples: authPage.includes('sample.file') && authPage.includes('sample.line') &&
     authPage.includes('sample.advice'),
+  // 长路径与长类名必须能断行，底部按钮不能被说明文字挤变形
+  authorizationPageNoOverflow: authPage.includes('overflow-wrap: anywhere') &&
+    authPage.includes('word-break: break-all') &&
+    authPage.includes('white-space: nowrap; flex: 0 0 auto; min-width: 64px;') &&
+    authPage.includes('overflow: hidden') && authPage.includes('shortPath'),
   // 决策页在没有待提交决策时不再显示 0/0
   decisionsPageEmptyState: decisionsPage.includes('没有待提交的新决策') &&
     decisionsPage.includes('footSummary') && decisionsPage.includes('footActions'),

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.32.52
+
+- 授权页排版修正：长路径/长类名会把卡片顶出边框，现在所有块都 `overflow-wrap: anywhere`、卡片 `overflow: hidden`，`code` 用 `word-break: break-all`
+- 样本路径改成「末两段 + 行号」（`…/bo/FileServiceImpl.java:945`），完整路径放 `title`，不再一条样本占三行
+- 底部按钮不再被说明文字挤成两行字：按钮 `white-space: nowrap` + 固定 `min-width`，说明文字自己换行；说明也从整串文件名缩成「写入 5 个文件（authorization.json 等，都在 .quality-center/ 下）」，完整清单在 `title`
+- 决策页同样加了断行与 `overflow-x: hidden`，避免风险卡证据里的长类名撑破卡片
+- 用 760px 宽视口实测（内置浏览器渲染真实数据）：`document` 横向溢出 0，卡片溢出 0，`生成授权` 72×27、`取消` 64×27，均为单行
+
 ## 0.32.51
 
 - 授权改成独立标签页（`src/panel/authorizationPage.ts`），不再用 QuickPick 只丢一串族名和 `batch-confirm` 内部术语：

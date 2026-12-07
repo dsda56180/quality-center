@@ -215,15 +215,19 @@ export function getDecisionsHtml(input: DecisionsPageInput): string {
 <title>质量中心 · 待决策</title>
 <style>
   body { font-family: var(--vscode-font-family); color: var(--vscode-foreground); background: var(--vscode-editor-background);
-    margin: 0; padding: 20px 28px 40px; font-size: 13px; line-height: 1.6; }
-  .wrap { max-width: 1060px; margin: 0 auto; }
+    margin: 0; padding: 20px 28px 40px; font-size: 13px; line-height: 1.6; overflow-x: hidden; }
+  .wrap { max-width: 1060px; margin: 0 auto; min-width: 0; }
+  /* 证据里常带长路径/长类名：必须能断行，否则会把卡片顶出边框 */
+  .block, .risk, .plan-warn, p, li, .card-why { overflow-wrap: anywhere; word-break: break-word; min-width: 0; }
+  code { overflow-wrap: anywhere; word-break: break-all; }
   h1 { font-size: 18px; font-weight: 600; margin: 0 0 4px; }
   .meta { color: var(--vscode-descriptionForeground); font-size: 12px; margin-bottom: 14px; }
   .bar { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 18px; }
   .plan-warn { margin: -6px 0 16px; padding: 8px 10px; border-left: 3px solid var(--vscode-editorWarning-foreground, #cca700);
     background: var(--vscode-inputValidation-warningBackground, rgba(204, 167, 0, .1)); font-size: 12px; }
   button { font-size: 12px; padding: 4px 10px; border: none; border-radius: 2px; cursor: pointer;
-    background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
+    background: var(--vscode-button-background); color: var(--vscode-button-foreground);
+    white-space: nowrap; flex: 0 0 auto; }
   button:hover { background: var(--vscode-button-hoverBackground); }
   button.secondary { background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); }
   button.secondary:hover { background: var(--vscode-button-secondaryHoverBackground); }

@@ -87,16 +87,30 @@ function actionMeta(action: string) {
   return ACTION_TEXT[action] ?? ACTION_TEXT.backlog;
 }
 
+/** 长路径占满整行会把样本压成三段：只显示末两段，完整路径放 title */
+function shortPath(file?: string): string {
+  if (!file) {
+    return '';
+  }
+  const parts = String(file).split(/[\\/]+/).filter(Boolean);
+  if (parts.length <= 3) {
+    return String(file);
+  }
+  return `…/${parts.slice(-2).join('/')}`;
+}
+
 function sampleRows(samples: AuthorizationSample[]): string {
   if (!samples.length) {
     return '<div class="hint">这一类没有可展示的样本（已全部修复或未命中文件行）。</div>';
   }
   return `<div class="samples">${samples
     .map((sample) => {
-      const where = sample.file ? `${esc(sample.file)}${sample.line ? ':' + esc(sample.line) : ''}` : '未定位到文件';
+      const where = sample.file
+        ? `<code title="${esc(sample.file)}">${esc(shortPath(sample.file))}${sample.line ? ':' + esc(sample.line) : ''}</code>`
+        : '<span class="hint">未定位到文件</span>';
       const extra = [sample.zhSummary, sample.advice].filter((item) => item && String(item).trim());
       return `<div class="sample">
-        <div class="sample-head"><code>${where}</code>${sample.rule ? `<span class="rule">${esc(sample.rule)}</span>` : ''}</div>
+        <div class="sample-head">${where}${sample.rule ? `<span class="rule">${esc(sample.rule)}</span>` : ''}</div>
         <div class="sample-msg">${esc(sample.message)}</div>
         ${extra.length ? `<div class="sample-extra">${extra.map((item) => esc(item)).join(' · ')}</div>` : ''}
       </div>`;
@@ -184,8 +198,11 @@ export function getAuthorizationHtml(input: AuthorizationPageInput): string {
 <title>质量中心 · 一次性授权</title>
 <style>
   body { font-family: var(--vscode-font-family); color: var(--vscode-foreground); background: var(--vscode-editor-background);
-    margin: 0; padding: 20px 28px 40px; font-size: 13px; line-height: 1.6; }
-  .wrap { max-width: 1040px; margin: 0 auto; }
+    margin: 0; padding: 20px 28px 40px; font-size: 13px; line-height: 1.6; overflow-x: hidden; }
+  .wrap { max-width: 1040px; margin: 0 auto; min-width: 0; }
+  /* 长路径/长类名会把卡片撑破：所有块都允许断行，且不许产生横向溢出 */
+  .card, .sample, .sample-msg, .sample-extra, .card-why, .card-what, .banner, .stat, .hint, .foot-note {
+    overflow-wrap: anywhere; word-break: break-word; min-width: 0; }
   h1 { font-size: 18px; font-weight: 600; margin: 0 0 4px; }
   h2 { font-size: 14px; font-weight: 600; margin: 22px 0 8px; }
   .meta { color: var(--vscode-descriptionForeground); font-size: 12px; margin-bottom: 12px; }
@@ -199,11 +216,11 @@ export function getAuthorizationHtml(input: AuthorizationPageInput): string {
   .stat { border: 1px solid var(--vscode-panel-border); border-radius: 3px; padding: 6px 10px; font-size: 12px; }
   .stat b { font-size: 14px; }
   .card { border: 1px solid var(--vscode-panel-border); border-radius: 4px; padding: 12px 14px; margin: 10px 0;
-    background: var(--vscode-textBlockQuote-background, rgba(128,128,128,.05)); }
-  .card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
-  .card-head h3 { font-size: 13px; font-weight: 600; margin: 0; }
+    background: var(--vscode-textBlockQuote-background, rgba(128,128,128,.05)); overflow: hidden; }
+  .card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  .card-head h3 { font-size: 13px; font-weight: 600; margin: 0; min-width: 0; }
   .count { margin-left: 8px; font-weight: 400; color: var(--vscode-descriptionForeground); font-size: 12px; }
-  .badge { font-size: 11px; padding: 1px 7px; border-radius: 10px; border: 1px solid currentColor; white-space: nowrap; }
+  .badge { font-size: 11px; padding: 1px 7px; border-radius: 10px; border: 1px solid currentColor; white-space: nowrap; flex: 0 0 auto; }
   .badge.ok { color: var(--vscode-testing-iconPassed, #73c991); }
   .badge.warn { color: var(--vscode-editorWarning-foreground, #cca700); }
   .badge.muted { color: var(--vscode-descriptionForeground); }
@@ -212,11 +229,12 @@ export function getAuthorizationHtml(input: AuthorizationPageInput): string {
   .card-meta { margin-top: 8px; font-size: 11px; color: var(--vscode-descriptionForeground);
     display: flex; flex-wrap: wrap; gap: 12px; }
   code { font-family: var(--vscode-editor-font-family, monospace); font-size: 11px;
-    background: var(--vscode-textCodeBlock-background, rgba(128,128,128,.15)); padding: 0 3px; border-radius: 2px; }
+    background: var(--vscode-textCodeBlock-background, rgba(128,128,128,.15)); padding: 0 3px; border-radius: 2px;
+    overflow-wrap: anywhere; word-break: break-all; }
   .samples-title { margin-top: 10px; font-size: 11px; color: var(--vscode-descriptionForeground); }
-  .samples { margin-top: 4px; display: grid; gap: 6px; }
+  .samples { margin-top: 4px; display: grid; gap: 6px; min-width: 0; }
   .sample { border-left: 2px solid var(--vscode-panel-border); padding: 4px 0 4px 9px; font-size: 12px; }
-  .sample-head { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+  .sample-head { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; min-width: 0; }
   .sample-head .rule { font-size: 11px; color: var(--vscode-descriptionForeground); }
   .sample-msg { margin-top: 2px; }
   .sample-extra { margin-top: 2px; font-size: 11px; color: var(--vscode-descriptionForeground); }
@@ -234,14 +252,17 @@ export function getAuthorizationHtml(input: AuthorizationPageInput): string {
   .policy label { display: flex; gap: 8px; align-items: flex-start; font-size: 12px; cursor: pointer;
     border: 1px solid var(--vscode-panel-border); border-radius: 3px; padding: 8px 10px; }
   .policy small { color: var(--vscode-descriptionForeground); font-size: 11px; display: block; }
-  .foot { position: sticky; bottom: 0; margin-top: 18px; padding: 12px 0; display: flex; gap: 10px; align-items: center;
-    background: var(--vscode-editor-background); border-top: 1px solid var(--vscode-panel-border); }
+  /* 底部按钮不许被说明文字挤变形：按钮固定宽度、说明自己换行到下一行 */
+  .foot { position: sticky; bottom: 0; margin-top: 18px; padding: 12px 0; display: flex; gap: 10px;
+    align-items: center; flex-wrap: wrap; background: var(--vscode-editor-background);
+    border-top: 1px solid var(--vscode-panel-border); }
   button { font-size: 12px; padding: 5px 12px; border: none; border-radius: 2px; cursor: pointer;
-    background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
+    background: var(--vscode-button-background); color: var(--vscode-button-foreground);
+    white-space: nowrap; flex: 0 0 auto; min-width: 64px; }
   button:hover { background: var(--vscode-button-hoverBackground); }
   button.secondary { background: var(--vscode-button-secondaryBackground, transparent);
     color: var(--vscode-button-secondaryForeground, var(--vscode-foreground)); border: 1px solid var(--vscode-panel-border); }
-  .foot-note { font-size: 11px; color: var(--vscode-descriptionForeground); }
+  .foot-note { font-size: 11px; color: var(--vscode-descriptionForeground); flex: 1 1 220px; }
 </style>
 </head>
 <body>
@@ -299,7 +320,7 @@ export function getAuthorizationHtml(input: AuthorizationPageInput): string {
   <div class="foot">
     <button class="primary" id="apply">生成授权</button>
     <button class="secondary" id="close">取消</button>
-    <span class="foot-note">写入：authorization.json、upgrade-policy.json、release-policy.json、rule-family-decisions.json、sample-diff/</span>
+    <span class="foot-note" title="authorization.json、upgrade-policy.json、release-policy.json、rule-family-decisions.json、sample-diff/授权样本预览.md">写入 5 个文件（authorization.json 等，都在 .quality-center/ 下）</span>
   </div>
 </div>
 <script nonce="${input.nonce}">
