@@ -1701,6 +1701,9 @@ export function getHtml(nonce: string): string {
   var catHideTimer = null;
   var catDoneTimer = null;
   var catbarVisible = false;
+  // 侧栏 flow 卡上一次渲染出来的 HTML：内容没变就不重建节点，避免 hover 提示被反复打断
+  var pipelineMarkup = '';
+  var lastMsgMarkup = '';
   function dismissCats() {
     if (catHideTimer) {
       return;
@@ -1948,6 +1951,7 @@ export function getHtml(nonce: string): string {
     if (!run && !f) {
       el.className = 'pipeline';
       el.innerHTML = '';
+      pipelineMarkup = '';
       el.onclick = null;
       return;
     }
@@ -2143,10 +2147,16 @@ export function getHtml(nonce: string): string {
     }
 
     el.className = 'pipeline on';
-    el.innerHTML =
+    // 每秒定时器会重跑本函数：只有内容真的变了才重建 DOM。
+    // 否则鼠标停在按钮上时节点被反复替换，原生 title 提示来不及显示就重来，看着像“一直闪”。
+    var markup =
       '<div class="pipeline-head"><span>流程 · 当前 ' + esc(currentLabel) + '</span>' +
       '<span class="pipeline-state">' + esc(statusText) + ' · ' + Math.max(0, Math.min(index, FLOW_PHASES.length)) + '/' + FLOW_PHASES.length + '</span></div>' +
       '<div class="pipeline-list">' + rows + '</div>' + nextBlock + actions;
+    if (markup !== pipelineMarkup) {
+      pipelineMarkup = markup;
+      el.innerHTML = markup;
+    }
     el.onclick = function (event) {
       var target = event.target;
       if (!target || !target.getAttribute) {
@@ -2335,7 +2345,11 @@ export function getHtml(nonce: string): string {
       add('info', head + '：' + esc(g.reason) + configHint + install);
     });
 
-    bar.innerHTML = items.join('');
+    var msgMarkup = items.join('');
+    if (msgMarkup !== lastMsgMarkup) {
+      lastMsgMarkup = msgMarkup;
+      bar.innerHTML = msgMarkup;
+    }
     bar.className = 'msgbar' + (items.length ? ' on' : '');
   }
 

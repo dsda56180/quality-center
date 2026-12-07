@@ -412,7 +412,10 @@ const checks = {
   // 没有“只有人能定”的项时必须回落到一句普通下一步，不能留一片空白
   pipelineGatesFallback: h.includes('if (!gateList.length)') && h.includes('esc(nextText)'),
   // 面板内联脚本不能出现依赖反斜杠的正则（TS 模板字符串会吞掉 backslash）
-  panelRegexNoBackslash: !/match\(\/\\[a-z]/.test(h) && !/[^\\]\\d\+/.test(h)
+  panelRegexNoBackslash: !/match\(\/\\[a-z]/.test(h) && !/[^\\]\\d\+/.test(h),
+  // 每秒定时重绘不能重建节点：否则鼠标停在按钮上，title 提示会被反复打断，看着像一直闪
+  pipelineSkipsRedundantRender: h.includes('markup !== pipelineMarkup') && h.includes('var pipelineMarkup'),
+  msgBarSkipsRedundantRender: h.includes('msgMarkup !== lastMsgMarkup')
 };
 console.log(checks);
 if (Object.values(checks).some((value) => !value)) {

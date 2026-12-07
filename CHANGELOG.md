@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.32.54
+
+- 修「鼠标停在“生成授权”上一直闪」：侧栏每秒定时器无条件 `innerHTML = ...` 重建 flow 卡，按钮节点每秒被替换一次，原生 `title` 提示刚弹出就被销毁重来，看起来像在闪。现在把渲染结果和上一次比对，内容没变就不碰 DOM（`pipelineMarkup`），节点保持同一个
+- 顶部消息栏同样加了 `msgMarkup` 去重，避免按钮提示被每秒重绘打断
+- 内容真的变了（新增/消失阻断、清单条数变化）仍然照常重建，不会出现“状态不刷新”
+- 实测：在页面里抓住 `生成授权` 的 DOM 引用，等 2.6 秒（跨 2 次定时器 tick）后仍是同一节点、`#pipeline` 的 HTML 长度不变；投递一份改了阻断的状态后，节点按预期重建、清单从 4 条变成 2 条
+- `scripts/check-panel-html.cjs` 新增 `pipelineSkipsRedundantRender` / `msgBarSkipsRedundantRender`
+
 ## 0.32.53
 
 - 侧栏「下一步」不再只挑一句阻断：把 `readiness.blockers / conditions` 里**只有人能定**的项逐条摊成清单（风险卡待拍板、密钥轮换、构建门禁、一次性授权、发布策略阈值、计划过期），标题写「下一步 · N 件事等你定（AI 就停在这里）」，与 AI final-report 里的「需要你决定」逐条对齐，不再各说一句话
