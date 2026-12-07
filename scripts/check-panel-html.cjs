@@ -255,6 +255,12 @@ const checks = {
     provider.includes('继续收尾（决策只是一部分') &&
     provider.includes('若 quality_next 仍提示计划') &&
     !provider.includes('第 0 步先调用 quality_upgrade_plan'),
+  authorizationReachable: h.includes('data-authorize-all') && h.includes("type: 'authorizeStart'") &&
+    h.includes('按规则族一次性授权') && provider.includes('describeAuthorization') &&
+    provider.includes('auth: root ? describeAuthorization(root) : undefined') &&
+    provider.includes('authorization.json 缺失或已失效'),
+  blockedMeansGateNotHung: h.includes("'⛔ 收尾未通过 · 等你决定'") &&
+    h.includes('这是收尾门禁的结论') && !h.includes("'⛔ AI 已阻塞'"),
   decisionFullPage: h.includes('data-open-decisions') && provider.includes('showDecisionsPage') &&
     provider.includes('getDecisionsHtml') && decisionsPage.includes('getDecisionsHtml') &&
     decisionsPage.includes('可选方案') && decisionsPage.includes('data-decision-select'),

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.32.48
+
+- 面板补上「按规则族一次性授权」入口：AI 只能读 `authorization.json`、写它必须由人触发，之前只在 plan/apply 阶段露出，收尾被授权闸门挡住时侧栏没有任何入口；现在只要收尾条件里出现「待授权/未授权/授权范围」，就给出 `data-authorize-all` 按钮，走 `authorizeStart` 逐族勾选并写入 `authorization.json`
+- `authorizeStart` 不再要求面板自己扫过一次（`runner.result`）：改用盘上的 `issues.json`，收尾阶段也能授权
+- 授权状态进入快照（`auth.active/authorizationId/expiresAt`）：生效中显示「一次性授权 auth-… 生效中（到期日）」，缺失才提示补授权
+- 修「状态对不上」：`status=blocked` 是收尾门禁结论，不是 AI 卡死；标题从「⛔ AI 已阻塞」改成「⛔ 收尾未通过 · 等你决定 / 收尾被阻断（会话已离线）」，并说明 AI 在等你补授权或给方案
+- 计划过期文案不再断言「复制后 AI 会先重算基线」，改为按 `quality_next` 提示决定；复制内容带上授权现状，明确「没有生效授权就不要自己写 authorization.json、不要绕过闸门」
+
 ## 0.32.47
 
 - 一次性复制决策的 prompt 去冗余：不再贴整段 JSON（decisions/alreadyHandled/remainingConditions 全量重复），不再写阶段/状态/回话时间等会过期的快照，旧决策只列 riskId，不再复述标题/理由

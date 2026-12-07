@@ -277,6 +277,14 @@ export interface Snapshot {
   releaseEditor?: ReleaseWaiverEditorState;
   /** 唯一状态机：现在到哪、下一步只做什么 */
   next?: SnapshotNext;
+  /** 一次性授权（authorization.json）的人可读状态；缺授权时面板给出补授权入口 */
+  auth?: {
+    exists: boolean;
+    active: boolean;
+    status: string;
+    authorizationId?: string;
+    expiresAt?: string;
+  };
   deepFix?: { stage: string; startedAt: number; total?: number; done?: number } | null;
   /** 普通扫描后的深度预演结果；只记录可改文件数，不自动应用 */
   deepScan?: { status: 'running' | 'done' | 'empty' | 'failed' | 'unavailable'; files: number; at: number } | null;
@@ -1770,7 +1778,8 @@ export function getHtml(nonce: string): string {
     var who = actor.kind === 'mcp' ? 'AI（' + (actor.client || 'MCP') + '）' : actor.kind === 'cli' ? 'CLI' : '外部';
     var idleText = age < 60 ? age + ' 秒' : Math.floor(age / 60) + ' 分钟';
     var toolTail = run && run.lastTool ? ' · ' + esc(run.lastTool) : '';
-    var title = blocked ? '⛔ AI 已阻塞' : confirm ? '⏸ 等待你确认' : done ? '✅ AI 已完成'
+    var title = blocked ? (sessionLive ? '⛔ 收尾未通过 · 等你决定' : '⛔ 收尾被阻断（会话已离线）')
+      : confirm ? '⏸ 等待你确认' : done ? '✅ AI 已完成'
       : toolRunning ? '🛠 AI 正在执行' + toolTail + ' · 已 ' + idleText
         : stale
           ? (sessionLive ? '⏳ 本轮未收尾 · ' + idleText + '无工具调用（会话在线）'
@@ -1787,6 +1796,12 @@ export function getHtml(nonce: string): string {
     if (run.phase === 'done' && working) meta += ' · 阶段未更新';
     if (run.lastTool) meta += ' · 最近工具 ' + esc(run.lastTool);
     var warnings = '';
+    if (blocked) {
+      // “blocked” 是 quality_finalize 的收尾结论，不是 AI 卡死；说清区别，避免误以为插件/AI 挂了
+      warnings += '<div class="ai-warn">ℹ 这是收尾门禁的结论（readiness=blocked），不是 AI 卡住。' +
+        (sessionLive ? 'AI 会话仍在线，正在等你补授权/给方案后继续。' : 'MCP 会话已离线，需要你重新发起。') +
+        '</div>';
+    }
     if (stale) {
       warnings += sessionLive
         ? '<div class="ai-warn">ℹ 距上次工具调用 ' + idleText + '；MCP 会话仍在线（' + esc(run.sessionClient || 'AI') +
@@ -1981,11 +1996,24 @@ export function getHtml(nonce: string): string {
     var nextText = '';
     var hasRisks = ((f && f.risks) || []).length > 0;
     var planStale = !!(state.next && state.next.state === 'stale' && state.next.plan);
+    // 需要补齐一次性授权：AI 会要求补 authorization.json，但用户不该去翻文件 —— 面板给出入口
+    var authLines = [];
+    if (f && f.readiness) {
+      authLines = authLines.concat(f.readiness.blockers || [], f.readiness.conditions || []);
+    }
+    if (state.next && state.next.blockers) {
+      state.next.blockers.forEach(function (b) { authLines.push(b.message || ''); });
+    }
+    var authRequired = authLines.some(function (line) {
+      return /待授权|未授权|authorization\.json|授权范围/.test(String(line));
+    });
+    var auth = state.auth || {};
+    var authMissing = !auth.active;
     if (pendingRisks.length) {
       nextText = '下一步：先决定 ' + pendingRisks.length + ' 张风险卡，完成后再交给 AI 继续' +
         (planStale ? '（升级计划已过期，提交时会先按当前 pom 重算基线）' : '');
     } else if (hasRisks && planStale) {
-      nextText = '下一步：决策已完成；升级计划已过期，复制后 AI 会先按当前 pom 重算基线，再执行决策';
+      nextText = '下一步：决策已完成；升级计划与当前 pom 不一致，复制后按 quality_next 的提示决定是否先重算基线';
     } else if (hasRisks) {
       nextText = '下一步：决策已完成，一次性复制给 AI 继续';
     } else if (blockers.length) {
@@ -1997,6 +2025,9 @@ export function getHtml(nonce: string): string {
       nextText = '下一步：' + state.next.why;
     } else {
       nextText = '下一步：等待 AI 调用 quality_next 拉取最新阶段';
+    }
+    if (authRequired && authMissing) {
+      nextText += '；另外还缺一次性授权（authorization.json），AI 会停在授权闸门等你补';
     }
 
     // 决策和交接是先后关系，不能并列摆两个平级按钮：
@@ -2010,7 +2041,7 @@ export function getHtml(nonce: string): string {
     } else if (hasRisks) {
       actions = '<div class="pipeline-actions">' +
         '<button class="secondary" data-copy-decisions="1" title="把已确认的全部决策一次性复制给 AI；计划过期时会先要求重算基线">' +
-        (planStale ? '② 复制决策给 AI（先重算过期计划）' : '② 一次性复制决策给 AI') + '</button>' +
+        (planStale ? '② 复制决策给 AI（计划过期时先重算）' : '② 一次性复制决策给 AI') + '</button>' +
         '</div>' +
         '<div class="pipeline-alt"><button class="linklike" data-open-decisions="1" title="回到决策页查看或修改已确认的决策">查看/修改决策</button></div>';
     } else if (blockedNow) {
@@ -2018,6 +2049,15 @@ export function getHtml(nonce: string): string {
         '<button class="secondary" data-copy-flow="1" title="把当前阶段、阻断项和下一步拼成一段话，复制到剪贴板后贴给 Trae 的 AI">② 复制给 AI 继续</button>' +
         '<button class="secondary" data-open-decisions="1" title="在编辑器查看阻断详情">查看阻断</button>' +
         '</div>';
+    }
+    // 授权入口：AI 只能用 authorization.json，写它必须由人触发，所以入口必须在面板里
+    if (authRequired && authMissing) {
+      actions += '<div class="pipeline-alt">缺一次性授权？' +
+        '<button class="linklike" data-authorize-all="1" title="按规则族逐项勾选，写入 .quality-center/authorization.json（只写策略与例外，不改业务代码）">按规则族一次性授权</button>' +
+        '（人工触发，AI 不能代签）</div>';
+    } else if (auth && auth.active && auth.authorizationId) {
+      actions += '<div class="pipeline-alt">一次性授权 ' + esc(auth.authorizationId) +
+        ' 生效中' + (auth.expiresAt ? '（' + esc(String(auth.expiresAt).slice(0, 10)) + ' 到期）' : '') + '</div>';
     }
 
     el.className = 'pipeline on';
@@ -2041,6 +2081,10 @@ export function getHtml(nonce: string): string {
       }
       if (target.getAttribute('data-ask-ai')) {
         vscode.postMessage({ type: 'askAiDecisions' });
+        return;
+      }
+      if (target.getAttribute('data-authorize-all')) {
+        vscode.postMessage({ type: 'authorizeStart' });
         return;
       }
       if (target.getAttribute('data-open-decisions')) {

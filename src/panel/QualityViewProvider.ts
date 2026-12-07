@@ -756,6 +756,27 @@ function defaultRiskExpiry(): string {
 }
 
 /**
+ * 一次性授权的人可读投影：面板据此显示“补授权”入口，
+ * 而不是让用户去翻 .quality-center/authorization.json。
+ */
+function describeAuthorization(
+  root: string
+): { exists: boolean; active: boolean; status: string; authorizationId?: string; expiresAt?: string } {
+  const loaded = loadAuthorization(root);
+  if (!loaded.exists) {
+    return { exists: false, active: false, status: 'missing' };
+  }
+  const active = isAuthorizationActive(loaded);
+  return {
+    exists: true,
+    active,
+    status: loaded.status,
+    authorizationId: loaded.value?.authorizationId,
+    expiresAt: loaded.value?.expiresAt
+  };
+}
+
+/**
  * 这个方案是否把风险留在系统里：保留/接受差异/容忍/延后 → 确认时同时登记残风险；
  * 回退/修复/移除/替换/迁移 → 是在消除风险，只记录决策，执行后由验证关闭。
  */
@@ -1435,6 +1456,14 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
     lines.push(
       `${entries.length ? 3 : 2}. 决策只是一部分：继续你当前的修复批次，优先把构建 package 补过、密钥轮换/清理、剩余可执行项按策略处理，不要只报告不动手。`
     );
+    const auth = describeAuthorization(root);
+    if (auth.active) {
+      lines.push(`一次性授权 ${auth.authorizationId ?? ''} 生效中：按它的范围执行，清单外不要自行放行。`);
+    } else {
+      lines.push(
+        '一次性授权当前没有生效（authorization.json 缺失或已失效）：需要授权的批次请停下来等我用插件「按规则族一次性授权」生成，不要自己写 authorization.json，也不要为了绕过闸门改策略。'
+      );
+    }
     if (planStale) {
       lines.push(
         `4. 若 quality_next 仍提示计划 ${planStale.planId} 过期：先 quality_upgrade_plan（replace=true）重算基线；这是重规划不是回滚，已完成的修复不要重做。`
@@ -3452,9 +3481,11 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
    */
   private async authorizeStart(): Promise<void> {
     const root = this.runner.root();
-    const result = this.runner.result;
-    if (!root || !result) {
-      void vscode.window.showInformationMessage('还没有扫描结果，请先执行扫描。');
+    // 不依赖“面板自己扫过一次”：收尾阶段点授权时，runner.result 往往是空的，
+    // 但 .quality-center/issues.json 已经在盘上，够用来列规则族和候选。
+    const issues = root ? readIssues(root) : [];
+    if (!root || !issues.length) {
+      void vscode.window.showInformationMessage('还没有可用的扫描结果，请先执行扫描再授权。');
       return;
     }
     if (this.runLocked()) {
@@ -3474,7 +3505,7 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
     }
     let planFile: ReturnType<typeof createUpgradePlan>['plan'];
     try {
-      planFile = createUpgradePlan(root, readIssues(root), { reuse: true, source: 'panel' }).plan;
+      planFile = createUpgradePlan(root, issues, { reuse: true, source: 'panel' }).plan;
     } catch (error) {
       void vscode.window.showErrorMessage(
         `生成升级计划失败：${error instanceof Error ? error.message : String(error)}`
@@ -3486,7 +3517,6 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       (item) => item.decision === 'policy-denied' || /dependencyManagement|策略未授权/.test(item.reason ?? '')
     );
 
-    const issues = readIssues(root);
     const families = buildRuleFamilies(issues, readRuleFamilyDecisions(root)).filter(
       (family) => family.action !== 'informational' && family.count > 0
     );
@@ -5521,6 +5551,7 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       type: 'state',
       run,
       final,
+      auth: root ? describeAuthorization(root) : undefined,
       signer: os.userInfo().username || 'panel',
       releaseEditor: root ? readReleaseWaiverEditor(root) : undefined,
       projects: projectSummaries,
