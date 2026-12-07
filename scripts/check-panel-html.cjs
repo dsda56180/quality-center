@@ -465,8 +465,11 @@ const checks = {
     h.includes('data-gate-ask') && h.includes('data-gate-opt') && h.includes('data-gate-note') &&
     h.includes('data-copy-gate') && h.includes('gate-opt'),
   // 「发布策略」这类带选项的问题必须和授权/决策一样走编辑器页：侧栏只留入口，选完在页里一次确认
-  gateAnswersInEditorTab: h.includes('data-open-gate="1"') && h.includes('去设置') &&
-    h.includes('点选项即作答') === false && h.includes('pipeline-gates-actions') &&
+  // 一个窗口只有一条操作栏：门禁未答完时，wizard 的「AI 处理」栏必须让位，不能同屏两套按钮
+  gateAnswersInEditorTab: h.includes('data-open-gate="1"') && h.includes('去设置 · ') &&
+    h.includes('点选项即作答') === false &&
+    h.includes('(gatePending ? \'\' : primaryRow + aiScopeBlock + secondaryRow)') &&
+    h.includes('pipeline-actions') &&
     gatePage.includes('gatePageSave') && gatePage.includes('保存这些选择') &&
     gatePage.includes('保存并复制给 AI') && gatePage.includes('data-ask-card') &&
     provider.includes('showGatePage') && provider.includes('renderGatePage') &&

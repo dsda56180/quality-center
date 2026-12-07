@@ -2169,26 +2169,30 @@ export function getHtml(nonce: string): string {
       }
     }
 
-    // 一张卡只问一件事：主操作（整行）按当前状态给；其余动作两列等宽、用颜色区分性质。
-    // 编号前缀去掉——单独一个序号不指向任何前置步骤，读起来像“还有 2 项要做”。
+    // 一个窗口只留一条操作栏：门禁没答完时，这条栏只放「现在最该做的那一件事」+ 只读入口。
+    // 以前把「去设置」塞在问题卡中间、又在下半屏留一条「AI 处理」，同一屏两套按钮，主次也说不清。
+    var pageOpenCount = openAsks.filter(function (ask) { return (ask.options || []).length > 0 && !ask.open; }).length;
     var act = [];
-    if (answeredCount > 0) {
-      // 只要答过一条，主操作就是“把答案交给 AI”，不再让人复述一遍
+    if (pageOpenCount > 0) {
+      act.push('<button class="secondary wide" data-open-gate="1" title="在编辑器新标签页里逐条选、一次确认，答案写到 .quality-center/gate-answers.json">去设置 · ' + pageOpenCount + ' 项待定</button>');
+      if (answeredCount > 0) {
+        act.push('<button class="quiet" data-copy-gate="1" title="把已定的选择拼成一段短指令复制给 AI">复制答复给 AI（' + answeredCount + ' 项）</button>');
+      }
+    } else if (answeredCount > 0) {
+      // 都答完了：主操作就是“把答案交给 AI”，不再让人复述一遍
       act.push('<button class="secondary wide" data-copy-gate="1" title="把每条选择拼成一段短指令复制到剪贴板，贴给 AI 它就按选择执行，不再问你第二遍">复制答复给 AI（' + answeredCount + ' 项）</button>');
-      act.push('<button class="quiet" data-open-decisions="1" title="在编辑器查看阻断与风险卡详情">查看阻断</button>');
     } else if (pendingRisks.length) {
       act.push('<button class="secondary wide" data-open-decisions="1" title="在编辑器新页面逐张选择方案，选任意一项即确认">去决策（' + pendingRisks.length + ' 项）</button>');
       act.push('<button class="quiet" data-ask-ai="1" title="把阻断和风险交给 AI，让它列方案与推荐，你拍板后它再继续（它不会替你放行）">让 AI 帮我列选项</button>');
     } else if (hasRisks && undelivered) {
       act.push('<button class="secondary wide" data-copy-decisions="1" title="把已确认的决策一次性复制给 AI">复制决策给 AI</button>');
-      act.push('<button class="quiet" data-open-decisions="1" title="回到决策页查看或修改已确认的决策">查看/修改决策</button>');
     } else if (blockedNow) {
       // 决策都已交付过，再复制一次没有增量：这时主操作是把剩余阻断交给 AI 继续
       act.push('<button class="secondary wide" data-copy-flow="1" title="把当前阶段、阻断项和下一步拼成一段话，复制到剪贴板后贴给 Trae 的 AI">复制给 AI 继续</button>');
-      act.push('<button class="quiet" data-open-decisions="1" title="在编辑器查看阻断与风险卡详情">查看阻断</button>');
     }
-    // 授权入口：AI 只能用 authorization.json，写它必须由人触发，所以入口必须在面板里。
-    // 授权那条问题里已经有「去授权」，这里就不再重复一颗按钮。
+    // 只读入口固定在这一栏的最后一行，不再单独占一条操作栏
+    act.push('<button class="quiet" data-open-decisions="1" title="在编辑器查看阻断与风险卡详情">查看阻断</button>');
+    // 授权入口：AI 只能用 authorization.json，写它必须由人触发；授权那条问题里已有「去授权」就不重复
     if (authRequired && authMissing && !gateAsks.some(function (ask) { return ask.id === 'auth'; })) {
       act.push('<button class="authbtn" data-authorize-all="1" title="按规则族逐项勾选，写入 .quality-center/authorization.json（只写策略与例外，不改业务代码）；人工触发，AI 不能代签">去授权</button>');
     }
@@ -2257,11 +2261,6 @@ export function getHtml(nonce: string): string {
             note +
             '</span></div>';
         }).join('') +
-        (openAsks.some(function (ask) { return (ask.options || []).length > 0 && !ask.open; })
-          ? '<div class="pipeline-gates-actions">' +
-            '<button class="gate-opt gate-open" data-open-gate="1" title="在编辑器新标签页里逐条选、一次确认，答案写到 .quality-center/gate-answers.json">去设置 · 逐条选完确认</button>' +
-            '</div>'
-          : '') +
         '</div>' + doneBlock + '</div>';
     } else {
       nextBlock = '<div class="pipeline-next">' + esc(nextText) + '</div>';
@@ -3488,6 +3487,9 @@ export function getHtml(nonce: string): string {
         (deepHint || '普通扫描不含结构重构；建议单独预演一次，只生成 diff，确认后才写入。') +
         '</small></div>' + deepAction + '</div>'
       : '';
+    // 门禁没答完时，操作只由上方「下一步」那一条栏承担：这里再摆一套「AI 处理」会变成两个操作栏，
+    // 而且 AI 本来也要等答案才能继续，先给范围没有意义。
+    var gatePending = ((state.gateAsks || []).length > 0);
     el.innerHTML = (title ? '<div class="wz-title">' + esc(title) + '</div>' : '')
       + (meta ? '<div class="wz-meta">' + esc(meta) + '</div>' : '')
       + planFocus
@@ -3495,7 +3497,7 @@ export function getHtml(nonce: string): string {
       + (purpose ? '<div class="wz-purpose">' + esc(purpose) + '</div>' : '')
       + finalBlock
       + routeHead + gate + emptyBody + lockNote
-      + (hubMode ? choiceHub : primaryRow + aiScopeBlock + secondaryRow)
+      + (hubMode ? choiceHub : (gatePending ? '' : primaryRow + aiScopeBlock + secondaryRow))
       + (upgradeFlow ? fixPlan + planHistoryHtml : '')
       + deepBlock
       + historyBlock;
