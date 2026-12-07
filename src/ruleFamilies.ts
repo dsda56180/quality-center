@@ -207,8 +207,10 @@ export function buildRuleFamilies(
 }
 
 /** 未命中规则表的静态项：单独列 backlog，不硬塞进某个族 */
-export function buildRuleFamilyBacklog(issues: Issue[]): { source: string; rules: string[]; count: number }[] {
-  const bySource = new Map<string, { rules: Set<string>; count: number }>();
+export function buildRuleFamilyBacklog(
+  issues: Issue[]
+): { source: string; rules: string[]; count: number; ruleCounts: { rule: string; count: number }[] }[] {
+  const bySource = new Map<string, { rules: Set<string>; count: number; ruleCounts: Map<string, number> }>();
   for (const issue of issues) {
     if (!STATIC_SOURCES.has(issue.source)) {
       continue;
@@ -216,15 +218,22 @@ export function buildRuleFamilyBacklog(issues: Issue[]): { source: string; rules
     if (findFamily(issue)) {
       continue;
     }
-    const current = bySource.get(issue.source) ?? { rules: new Set<string>(), count: 0 };
+    const rule = issue.rule || '(unknown)';
+    const current =
+      bySource.get(issue.source) ?? { rules: new Set<string>(), count: 0, ruleCounts: new Map<string, number>() };
     current.count += 1;
-    current.rules.add(issue.rule || '(unknown)');
+    current.rules.add(rule);
+    current.ruleCounts.set(rule, (current.ruleCounts.get(rule) ?? 0) + 1);
     bySource.set(issue.source, current);
   }
   return [...bySource.entries()].map(([source, value]) => ({
     source,
     rules: [...value.rules].sort(),
-    count: value.count
+    count: value.count,
+    // 规则明细：光说“734 项未归类”等于没说，得让它点得开、看得见是哪些规则
+    ruleCounts: [...value.ruleCounts.entries()]
+      .map(([rule, count]) => ({ rule, count }))
+      .sort((left, right) => right.count - left.count)
   }));
 }
 

@@ -418,6 +418,18 @@ const checks = {
   issueDetailShowsRisk: h.includes('风险（') && h.includes('issue.risk'),
   issuesRelocalizedOnRead: fs.readFileSync(path.join(__dirname, '..', 'src', 'upgradePlanFile.ts'), 'utf8')
     .includes('localizeIssue(normalizeIssue(item))'),
+  // “3131 项人工判断”这类总数必须能摊开：逐类条数 + 为什么 + 具体规则，且不能把已授权族重复算进人工
+  gateManualBreakdownShown: gates.includes('breakdown?:') && h.includes('gate-bds') &&
+    h.includes('gate-bd-why') && h.includes('gate-rule'),
+  manualBreakdownNoDoubleCount: fs.readFileSync(path.join(__dirname, '..', 'src', 'finalize.ts'), 'utf8')
+    .includes('reportOnlyTotal - familyCoveredTotal - backlogCount') &&
+    fs.readFileSync(path.join(__dirname, '..', 'src', 'finalize.ts'), 'utf8').includes('manualBreakdown,'),
+  authorizationBacklogVisible: fs.readFileSync(path.join(__dirname, '..', 'src', 'panel', 'authorizationFamilies.ts'), 'utf8')
+    .includes('规则表之外的') &&
+    fs.readFileSync(path.join(__dirname, '..', 'src', 'ruleFamilies.ts'), 'utf8').includes('ruleCounts'),
+  authorizationLongRuleListCollapsed: authPage.includes('rules-more') && authPage.includes('另有'),
+  manualGateShowsComposition: gates.includes('breakdown') && gates.includes('manual?.note') &&
+    provider.includes('residualDuplicated') && provider.includes('familyExecutable'),
   // 长路径与长类名必须能断行，底部按钮不能被说明文字挤变形
   authorizationPageNoOverflow: authPage.includes('overflow-wrap: anywhere') &&
     authPage.includes('word-break: break-all') &&

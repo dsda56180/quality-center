@@ -780,15 +780,102 @@ function describeAuthorization(
 }
 
 /**
+ * 老报告里没有 manualBreakdown 时，现算一份带规则明细的构成。
+ *
+ * 为什么必须在插件侧算：用户打开面板时手上往往是上一次收尾留下的报告，
+ * 只显示“734 项未归类”等于换了个说法继续糊弄人，得让他看见是哪些规则。
+ * 按 issues.json / final-report.json 的 mtime 缓存，避免每秒刷新都重读 4MB。
+ */
+const manualBreakdownCache = new Map<
+  string,
+  { stamp: string; value: NonNullable<Parameters<typeof buildGateAsks>[0]['manual']>['breakdown'] }
+>();
+function manualBreakdownFromIssues(
+  root: string,
+  items: { kind?: string; id?: string; count?: number; reason?: string }[]
+): NonNullable<Parameters<typeof buildGateAsks>[0]['manual']>['breakdown'] {
+  const files = ['issues.json', 'final-report.json'].map((name) => path.join(root, '.quality-center', name));
+  let stamp = files.join('|');
+  try {
+    stamp = files.map((file) => String(fs.statSync(file).mtimeMs)).join('|');
+  } catch {
+    return undefined;
+  }
+  const cached = manualBreakdownCache.get(root);
+  if (cached && cached.stamp === stamp) {
+    return cached.value;
+  }
+  let value: NonNullable<Parameters<typeof buildGateAsks>[0]['manual']>['breakdown'];
+  try {
+    const issues = readIssues(root);
+    const counts = new Map<string, Map<string, number>>();
+    for (const issue of issues) {
+      const familyId = familyIdOfIssue(issue) ?? 'backlog';
+      const bucket = counts.get(familyId) ?? new Map<string, number>();
+      const rule = issue.rule || '(unknown)';
+      bucket.set(rule, (bucket.get(rule) ?? 0) + 1);
+      counts.set(familyId, bucket);
+    }
+    const top = (familyId: string): { rule: string; count: number }[] =>
+      [...(counts.get(familyId) ?? new Map<string, number>()).entries()]
+        .map(([rule, count]) => ({ rule, count }))
+        .sort((left, right) => right.count - left.count)
+        .slice(0, 12);
+    value = items
+      .filter((item) => Number(item.count ?? 0) > 0)
+      .map((item) => {
+        const familyId = item.kind === 'rule-family' ? String(item.id ?? '') : '';
+        const rules =
+          item.kind === 'rule-family'
+            ? top(familyId === 'backlog' ? 'backlog' : familyId)
+            : undefined;
+        return {
+          label:
+            item.kind === 'rule-family'
+              ? familyId === 'backlog'
+                ? '规则表之外的规则（还没归类）'
+                : `规则族 ${familyId}`
+              : item.kind === 'secrets'
+                ? '密钥历史清理'
+                : item.kind === 'manual'
+                  ? '未归类的报告项'
+                  : String(item.id ?? '人工项'),
+          count: Number(item.count ?? 0),
+          why: String(item.reason ?? ''),
+          ...(rules && rules.length ? { rules } : {})
+        };
+      });
+  } catch {
+    value = undefined;
+  }
+  manualBreakdownCache.set(root, { stamp, value });
+  return value;
+}
+
+/**
  * 把收尾结论里「只有人能定」的项变成带选项的问题（面板和复制走同一份，避免两套判断）。
  */
 function computeGateAsks(
   final: {
     readiness?: { blockers?: string[]; conditions?: string[] };
     risks?: { acceptance?: { status?: string }; decision?: { confirmed?: boolean } }[];
+    completion?: {
+      manual?: number;
+      items?: { kind?: string; id?: string; count?: number; status?: string; reason?: string }[];
+    };
+    manualBreakdown?: {
+      id: string;
+      label: string;
+      count: number;
+      why: string;
+      rules?: { rule: string; count: number }[];
+      open?: 'authorization' | 'decisions';
+    }[];
+    releasePolicy?: { maxManualItems?: number };
   } | undefined,
   next: { state?: string; plan?: unknown } | undefined,
-  auth: { active?: boolean } | undefined
+  auth: { active?: boolean } | undefined,
+  root?: string
 ): GateAsk[] {
   if (!final) {
     return [];
@@ -798,11 +885,57 @@ function computeGateAsks(
     const decided = Boolean(risk.decision && risk.decision.confirmed);
     return !accepted && !decided;
   }).length;
-  return buildGateAsks({
+  const manualCountRaw = Number(final.completion?.manual ?? 0);
+  const manualItemsRaw = (final.completion?.items ?? []).filter(
+    (item) => item.status === 'manual' && Number(item.count ?? 0) > 0
+  );
+  // 旧版收尾（≤0.32.60）把「已授权、AI 可批量处理」的规则族又算了一遍人工，
+  // 于是出现 static-residual == 可执行族合计 的重复计数（本项目上是多算 2197）。
+  // 报告不能就地改，但面板不能继续显示一个假数字：命中这个特征就剔除该行并注明。
+  const familyExecutable = (final.completion?.items ?? [])
+    .filter((item) => item.kind === 'rule-family' && item.status !== 'manual')
+    .reduce((sum, item) => sum + Number(item.count ?? 0), 0);
+  const residualDuplicated =
+    familyExecutable > 0 &&
+    manualItemsRaw.some((item) => item.id === 'static-residual' && Number(item.count ?? 0) === familyExecutable);
+  const manualItems = residualDuplicated
+    ? manualItemsRaw.filter((item) => item.id !== 'static-residual')
+    : manualItemsRaw;
+  const manualCount = residualDuplicated ? manualCountRaw - familyExecutable : manualCountRaw;
+  // 老报告没有 manualBreakdown：用账本条目兜底，能现算规则的就把规则补上
+  const fallbackBreakdown = manualItems.map((item) => ({
+    label:
+      item.kind === 'rule-family'
+        ? item.id === 'backlog'
+          ? '规则表之外的规则（还没归类）'
+          : `规则族 ${item.id}`
+        : item.kind === 'secrets'
+          ? '密钥历史清理'
+          : item.kind === 'manual'
+            ? '未归类的报告项'
+            : String(item.id ?? '人工项'),
+    count: Number(item.count ?? 0),
+    why: String(item.reason ?? '')
+  }));
+  const derived = root ? manualBreakdownFromIssues(root, manualItems) : undefined;  return buildGateAsks({
     readiness: final.readiness,
     auth,
     planStale: Boolean(next && next.state === 'stale' && next.plan),
-    pendingRisks
+    pendingRisks,
+    ...(manualCount > 0
+      ? {
+          manual: {
+            count: manualCount,
+            limit: Number(final.releasePolicy?.maxManualItems ?? 0),
+            ...(residualDuplicated
+              ? {
+                  note: `（旧报告把 ${familyExecutable} 项已授权、AI 可批量处理的规则族重复算成了人工，已从总数里剔除；重新收尾后报告本身也会改。）`
+                }
+              : {}),
+            breakdown: final.manualBreakdown ?? derived ?? fallbackBreakdown
+          }
+        }
+      : {})
   });
 }
 
@@ -4417,7 +4550,7 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
     } catch {
       next = undefined;
     }
-    const asks = computeGateAsks(final, next, describeAuthorization(root));
+    const asks = computeGateAsks(final, next, describeAuthorization(root), root);
     const answers = pruneAnswers(asks, readGateAnswers(root));
     const answered = asks.filter((ask) => answers[ask.id]);
     const text = buildGatePrompt(asks, answers);
@@ -5812,7 +5945,7 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       };
     });
     const authInfo = root ? describeAuthorization(root) : undefined;
-    const gateAsks = root ? computeGateAsks(final, next, authInfo) : [];
+    const gateAsks = root ? computeGateAsks(final, next, authInfo, root) : [];
     const gateAnswers = root ? pruneAnswers(gateAsks, readGateAnswers(root)) : {};
     const snapshot: Snapshot = {
       type: 'state',

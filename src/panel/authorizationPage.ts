@@ -223,6 +223,24 @@ function sampleRows(samples: AuthorizationSample[]): string {
     .join('')}</div>`;
 }
 
+/**
+ * 规则清单：族内规则通常 1–3 条，直接列；未归类组的规则可能几十条，
+ * 全摊出来会变成一屏乱码（79 条规则把整张卡糊住），所以先给前 8 条，其余折进 details。
+ */
+function rulesBlock(rules: string[]): string {
+  if (!rules.length) {
+    return '';
+  }
+  const chip = (rule: string): string => `<code>${esc(rule)}</code>`;
+  if (rules.length <= 8) {
+    return `<span>规则 ${rules.map(chip).join(' ')}</span>`;
+  }
+  return `<span>规则 ${rules.slice(0, 8).map(chip).join(' ')}
+    <details class="rules-more"><summary>另有 ${rules.length - 8} 条规则</summary>
+      <span class="rules-more-body">${rules.slice(8).map(chip).join(' ')}</span>
+    </details></span>`;
+}
+
 function familyCard(family: AuthorizationFamily): string {
   const meta = actionMeta(family.action);
   const manualOnly = family.action === 'manual' || family.action === 'informational' || family.action === 'backlog';
@@ -237,7 +255,7 @@ function familyCard(family: AuthorizationFamily): string {
     <div class="card-what">${esc(meta.what)}</div>
     <div class="card-meta">
       <span>族 ID <code>${esc(family.id)}</code></span>
-      ${family.rules.length ? `<span>规则 ${family.rules.map((rule) => `<code>${esc(rule)}</code>`).join(' ')}</span>` : ''}
+      ${rulesBlock(family.rules)}
     </div>
     ${scopeBlock(family)}
     <div class="samples-title">真实命中样本（最多 3 条，点路径直接跳转到那一行）</div>
@@ -344,6 +362,9 @@ export function getAuthorizationHtml(input: AuthorizationPageInput): string {
   .card-what { margin-top: 4px; color: var(--vscode-descriptionForeground); font-size: 12px; }
   .card-meta { margin-top: 8px; font-size: 11px; color: var(--vscode-descriptionForeground);
     display: flex; flex-wrap: wrap; gap: 12px; }
+  .rules-more { display: inline; }
+  .rules-more summary { display: inline; cursor: pointer; color: var(--vscode-textLink-foreground, #3794ff); font-size: 11px; }
+  .rules-more-body { display: block; margin-top: 4px; line-height: 1.7; }
   code { font-family: var(--vscode-editor-font-family, monospace); font-size: 11px;
     background: var(--vscode-textCodeBlock-background, rgba(128,128,128,.15)); padding: 0 3px; border-radius: 2px;
     overflow-wrap: anywhere; word-break: break-all; }

@@ -15,6 +15,7 @@ import {
   RULE_FAMILY_TABLE,
   buildRuleFamilies,
   buildRuleFamilyBacklog,
+  familyIdOfIssue,
   type RuleFamilySummary
 } from './ruleFamilies';
 import { readRuleFamilyDecisions } from './ruleFamilyState';
@@ -179,7 +180,20 @@ export interface FinalizeResult {
   };
   /** 静态规则族：第一轮只做影子分类与 dry-run，不自动改 */
   ruleFamilies?: RuleFamilySummary[];
-  ruleFamilyBacklog?: { source: string; rules: string[]; count: number }[];
+  ruleFamilyBacklog?: { source: string; rules: string[]; count: number; ruleCounts?: { rule: string; count: number }[] }[];
+  /**
+   * 「人工判断」这个数字的构成：每一类各多少项、为什么人工、具体是哪些规则。
+   * 只给一个总数等于让用户盲签，所以必须能逐类摊开。
+   */
+  manualBreakdown?: {
+    id: string;
+    label: string;
+    count: number;
+    why: string;
+    rules?: { rule: string; count: number }[];
+    /** 这一类的处置入口；有就说明去哪看/去哪改 */
+    open?: 'authorization' | 'decisions';
+  }[];
   /** 可执行项账本：不再只靠 AI 声明的 eligibleRemaining */
   completion?: {
     eligibleRemaining: number;
@@ -862,6 +876,27 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
           : 'eligible';
       return { family, status, grant };
     });
+  // 每个规则族内部按规则计数：族名对用户没意义，得能说出“这 76 项里 41 项是 REC_CATCH_EXCEPTION”
+  const ruleCountByFamily = new Map<string, { rule: string; count: number }[]>();
+  {
+    const acc = new Map<string, Map<string, number>>();
+    for (const issue of currentRaw.issues as Issue[]) {
+      const familyId = familyIdOfIssue(issue);
+      if (!familyId) {
+        continue;
+      }
+      const rule = issue.rule || '(unknown)';
+      const bucket = acc.get(familyId) ?? new Map<string, number>();
+      bucket.set(rule, (bucket.get(rule) ?? 0) + 1);
+      acc.set(familyId, bucket);
+    }
+    for (const [familyId, bucket] of acc) {
+      ruleCountByFamily.set(
+        familyId,
+        [...bucket.entries()].map(([rule, count]) => ({ rule, count })).sort((a, b) => b.count - a.count)
+      );
+    }
+  }
   const familyEligible = familyBuckets
     .filter((item) => item.status === 'eligible')
     .reduce((sum, item) => sum + item.family.count, 0);
@@ -1050,17 +1085,18 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
       reason: 'AI 额外声明的可执行项，已并入账本，不能靠口头数字绕过'
     });
   }
-  const familyManualTotal = completionItems
-    .filter((item) => item.kind === 'rule-family' && item.status === 'manual')
-    .reduce((sum, item) => sum + item.count, 0);
-  const manualRemainder = Math.max(0, reportOnlyTotal - familyManualTotal);
+  // 「人工判断」= 报告口径里没有被任何规则族覆盖到的项。
+  // 之前只减了“人工族”，等于把已授权可批量处理的族又算了一遍人工（本项目上是多算 2197 项），
+  // 数字大得没道理，用户也没法核对。这里把族（不论最终状态）与 backlog 都先扣掉，剩下才是真余量。
+  const familyCoveredTotal = familyBuckets.reduce((sum, item) => sum + item.family.count, 0);
+  const manualRemainder = Math.max(0, reportOnlyTotal - familyCoveredTotal - backlogCount);
   if (manualRemainder > 0) {
     completionItems.push({
       kind: 'manual',
       id: 'static-residual',
       count: manualRemainder,
       status: 'manual',
-      reason: '未进入规则族或未归类的人工判断项'
+      reason: '没落进任何规则族的报告项（多为低优先级风格/防御性提示），插件没有对应改法'
     });
   }
   if (unavailableFix.length > 0) {
@@ -1128,6 +1164,46 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
       .reduce((sum, item) => sum + item.count, 0),
     items: completionItems
   };
+  // 把「人工判断 N 项」摊成可核对的构成：类别 + 条数 + 为什么人工 + 具体规则
+  const manualBreakdown: NonNullable<FinalizeResult['manualBreakdown']> = completionItems
+    .filter((item) => item.status === 'manual')
+    .map((item) => {
+      const labelOf = (): string => {
+        if (item.kind === 'rule-family') {
+          if (item.id === 'backlog') {
+            return '规则表之外的规则（还没归类）';
+          }
+          const family = ruleFamilies.find((candidate) => candidate.id === item.id);
+          return family ? family.label : item.id;
+        }
+        if (item.id === 'consolidation') {
+          return '依赖收敛';
+        }
+        if (item.kind === 'secrets') {
+          return '密钥历史清理（已确认轮换后剩下的跟踪项）';
+        }
+        if (item.kind === 'unavailable-fix') {
+          return '漏洞修复版本不可用';
+        }
+        return item.kind === 'manual' ? '未归类的报告项' : item.id;
+      };
+      const rules =
+        item.kind === 'rule-family'
+          ? item.id === 'backlog'
+            ? ruleFamilyBacklog
+                .flatMap((group) => group.ruleCounts ?? group.rules.map((rule) => ({ rule, count: 0 })))
+                .sort((a, b) => b.count - a.count)
+            : ruleCountByFamily.get(item.id)
+          : undefined;
+      return {
+        id: item.id,
+        label: labelOf(),
+        count: item.count,
+        why: item.reason,
+        ...(rules && rules.length ? { rules: rules.filter((rule) => rule.count > 0).slice(0, 12) } : {}),
+        ...(item.kind === 'rule-family' ? { open: 'authorization' as const } : {})
+      };
+    });
   if (completion.eligibleRemaining > 0) {
     readiness.blockers.push(`仍有 ${completion.eligibleRemaining} 个当前策略下可执行项未处理`);
   }
@@ -1409,6 +1485,7 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
     ruleFamilies,
     ruleFamilyBacklog,
     completion,
+    manualBreakdown,
     scopeCoverage,
     releasePolicy,
     risks,
@@ -1797,10 +1874,19 @@ function renderMarkdown(result: FinalizeResult): string {
       for (const item of remaining.reportOnly) {
         reportOnlyTotal += item.count;
       }
-      lines.push('### 只报告、需人工判断（' + reportOnlyTotal + ' 项）', '');
+      lines.push('### 只报告、需人工判断（' + reportOnlyTotal + ' 项，其中真正要人看的见下表）', '');
       lines.push('| 来源 | 数量 | 为什么没自动改 |', '| --- | --- | --- |');
       for (const item of remaining.reportOnly) {
         lines.push('| ' + item.label + ' | ' + item.count + ' | ' + item.reason + ' |');
+      }
+      lines.push('');
+    }
+    if (result.manualBreakdown && result.manualBreakdown.length > 0) {
+      lines.push('### 人工判断项构成（' + result.completion?.manual + ' 项 = 下列各类之和）', '');
+      lines.push('| 类别 | 数量 | 为什么人工 | 具体规则 |', '| --- | --- | --- | --- |');
+      for (const item of result.manualBreakdown) {
+        const rules = (item.rules ?? []).slice(0, 5).map((rule) => '`' + rule.rule + '` ' + rule.count).join('，');
+        lines.push('| ' + item.label + ' | ' + item.count + ' | ' + item.why + ' | ' + (rules || '—') + ' |');
       }
       lines.push('');
     }

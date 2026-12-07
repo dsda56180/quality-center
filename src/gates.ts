@@ -25,6 +25,17 @@ export interface GateAsk {
   notePlaceholder?: string;
   /** 需要在别的页面完成的（决策页 / 授权页），面板给一个跳转入口而不是选项 */
   open?: 'decisions' | 'authorization';
+  /**
+   * 数字的构成：只给“3131 项”用户没法核对，也不知道为什么算人工。
+   * 每行给类别、条数、原因和具体规则，面板直接摊开。
+   */
+  breakdown?: {
+    label: string;
+    count: number;
+    why: string;
+    rules?: { rule: string; count: number }[];
+    open?: 'decisions' | 'authorization';
+  }[];
 }
 
 export interface GateAnswer {
@@ -95,6 +106,20 @@ export function buildGateAsks(input: {
   auth?: { active?: boolean };
   planStale?: boolean;
   pendingRisks?: number;
+  /** 收尾算出来的“人工判断”账：总数、允许上限、逐类构成 */
+  manual?: {
+    count: number;
+    limit: number;
+    /** 口径修正说明：例如旧报告把可执行族重复算进人工，已从总数里剔除 */
+    note?: string;
+    breakdown?: {
+      label: string;
+      count: number;
+      why: string;
+      rules?: { rule: string; count: number }[];
+      open?: 'decisions' | 'authorization';
+    }[];
+  };
 }): GateAsk[] {
   const asks: GateAsk[] = [];
   const blockers = input.readiness?.blockers ?? [];
@@ -160,18 +185,29 @@ export function buildGateAsks(input: {
   }
 
   const thresholdLine = conditions.find((line) => /人工判断|范围决策|明确排除/.test(String(line)));
-  if (thresholdLine) {
+  const manual = input.manual;
+  if (thresholdLine || (manual && manual.count > manual.limit)) {
     // 原文是「人工判断 3131 项，超过发布策略阈值 0，最高只能到 conditional」——术语堆在一起没人看得懂，
-    // 这里翻成：哪些项算“人工判断”、上限是什么意思、两个选择各承诺什么。
-    const numbers = String(thresholdLine).match(/[0-9]+/g) || [];
-    const manualCount = numbers[0] ?? '';
-    const limit = numbers[1] ?? '';
+    // 更糟的是它只给总数：用户不知道这 3131 是什么、为什么人工、从哪来的。
+    // 这里给出可核对的构成，并把“上限”翻译成人力预算。
+    const numbers = String(thresholdLine ?? '').match(/[0-9]+/g) || [];
+    const manualCount = String(manual ? manual.count : numbers[0] ?? '');
+    const limit = String(manual ? manual.limit : numbers[1] ?? '');
+    const breakdown = (manual?.breakdown ?? []).filter((row) => row.count > 0);
+    const lead = breakdown
+      .slice(0, 3)
+      .map((row) => `${row.label} ${row.count}`)
+      .join('、');
     asks.push({
       id: 'threshold',
-      title: `发布策略：${manualCount} 项只能人工判断，允许上限 ${limit}`,
-      hint: '「人工判断」= 插件不敢自动改的项（业务语义、架构、安全设计）。上限是发布策略要求的人力预算，超出就只能给 conditional。要么放宽上限并承诺上线前人工过一遍，要么把它们排除在本次范围外。',
+      title: `发布策略：${manualCount} 项没法自动改，允许上限 ${limit}`,
+      hint:
+        (breakdown.length > 1 && lead ? `${manualCount} 项不是一类东西：${lead}${breakdown.length > 3 ? ' 等' : ''}。下面逐类列了为什么。` : '') +
+        `「允许上限」是发布策略给的人力预算（release-policy.json 的 maxManualItems），现在是 ${limit}；超了就只能给 conditional。` +
+        (manual?.note ? `${manual.note}` : ''),
       allowNote: true,
       notePlaceholder: '放宽理由 / 排除口径，例如 只处理 P0、P1',
+      ...(breakdown.length ? { breakdown } : {}),
       options: [
         { id: 'relax', label: '放宽上限（上线前人工过一遍）', detail: '改 release-policy.json 的人工项上限并写明理由；这些项仍要在上线前人工确认并留记录' },
         { id: 'exclude', label: '明确排除在本次范围外', detail: '登记为范围外条件，不声称已修；发布结论保持 conditional，报告里写清排除口径' }

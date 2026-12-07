@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.32.61
+
+- 修一个会误导决策的算错：收尾把「已授权、AI 可批量处理」的规则族又算进了「人工判断」，本项目上凭空多出 2197 项，`3131` 其实是 `934`。现在人工项只统计真正没被任何规则族覆盖的项（`reportOnlyTotal - familyCoveredTotal - backlogCount`）
+- 「人工判断」不再只给一个数字：`final-report.json` 新增 `manualBreakdown`（每类条数 + 为什么人工 + 具体规则），终态 md 里也有一张「人工判断项构成」表
+- 侧栏发布策略卡直接把构成摊开：「规则表之外的规则 734 项 / 过宽异常捕获 76 / AST 语义规则 73 / 配置安全 48 / 依赖收敛 3」，每行给原因，规则多时只列前 4 条
+- 旧报告兼容：面板识别「`static-residual` 恰好等于可执行族合计」这个重复计数特征，从总数里剔除并在提示里写明原因，不必等重跑收尾才看到真数
+- 授权页补上以前完全隐形的 backlog：新增「规则表之外的 SpotBugs 项（未归类）」卡，写明共 79 条规则和各自条数（`SE_BAD_FIELD 191`、`UPM_UNCALLED_PRIVATE_METHOD 108`、`NM_FIELD_NAMING_CONVENTION 62`…），带范围、Top 文件与可展开的命中清单；规则多于 8 条时折叠成「另有 N 条规则」
+- `check-panel-html` 新增 `gateManualBreakdownShown` / `manualBreakdownNoDoubleCount` / `authorizationBacklogVisible` / `authorizationLongRuleListCollapsed` / `manualGateShowsComposition`
+
 ## 0.32.60
 
 - 不再用一句“该问题由 FindSecBugs 在字节码层识别为安全风险…把详情复制给 AI 评估”打发人。每条问题现在都给三行：**真实问题**（什么写法、为什么出事）、**风险**（会造成什么、攻击者能做什么）、**建议**（改哪一行）；右上角带严重度（严重/高危/中危/低危）

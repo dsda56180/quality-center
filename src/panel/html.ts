@@ -540,6 +540,19 @@ export function getHtml(nonce: string): string {
   .gate-body { display: grid; gap: 2px; min-width: 0; flex: 1 1 auto; width: 100%; font-size: 11.5px; line-height: 1.45; }
   .gate-body b { font-weight: 600; }
   .gate-h { color: var(--vscode-descriptionForeground); font-size: 11px; }
+  /* 「3131 项」的构成：逐类摊开条数 + 原因 + 规则，别让用户对着总数盲签字 */
+  .gate-bds { display: grid; gap: 3px; margin-top: 5px; }
+  .gate-bd {
+    display: grid; gap: 1px; padding: 4px 6px;
+    border-left: 2px solid var(--vscode-panel-border, rgba(128, 128, 128, .5));
+    background: var(--vscode-textBlockQuote-background, rgba(128, 128, 128, .08));
+  }
+  .gate-bd-top { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+  .gate-bd-top b { flex: 1 1 auto; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+  .gate-bd-n { flex: 0 0 auto; font-size: 10px; opacity: .85; font-variant-numeric: tabular-nums; }
+  .gate-bd-why { color: var(--vscode-descriptionForeground); font-size: 10.5px; overflow-wrap: anywhere; }
+  .gate-bd-rules { font-size: 10px; color: var(--vscode-descriptionForeground); overflow-wrap: anywhere; }
+  .gate-rule { font-size: 10px; padding: 0 3px; border-radius: 2px; background: var(--vscode-textCodeBlock-background, rgba(128, 128, 128, .18)); word-break: break-all; }
   /* 选项竖排：固定单列，每行都撑满同一宽度、左对齐，窄侧栏里不会出现“孤零零换行”的错位感 */
   .gate-opts { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; margin-top: 4px; }
   .gate-opt {
@@ -2221,10 +2234,22 @@ export function getHtml(nonce: string): string {
             ? '<input class="gate-note" data-gate-note="' + esc(ask.id) + '" value="' + esc(answer.note || '') +
               '" placeholder="' + esc(ask.notePlaceholder || '备注（可选）') + '" />'
             : '';
+          // 光给总数没法核对：把“这 N 项是什么、为什么算人工、具体哪条规则”摊在他眼前
+          var breakdown = (ask.breakdown || []).filter(function (row) { return row.count > 0; }).map(function (row) {
+            var rules = (row.rules || []).slice(0, 4).map(function (rule) {
+              return '<code class="gate-rule">' + esc(rule.rule) + '</code> ' + rule.count;
+            }).join(' · ');
+            return '<span class="gate-bd">' +
+              '<span class="gate-bd-top"><b>' + esc(row.label) + '</b><span class="gate-bd-n">' + row.count + ' 项</span></span>' +
+              '<span class="gate-bd-why">' + esc(row.why) + '</span>' +
+              (rules ? '<span class="gate-bd-rules">' + rules + '</span>' : '') +
+              '</span>';
+          }).join('');
           return '<div class="gate' + (answer.optionId || answer.note ? ' answered' : '') + '">' +
             '<span class="gate-n">' + (i + 1) + '</span>' +
             '<span class="gate-body"><b>' + esc(ask.title) + '</b>' +
             '<span class="gate-h">' + esc(ask.hint) + '</span>' +
+            (breakdown ? '<span class="gate-bds">' + breakdown + '</span>' : '') +
             (options || opener ? '<span class="gate-opts">' + options + opener + '</span>' : '') +
             note +
             '</span></div>';
