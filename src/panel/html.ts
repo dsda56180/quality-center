@@ -513,7 +513,17 @@ export function getHtml(nonce: string): string {
   .pipeline-row.done .pipeline-label { opacity: .6; }
   .pipeline-row.current .pipeline-label { font-weight: 600; }
   .pipeline-row.blocked .pipeline-label { color: var(--vscode-errorForeground, #f48771); font-weight: 600; }
-  .pipeline-next { margin-top: 6px; font-size: 10px; opacity: .88; word-break: break-word; }
+  .pipeline-next { margin-top: 6px; font-size: 11px; opacity: .92; word-break: break-word; }
+  /* “需要你决定”的逐条清单：和 AI 报告里的三项一一对应，不再各说一句 */
+  .pipeline-gates { display: grid; gap: 7px; }
+  .pipeline-gates-head { font-weight: 600; font-size: 11.5px; }
+  .gate { display: flex; gap: 6px; align-items: flex-start; }
+  .gate-n { flex: 0 0 auto; margin-top: 1px; width: 15px; height: 15px; border-radius: 50%; text-align: center;
+    line-height: 15px; font-size: 9px; background: var(--vscode-badge-background, rgba(128,128,128,.35));
+    color: var(--vscode-badge-foreground, inherit); }
+  .gate-body { display: grid; gap: 2px; min-width: 0; font-size: 11.5px; line-height: 1.45; }
+  .gate-body b { font-weight: 600; }
+  .gate-h { color: var(--vscode-descriptionForeground); font-size: 11px; }
   /* 两列等宽网格：主操作占整行，其余动作各占一格，避免长短不一的按钮把行拉乱 */
   .pipeline-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 6px; }
   .pipeline-actions button { width: 100%; min-height: 26px; padding: 4px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -2029,31 +2039,69 @@ export function getHtml(nonce: string): string {
       state.next.blockers.forEach(function (b) { authLines.push(b.message || ''); });
     }
     var authRequired = authLines.some(function (line) {
-      return /待授权|未授权|authorization\.json|授权范围/.test(String(line));
+      return /待授权|未授权|authorization[.]json|授权范围/.test(String(line));
     });
     var auth = state.auth || {};
     var authMissing = !auth.active;
+    // 下一步必须和 AI 侧同一份结论：以前这里只从“决策/阻断”里挑一句，
+    // 于是面板说“把阻断交给 AI”，AI 却在报告里等你定三件事（构建归属、密钥方案、授权）。
+    // 现在把 readiness.blockers / conditions 里“只有人能决定”的项逐条摊开，跟 AI 报告逐条对齐。
+    var gateList = [];
     if (pendingRisks.length) {
-      nextText = '下一步：先决定 ' + pendingRisks.length + ' 张风险卡，完成后再交给 AI 继续' +
-        (planStale ? '（升级计划已过期，AI 会按 quality_next 提示重算基线）' : '');
-    } else if (hasRisks && planStale) {
-      nextText = '下一步：决策已完成，复制给 AI 继续；升级计划与当前 pom 不一致，AI 会按 quality_next 提示决定是否先重算基线';
-    } else if (hasRisks) {
-      nextText = undelivered
-        ? '下一步：决策已完成，复制给 AI 继续'
-        : '下一步：决策都已交付过，把剩余阻断交给 AI 继续';
-    } else if (blockers.length) {
-      nextText = '下一步：风险已处理，可以把剩余阻断交给 AI —— ' + blockers[0] +
-        (blockers.length > 1 ? '（共 ' + blockers.length + ' 项）' : '');
-    } else if (f && f.readiness && f.readiness.nextActions && f.readiness.nextActions.length) {
-      nextText = '下一步：' + f.readiness.nextActions[0];
-    } else if (state.next && state.next.why) {
-      nextText = '下一步：' + state.next.why;
-    } else {
-      nextText = '下一步：等待 AI 调用 quality_next 拉取最新阶段';
+      gateList.push({
+        t: '风险卡：还有 ' + pendingRisks.length + ' 张没拍板',
+        h: '在决策页逐张选方案，选任意一项即确认；AI 不会替你选。'
+      });
+    }
+    var secretBlocker = blockers.filter(function (line) { return /密钥|secret/i.test(String(line)); })[0];
+    if (secretBlocker) {
+      var secretNum = String(secretBlocker).match(/[0-9]+/);
+      gateList.push({
+        t: '密钥轮换：' + (secretNum ? '还有 ' + secretNum[0] + ' 项未轮换/清理' : String(secretBlocker).replace('仍有', '').trim()),
+        h: '轮换要在签发系统侧做，插件不能代做；给 AI 注入方案（环境变量名 / 配置中心 key）它才改引用。'
+      });
+    }
+    var buildBlocker = blockers.filter(function (line) { return /构建|package|测试项|InvalidTestClass|测试/.test(String(line)); })[0];
+    if (buildBlocker) {
+      gateList.push({
+        t: '构建门禁：' + String(buildBlocker),
+        h: '两条路：把测试归为 CI/profile 环境依赖，或逐个定位真实代码缺陷。选哪条要你明确说，AI 不会自己归因。'
+      });
     }
     if (authRequired && authMissing) {
-      nextText += '；还缺一次性授权，AI 会停在授权闸门等你';
+      gateList.push({
+        t: '一次性授权：authorization.json 还没生成',
+        h: '授权后 AI 才能按规则族批量处理未授权项；不授权它只能停在闸门或写进终态报告。'
+      });
+    }
+    var thresholdLine = (f && f.readiness && f.readiness.conditions ? f.readiness.conditions : []).filter(function (line) {
+      return /人工判断|范围决策|明确排除/.test(String(line));
+    })[0];
+    if (thresholdLine && !gateList.length) {
+      gateList.push({ t: String(thresholdLine), h: '这是发布策略阈值：要么放宽阈值，要么在范围决策里明确排除。' });
+    }
+    if (planStale) {
+      gateList.push({
+        t: '升级计划已过期（pom 已改）',
+        h: '复制给 AI 后它按 quality_next 提示决定是否先重算基线；这不是回滚。'
+      });
+    }
+
+    if (!gateList.length) {
+      if (hasRisks && undelivered) {
+        nextText = '下一步：决策已完成，复制给 AI 继续';
+      } else if (hasRisks) {
+        nextText = '下一步：决策都已交付过，把剩余阻断交给 AI 继续';
+      } else if (blockers.length) {
+        nextText = '下一步：可以把剩余阻断交给 AI —— ' + blockers[0] +
+          (blockers.length > 1 ? '（共 ' + blockers.length + ' 项）' : '');
+      } else if (f && f.readiness && f.readiness.nextActions && f.readiness.nextActions.length) {
+        nextText = '下一步：' + f.readiness.nextActions[0];
+      } else if (state.next && state.next.why) {
+        nextText = '下一步：' + state.next.why;
+      } else {
+        nextText = '下一步：等待 AI 调用 quality_next 拉取最新阶段';
+      }
     }
 
     // 一张卡只问一件事：主操作（整行）按当前状态给；其余动作两列等宽、用颜色区分性质。
@@ -2080,12 +2128,25 @@ export function getHtml(nonce: string): string {
         ' 生效中' + (auth.expiresAt ? '（' + esc(String(auth.expiresAt).slice(0, 10)) + ' 到期）' : '') + '</div>';
     }
 
+    var nextBlock;
+    if (gateList.length) {
+      nextBlock = '<div class="pipeline-next"><div class="pipeline-gates">' +
+        '<div class="pipeline-gates-head">下一步 · ' + gateList.length + ' 件事等你定（AI 就停在这里）</div>' +
+        gateList.map(function (gate, i) {
+          return '<div class="gate"><span class="gate-n">' + (i + 1) + '</span>' +
+            '<span class="gate-body"><b>' + esc(gate.t) + '</b>' +
+            '<span class="gate-h">' + esc(gate.h) + '</span></span></div>';
+        }).join('') +
+        '</div></div>';
+    } else {
+      nextBlock = '<div class="pipeline-next">' + esc(nextText) + '</div>';
+    }
+
     el.className = 'pipeline on';
     el.innerHTML =
       '<div class="pipeline-head"><span>流程 · 当前 ' + esc(currentLabel) + '</span>' +
       '<span class="pipeline-state">' + esc(statusText) + ' · ' + Math.max(0, Math.min(index, FLOW_PHASES.length)) + '/' + FLOW_PHASES.length + '</span></div>' +
-      '<div class="pipeline-list">' + rows + '</div>' +
-      '<div class="pipeline-next">' + esc(nextText) + '</div>' + actions;
+      '<div class="pipeline-list">' + rows + '</div>' + nextBlock + actions;
     el.onclick = function (event) {
       var target = event.target;
       if (!target || !target.getAttribute) {

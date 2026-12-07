@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.32.53
+
+- 侧栏「下一步」不再只挑一句阻断：把 `readiness.blockers / conditions` 里**只有人能定**的项逐条摊成清单（风险卡待拍板、密钥轮换、构建门禁、一次性授权、发布策略阈值、计划过期），标题写「下一步 · N 件事等你定（AI 就停在这里）」，与 AI final-report 里的「需要你决定」逐条对齐，不再各说一句话
+- 每条清单项 = 加粗结论 + 一行灰字说明「为什么必须你定 / 你能怎么选」，例如构建门禁写明两条路（CI/profile 环境依赖 or 逐个定位真实代码缺陷）且「AI 不会自己归因」
+- 清单为空时才回落到原来的单句下一步，面板不会出现空白区
+- 修面板内联脚本里 `\d`、`\s`、`\.` 被 TS 模板字符串吞掉反斜杠的问题（`/^仍有\s*/` 实际编译成 `/^仍有s*/`，导致密钥那条标题带出多余空格并重复「密钥」二字）；改用 `[0-9]`、`[.]`、`trim()` 写法
+- `scripts/check-panel-html.cjs` 新增 `pipelineListsEveryHumanGate` / `pipelineGatesFallback` / `panelRegexNoBackslash` 三条断言，防止清单退回单句、以及反斜杠正则再被吞
+- 用内置浏览器在 718px 视口渲染真实 `final-report.json` 实测：4 条清单全部出齐（密钥 7 项 / 构建门禁 / 授权 / 计划过期），横向溢出 0，按钮 663×26 与 329×26 不变形
+
 ## 0.32.52
 
 - 授权页排版修正：长路径/长类名会把卡片顶出边框，现在所有块都 `overflow-wrap: anywhere`、卡片 `overflow: hidden`，`code` 用 `word-break: break-all`
