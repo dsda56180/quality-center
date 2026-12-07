@@ -424,6 +424,9 @@ const checks = {
     h.includes('flex: 1 1 auto; width: 100%') && h.includes('gate-dot') && h.includes('gate-opt-text'),
   // 每个问题的备注框给各自的例子，别统一写“变量名/先修哪个类”
   gateNotePlaceholders: gates.includes('notePlaceholder') && gates.includes('QC_DB_PASSWORD'),
+  // 答过的问题要收成「已定案」：不占待答数字、写清哪天定的、能重选；且答案跨轮次保留
+  gateDecidedCollapsed: h.includes('gate-done-list') && h.includes('项已定案') && h.includes('不再问你') && h.includes('gate-redo'),
+  gateDecidedKeepsAnswer: gates.includes("if (!ask || ask.options.length === 0)") && gates.includes('alive[id] = answer;') && agentPromptSrc.includes('项目级长期决定'),
   // 面板内联脚本不能出现依赖反斜杠的正则（TS 模板字符串会吞掉 backslash）
   panelRegexNoBackslash: !/match\(\/\\[a-z]/.test(h) && !/[^\\]\\d\+/.test(h),
   // 每秒定时重绘不能重建节点：否则鼠标停在按钮上，title 提示会被反复打断，看着像一直闪

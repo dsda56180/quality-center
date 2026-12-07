@@ -575,7 +575,7 @@ export function buildAgentPrompt(root: string, options: AgentPromptOptions = {})
     '7. 收尾时看 `completion` 与 `scopeCoverage`：授权了 static/code/secrets 但 `status=not-run` 的，不得写成“全部完成”；`status=completed` 只代表本轮收尾，发布结论看 `releaseReady`/`readiness`。',
     '8. 本轮没收盘就不要重开：`quality_next` 返回 `state=unfinished` 或 run 的 `needsContinue=true` 时，说明事实已就绪但本轮未收尾；继续复用同一 runId 与基线，不新建 run、不重建基线，也不要让用户重新描述任务。确认没有后续动作（含静态/密钥阶段）后，必须显式调用 `quality_finalize`。',
     '9. `quality_rule_family` 只接受当前规则表内的 familyId：返回 `isError` 时按 `validFamilyIds` 改正，不重试同一个未知 ID，也不要把 backlog 规则名当成族；只有 rejected/manual 才让该族退出可执行项。',
-    '10. 需要用户拍板的项（构建门禁归属、密钥引用方式、授权、阈值、计划过期）先读 `.quality-center/gate-answers.json`：里面有答案就按答案执行，不要再用报告复述问题。没有答案时，把 `readiness` 里这几项**整理成带选项的问题直接问**（每条 2-3 个选项 + 允许一句备注），不要输出「需要你决定的下一步」这类清单式报告。'
+    '10. 需要用户拍板的项（构建门禁归属、密钥引用方式、授权、阈值、计划过期）先读 `.quality-center/gate-answers.json`：里面有答案就按答案执行，不要再用报告复述问题。这些答案是**项目级长期决定**（带 at 时间戳），跨 run、跨轮次都有效，除非文件里的答案被改掉或删掉，否则不要重新问同一件事；答案只决定“这件事怎么办”，不会自动解除门禁——密钥没轮换、构建没过，仍要如实写进阻断与遗留。没有答案时，把 `readiness` 里这几项**整理成带选项的问题直接问**（每条 2-3 个选项 + 允许一句备注），不要输出「需要你决定的下一步」这类清单式报告。'
   );
 
   if (autopilot) {

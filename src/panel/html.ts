@@ -562,6 +562,19 @@ export function getHtml(nonce: string): string {
     border: 1px solid var(--vscode-input-border, var(--vscode-panel-border)); border-radius: 3px;
   }
   .gate.answered .gate-n { background: var(--vscode-button-background, #0e639c); color: var(--vscode-button-foreground, #fff); }
+  /* 已定案的那几条收成一行：不占“等你定”的数字，但能看见当时选了什么、哪天定的、随时能重选 */
+  .gate-done-list { display: grid; gap: 4px; margin-top: 8px; padding-top: 6px; border-top: 1px dashed var(--vscode-panel-border, rgba(128, 128, 128, .35)); }
+  .gate-done { display: flex; gap: 6px; align-items: flex-start; font-size: 11px; line-height: 1.45; }
+  .gate-done-mark { flex: 0 0 auto; color: var(--vscode-testing-iconPassed, #3fa34d); }
+  .gate-done-text { flex: 1 1 auto; min-width: 0; color: var(--vscode-descriptionForeground); }
+  .gate-done-text b { color: var(--vscode-foreground); font-weight: 600; }
+  .gate-done-at { display: block; font-size: 10px; opacity: .85; }
+  .gate-redo {
+    flex: 0 0 auto; padding: 0 6px; height: 18px; font-size: 10px; line-height: 16px;
+    background: transparent; color: var(--vscode-textLink-foreground, #3794ff);
+    border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, .45)); border-radius: 3px;
+  }
+  .gate-redo:hover { background: var(--vscode-list-hoverBackground, rgba(90, 93, 94, .35)); }
   /* 两列等宽网格：主操作占整行，其余动作各占一格，避免长短不一的按钮把行拉乱 */
   .pipeline-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 6px; }
   .pipeline-actions button { width: 100%; min-height: 26px; padding: 4px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -2097,6 +2110,14 @@ export function getHtml(nonce: string): string {
     var answerableCount = gateAsks.filter(function (ask) {
       return ask.options && ask.options.length > 0;
     }).length;
+    // 答过的项就是“已定案”：收起来、不再占“等你定”的数字、也不再三番五次问你；
+    // 想改主意点「重选」即可（会清空这条答案，重新展开）。
+    var doneAsks = gateAsks.filter(function (ask) {
+      return ask.options && ask.options.length > 0 && gateAnswers[ask.id];
+    });
+    var openAsks = gateAsks.filter(function (ask) {
+      return !(ask.options && ask.options.length > 0 && gateAnswers[ask.id]);
+    });
 
     if (!gateAsks.length) {
       if (hasRisks && undelivered) {
@@ -2146,13 +2167,35 @@ export function getHtml(nonce: string): string {
 
     var nextBlock;
     if (gateAsks.length) {
+      var doneBlock = doneAsks.length
+        ? '<div class="gate-done-list">' + doneAsks.map(function (ask) {
+          var answer = gateAnswers[ask.id] || {};
+          var option = (ask.options || []).filter(function (item) { return item.id === answer.optionId; })[0];
+          // “已定案”只表示不再问你，不等于门禁解除：安全和构建该拦还是要拦，必须写出来
+          var warnMap = {
+            'secrets:defer': '定案≠已轮换：安全门禁仍会挡发布，报告里记为遗留',
+            'build-gate:defer': '构建仍未通过，不能出“可上线”结论',
+            'auth:deny': '未授权项仍会写进终态报告，不会被算成已修',
+            'plan-stale:keep': '进度按旧计划不可信，重算前别声称“已全部生效”'
+          };
+          var warn = warnMap[ask.id + ':' + (answer.optionId || '')] || '';
+          return '<div class="gate-done">' +
+            '<span class="gate-done-mark">✓</span>' +
+            '<span class="gate-done-text"><b>' + esc(ask.title) + '</b> → ' + esc(option ? option.label : '只写了备注') +
+            (answer.note ? '（' + esc(answer.note) + '）' : '') +
+            '<span class="gate-done-at">' + esc(String(answer.at || '').slice(0, 10)) + ' 已定，不再问你' +
+            (warn ? ' · ' + esc(warn) : '') + '</span></span>' +
+            '<button class="gate-redo" data-gate-ask="' + esc(ask.id) + '" data-gate-opt="" data-gate-clear="1" title="清空这条答案，重新选（改主意用这个）">重选</button>' +
+            '</div>';
+        }).join('') + '</div>'
+        : '';
       nextBlock = '<div class="pipeline-next"><div class="pipeline-gates">' +
-        '<div class="pipeline-gates-head">下一步 · ' + gateAsks.length + ' 件事等你定' +
-        (answerableCount > 0 ? '（已答 ' + answeredCount + '/' + answerableCount + '）' : '') + '</div>' +
-        (answerableCount > 0
-          ? '<div class="pipeline-gates-note">点选项即作答，答案写进 .quality-center/gate-answers.json；答完点下面「复制答复给 AI」，它就不用再问一遍。</div>'
+        '<div class="pipeline-gates-head">下一步 · ' + openAsks.length + ' 件事等你定' +
+        (doneAsks.length ? ' · ' + doneAsks.length + ' 项已定案' : '') + '</div>' +
+        (openAsks.some(function (ask) { return ask.options && ask.options.length > 0; })
+          ? '<div class="pipeline-gates-note">点选项即作答，答案写进 .quality-center/gate-answers.json，之后按项目记住、不再问你；答完点下面「复制答复给 AI」。</div>'
           : '') +
-        gateAsks.map(function (ask, i) {
+        openAsks.map(function (ask, i) {
           var answer = gateAnswers[ask.id] || {};
           // 选项竖排、每行等宽左对齐：窄侧栏里胶囊换行会留下孤零零的一颗，看着像错位
           var options = (ask.options || []).map(function (option) {
@@ -2179,7 +2222,7 @@ export function getHtml(nonce: string): string {
             note +
             '</span></div>';
         }).join('') +
-        '</div></div>';
+        '</div>' + doneBlock + '</div>';
     } else {
       nextBlock = '<div class="pipeline-next">' + esc(nextText) + '</div>';
     }

@@ -65,15 +65,23 @@ export function writeGateAnswer(root: string, askId: string, optionId: string, n
   return answers;
 }
 
-/** 只保留仍然成立的答案：问题消失了（例如密钥已经轮换完），旧答案不再显示为“已答” */
+/** 只丢掉“选项已经不适用”的答案；问题这轮没出现要保留——那是项目级决定，下次出现仍是已定案 */
 export function pruneAnswers(asks: GateAsk[], answers: GateAnswerMap): GateAnswerMap {
   const alive: GateAnswerMap = {};
-  for (const ask of asks) {
-    const answer = answers[ask.id];
-    if (!answer) continue;
-    if (ask.options.length === 0) continue;
-    if (!ask.options.some((option) => option.id === answer.optionId) && !(answer.note ?? '').trim()) continue;
-    alive[ask.id] = answer;
+  const byId = new Map(asks.map((ask) => [ask.id, ask]));
+  for (const [id, answer] of Object.entries(answers)) {
+    const ask = byId.get(id);
+    if (!ask || ask.options.length === 0) {
+      alive[id] = answer;
+      continue;
+    }
+    if (answer.optionId && !ask.options.some((option) => option.id === answer.optionId)) {
+      // 选项本身没了（规则改了），旧答案作废，重新问
+      continue;
+    }
+    if (answer.optionId || (answer.note ?? '').trim()) {
+      alive[id] = answer;
+    }
   }
   return alive;
 }
@@ -116,7 +124,7 @@ export function buildGateAsks(input: {
       options: [
         { id: 'env', label: '环境变量引用', detail: '改成 ${ENV_NAME} 占位，部署侧注入；备注里写变量名' },
         { id: 'config-center', label: '配置中心 key', detail: '改成配置中心 key，由配置中心下发；备注里写 key 前缀' },
-        { id: 'defer', label: '本轮只报告', detail: '不改引用，未轮换项写进终态报告与 carryover' }
+        { id: 'defer', label: '只报告，不改引用', detail: '不改引用，未轮换项写进终态报告与 carryover' }
       ]
     });
   }
@@ -132,7 +140,7 @@ export function buildGateAsks(input: {
       options: [
         { id: 'ci', label: '归为 CI/profile 环境依赖', detail: '本地 package 不含测试，测试在 CI 跑；报告里登记为该门禁口径' },
         { id: 'fix', label: '逐个定位真实缺陷', detail: '按失败用例逐个修到 package 通过；备注写优先修的类名' },
-        { id: 'defer', label: '本轮不修', detail: '构建失败写进报告，不允许出“可上线”结论' }
+        { id: 'defer', label: '不修，只记录', detail: '构建失败写进报告，不允许出“可上线”结论' }
       ]
     });
   }
@@ -145,7 +153,7 @@ export function buildGateAsks(input: {
       hint: '授权后 AI 才能按规则族批量处理；不授权它只能停在闸门或写进报告。',
       allowNote: false,
       options: [
-        { id: 'deny', label: '本轮不授权', detail: '未授权项保留为条件项，写进终态报告，不声称已修' }
+        { id: 'deny', label: '不授权，写进报告', detail: '未授权项保留为条件项，写进终态报告，不声称已修' }
       ],
       open: 'authorization'
     });
@@ -179,7 +187,7 @@ export function buildGateAsks(input: {
       allowNote: false,
       options: [
         { id: 'replan', label: '先重算计划', detail: 'quality_upgrade_plan(replace=true) 后继续' },
-        { id: 'keep', label: '沿用旧计划', detail: '不重算，但要按丢弃的进度重新核对，不能报“已全部生效”' }
+        { id: 'keep', label: '沿用旧计划（不重算）', detail: '不重算，但要按丢弃的进度重新核对，不能报“已全部生效”' }
       ]
     });
   }
@@ -196,11 +204,12 @@ export function buildGatePrompt(asks: GateAsk[], answers: GateAnswerMap): string
   for (const ask of answered) {
     const answer = answers[ask.id];
     const option = ask.options.find((item) => item.id === answer.optionId);
-    lines.push(`- ${ask.title} → ${option ? option.label : answer.optionId}${answer.note ? `（${answer.note}）` : ''}`);
+    lines.push(`- ${ask.title} → ${option ? option.label : '只写了备注'}${answer.note ? `（${answer.note}）` : ''}`);
   }
   if (missing.length > 0) {
     lines.push(`仍未答：${missing.map((ask) => ask.title).join('；')}`);
   }
-  lines.push('答案同时写在 .quality-center/gate-answers.json。按它执行到收尾；只有出现新的、必须我决定的问题才停下来问，不要再输出整份“需要你决定的下一步”。');
+  lines.push('答案同时写在 .quality-center/gate-answers.json：这些是项目级决定，跨轮次有效，按它执行、不要再问同一件事；只有答案被改掉或删掉才重新问。按它执行到收尾；只有出现新的、必须我决定的问题才停下来问，不要再输出整份“需要你决定的下一步”。');
   return lines.join('\n');
 }
+
