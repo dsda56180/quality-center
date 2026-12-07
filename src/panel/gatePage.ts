@@ -1,0 +1,242 @@
+/**
+ * 「需要你决定」页：在编辑器标签里逐条作答，一次确认后落盘。
+ *
+ * 原来这些带选项的问题直接长在 340px 侧栏里：点一下选项就算作答，立刻写 gate-answers.json，
+ * 没有确认步骤（误点只能「重选」），答完还得再点一次「复制答复给 AI」。
+ * 授权页和决策页都是「点入口 → 编辑器新标签里看清楚 → 确认」，这里保持同一条路：
+ * 侧栏只留构成和入口，选项与确认都在本页。
+ */
+export interface GatePageOption {
+  id: string;
+  label: string;
+  detail: string;
+}
+
+export interface GatePageAsk {
+  id: string;
+  title: string;
+  hint: string;
+  options: GatePageOption[];
+  allowNote: boolean;
+  notePlaceholder?: string;
+  breakdown?: Array<{
+    label: string;
+    count: number;
+    why: string;
+    rules?: Array<{ rule: string; count: number }>;
+  }>;
+  /** 已定案的答案（有值就以选中态展示，方便改主意） */
+  answer?: { optionId?: string; note?: string; at?: string };
+}
+
+export interface GatePageInput {
+  project: string;
+  nonce: string;
+  cspSource: string;
+  signer: string;
+  asks: GatePageAsk[];
+}
+
+function esc(value: unknown): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function breakdownHtml(ask: GatePageAsk): string {
+  const rows = (ask.breakdown || []).filter((row) => row.count > 0);
+  if (!rows.length) return '';
+  return `<div class="bds">${rows
+    .map((row) => {
+      const rules = (row.rules || [])
+        .slice(0, 6)
+        .map((rule) => `<code>${esc(rule.rule)}</code> ${esc(rule.count)}`)
+        .join(' · ');
+      return `<div class="bd">
+        <div class="bd-top"><b>${esc(row.label)}</b><span class="bd-n">${esc(row.count)} 项</span></div>
+        <div class="bd-why">${esc(row.why)}</div>
+        ${rules ? `<div class="bd-rules">${rules}</div>` : ''}
+      </div>`;
+    })
+    .join('')}</div>`;
+}
+
+function askHtml(ask: GatePageAsk, index: number): string {
+  const answer = ask.answer || {};
+  const saved = Boolean(answer.optionId || answer.note);
+  const options = ask.options
+    .map((option) => {
+      const on = answer.optionId === option.id;
+      return `<label class="opt${on ? ' on' : ''}">
+        <input type="radio" name="ask:${esc(ask.id)}" value="${esc(option.id)}"${on ? ' checked' : ''}>
+        <span class="opt-text"><b>${esc(option.label)}</b><span class="opt-detail">${esc(option.detail)}</span></span>
+      </label>`;
+    })
+    .join('');
+  const note = ask.allowNote
+    ? `<input class="note" data-gate-note="${esc(ask.id)}" value="${esc(answer.note || '')}"
+        placeholder="${esc(ask.notePlaceholder || '备注（可选）')}">`
+    : '';
+  const savedLine = saved
+    ? `<div class="saved">已定案${answer.at ? '（' + esc(String(answer.at).slice(0, 10)) + '）' : ''}，改主意直接重选再保存</div>`
+    : '';
+  return `<section class="card" data-ask-card="${esc(ask.id)}">
+    <div class="card-head">
+      <span class="card-n">${index + 1}</span>
+      <h2>${esc(ask.title)}</h2>
+      ${ask.options.length ? '' : '<span class="badge">入口在别的页</span>'}
+    </div>
+    <div class="card-hint">${esc(ask.hint)}</div>
+    ${breakdownHtml(ask)}
+    ${options ? `<div class="opts">${options}</div>` : ''}
+    ${note}
+    ${savedLine}
+  </section>`;
+}
+
+export function getGatePageHtml(input: GatePageInput): string {
+  const asks = input.asks;
+  const cards = asks.map(askHtml).join('');
+  return `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${input.cspSource} 'unsafe-inline'; script-src 'nonce-${input.nonce}';">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>质量中心 · 需要你决定</title>
+<style>
+  body { font-family: var(--vscode-font-family); color: var(--vscode-foreground);
+    background: var(--vscode-editor-background); margin: 0; padding: 20px 28px 96px; font-size: 13px; line-height: 1.6; overflow-x: hidden; }
+  .wrap { max-width: 880px; margin: 0 auto; min-width: 0; }
+  .card, .card-hint, .bd, .bd-why, .bd-rules, .opt-detail, .foot-note { overflow-wrap: anywhere; word-break: break-word; min-width: 0; }
+  h1 { font-size: 18px; font-weight: 600; margin: 0 0 4px; }
+  .sub { color: var(--vscode-descriptionForeground); font-size: 12px; margin-bottom: 14px; }
+  .banner { margin: 0 0 12px; padding: 8px 10px; border-radius: 4px; font-size: 12px;
+    border: 1px solid var(--vscode-inputValidation-warningBorder, rgba(200,160,0,.5));
+    background: var(--vscode-inputValidation-warningBackground, rgba(200,160,0,.08)); }
+  .banner.err { border-color: var(--vscode-inputValidation-errorBorder, rgba(220,60,60,.6));
+    background: var(--vscode-inputValidation-errorBackground, rgba(220,60,60,.08)); }
+  .card { border: 1px solid var(--vscode-panel-border, rgba(128,128,128,.35)); border-radius: 6px;
+    padding: 12px 14px; margin-bottom: 12px; background: var(--vscode-editorWidget-background, transparent); }
+  .card-head { display: flex; align-items: baseline; gap: 8px; }
+  .card-n { flex: 0 0 auto; min-width: 18px; height: 18px; border-radius: 9px; text-align: center; line-height: 18px;
+    font-size: 11px; color: var(--vscode-badge-foreground, #fff); background: var(--vscode-badge-background, #616161); }
+  .card-head h2 { font-size: 13px; font-weight: 600; margin: 0; flex: 1 1 auto; min-width: 0; }
+  .badge { flex: 0 0 auto; font-size: 10px; padding: 1px 6px; border-radius: 8px;
+    border: 1px solid var(--vscode-panel-border, rgba(128,128,128,.45)); color: var(--vscode-descriptionForeground); }
+  .card-hint { margin-top: 6px; color: var(--vscode-descriptionForeground); font-size: 12px; }
+  .bds { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+  .bd { padding: 6px 8px; border-radius: 4px; background: var(--vscode-textBlockQuote-background, rgba(128,128,128,.1)); }
+  .bd-top { display: flex; align-items: baseline; gap: 8px; }
+  .bd-top b { font-weight: 600; }
+  .bd-n { margin-left: auto; font-size: 11px; color: var(--vscode-descriptionForeground); }
+  .bd-why { font-size: 12px; color: var(--vscode-descriptionForeground); margin-top: 2px; }
+  .bd-rules { margin-top: 3px; font-size: 11px; color: var(--vscode-descriptionForeground); }
+  .bd-rules code { font-family: var(--vscode-editor-font-family, monospace); font-size: 11px; }
+  .opts { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+  .opt { display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; border-radius: 4px; cursor: pointer;
+    border: 1px solid var(--vscode-panel-border, rgba(128,128,128,.35)); }
+  .opt:hover { background: var(--vscode-list-hoverBackground, rgba(128,128,128,.12)); }
+  .opt.on { border-color: var(--vscode-focusBorder, #007fd4); background: var(--vscode-list-activeSelectionBackground, rgba(0,120,212,.18)); }
+  .opt input { flex: 0 0 auto; margin: 3px 0 0; }
+  .opt-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+  .opt-text b { font-weight: 600; }
+  .opt-detail { font-size: 11px; color: var(--vscode-descriptionForeground); margin-top: 1px; }
+  .note { margin-top: 8px; width: 100%; box-sizing: border-box; padding: 6px 8px; font-size: 12px;
+    color: var(--vscode-input-foreground, inherit); background: var(--vscode-input-background, transparent);
+    border: 1px solid var(--vscode-input-border, rgba(128,128,128,.45)); border-radius: 3px; }
+  .saved { margin-top: 6px; font-size: 11px; color: var(--vscode-testing-iconPassed, #3fa53f); }
+  .foot { position: sticky; bottom: 0; margin-top: 18px; padding: 12px 0; display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+    border-top: 1px solid var(--vscode-panel-border, rgba(128,128,128,.35)); background: var(--vscode-editor-background); }
+  .foot button { flex: 0 0 auto; padding: 6px 16px; border-radius: 3px; font-size: 13px; cursor: pointer; border: 1px solid transparent; white-space: nowrap; }
+  .foot .primary { background: var(--vscode-button-background, #0e639c); color: var(--vscode-button-foreground, #fff); }
+  .foot .primary:hover { background: var(--vscode-button-hoverBackground, #1177bb); }
+  .foot .secondary { background: var(--vscode-button-secondaryBackground, #3a3d41); color: var(--vscode-button-secondaryForeground, #fff); }
+  .foot-note { font-size: 11px; color: var(--vscode-descriptionForeground); flex: 1 1 100%; min-width: 0; }
+  .empty { color: var(--vscode-descriptionForeground); font-size: 12px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>需要你决定</h1>
+  <div class="sub">项目 ${esc(input.project)} · 操作人 ${esc(input.signer)}。这些都是只有人能定的项：选完点「保存这些选择」，答案写进 <code>.quality-center/gate-answers.json</code>；点「保存并复制给 AI」会把选择拼成一段指令一并复制，贴给 AI 它就不再问你第二遍。</div>
+  <div id="err"></div>
+  ${asks.length ? cards : '<div class="empty">现在没有需要你决定的事项。</div>'}
+  <div class="foot">
+    <button class="primary" id="save">保存这些选择</button>
+    <button class="secondary" id="save-copy">保存并复制给 AI</button>
+    <button class="secondary" id="close">取消</button>
+    <span class="foot-note" id="state">还没有保存改动</span>
+  </div>
+</div>
+<script nonce="${input.nonce}">
+  const vscode = acquireVsCodeApi();
+
+  function showErrors(lines) {
+    const slot = document.getElementById('err');
+    if (!slot) return;
+    slot.innerHTML = (lines || []).length
+      ? '<div class="banner err">' + lines.map(function (line) { return String(line).replace(/[<>&]/g, ''); }).join('<br>') + '</div>'
+      : '';
+    if (lines && lines.length) slot.scrollIntoView({ block: 'nearest' });
+  }
+
+  function collect(copy) {
+    const answers = {};
+    Array.prototype.slice.call(document.querySelectorAll('[data-ask-card]')).forEach(function (card) {
+      const id = card.getAttribute('data-ask-card');
+      const picked = card.querySelector('input[type=radio]:checked');
+      const noteBox = card.querySelector('[data-gate-note]');
+      const note = noteBox ? String(noteBox.value || '').trim() : '';
+      if (picked || note) answers[id] = { optionId: picked ? picked.value : '', note: note };
+    });
+    if (!Object.keys(answers).length) {
+      showErrors(['一个问题都没选：至少选一项（或写一句备注）再保存。']);
+      return;
+    }
+    const state = document.getElementById('state');
+    if (state) state.textContent = '正在保存…';
+    vscode.postMessage({ type: 'gatePageSave', answers: answers, copy: !!copy });
+  }
+
+  document.getElementById('save').addEventListener('click', function () { collect(false); });
+  document.getElementById('save-copy').addEventListener('click', function () { collect(true); });
+  document.getElementById('close').addEventListener('click', function () {
+    vscode.postMessage({ type: 'closeGate' });
+  });
+
+  // 选中态只在本页高亮，不改动盘上的答案：确认动作统一由底部按钮完成
+  document.addEventListener('change', function (event) {
+    const target = event.target;
+    if (!target || target.type !== 'radio') return;
+    const card = target.closest ? target.closest('[data-ask-card]') : null;
+    if (!card) return;
+    Array.prototype.slice.call(card.querySelectorAll('.opt')).forEach(function (row) {
+      const input = row.querySelector('input');
+      row.classList.toggle('on', !!(input && input.checked));
+    });
+    const state = document.getElementById('state');
+    if (state) state.textContent = '有未保存的改动';
+  });
+
+  window.addEventListener('message', function (event) {
+    const data = event.data || {};
+    if (data.type === 'gatePageErrors') {
+      showErrors(data.errors);
+      const state = document.getElementById('state');
+      if (state) state.textContent = '保存失败，见上方提示';
+      return;
+    }
+    if (data.type === 'gatePageSaved') {
+      showErrors([]);
+      const state = document.getElementById('state');
+      if (state) state.textContent = '已保存 ' + data.count + ' 项' + (data.copied ? '，并把答复复制到剪贴板' : '');
+    }
+  });
+</script>
+</body>
+</html>`;
+}

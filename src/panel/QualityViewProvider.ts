@@ -64,6 +64,7 @@ import {
 import { getHtml, Snapshot, SnapshotIssue } from './html';
 import { getDecisionsHtml } from './decisionsPage';
 import { getAuthorizationHtml, type AuthorizationFamily } from './authorizationPage';
+import { getGatePageHtml, type GatePageAsk } from './gatePage';
 import { buildAuthorizationFamilyCards } from './authorizationFamilies';
 import { buildGateAsks, buildGatePrompt, pruneAnswers, readGateAnswers, writeGateAnswer, type GateAsk } from '../gates';
 import { readReleaseGateHistory } from '../releaseGateHistory';
@@ -1037,6 +1038,8 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
   private decisionsPanel: vscode.WebviewPanel | undefined;
   /** 授权页：和决策页一样开独立标签，逐族给解释与样本 */
   private authorizationPanel: vscode.WebviewPanel | undefined;
+  /** 「需要你决定」页：发布策略/构建门禁这类带选项的问题统一在这里选完再确认 */
+  private gatePanel: vscode.WebviewPanel | undefined;
   /** 授权页里点命中行用的编辑器组：记住它，避免每点一次就新切一组 */
   private authorizationLocationColumn: vscode.ViewColumn | undefined;
   /** MCP 接入状态：面板只显示缓存，真正的检测由按钮/初始化触发 */
@@ -1897,7 +1900,7 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       'copyDrivePrompt', 'copyFlowPrompt', 'askAiDecisions', 'openDecisions', 'refreshDecisions',
       'closeDecisions', 'copyAllDecisions', 'copyScope', 'copyScopes', 'copyRemaining', 'copyReportOnly', 'analyzeStalePlan', 'checkMcp', 'openMcpConfig', 'open', 'openLink', 'openReport', 'openPlanDiff', 'saveSettings',
       'pauseScan', 'stopScan', 'cancelTask', 'openReleaseGate', 'previewReleaseWaiver',
-      'gateAnswer', 'copyGateAnswers'
+      'gateAnswer', 'copyGateAnswers', 'openGate'
     ]);
     if (message.type && !readOnly.has(message.type) && this.runLocked()) {
       void vscode.window.showWarningMessage(
@@ -2038,6 +2041,9 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
         break;
       case 'copyGateAnswers':
         await this.copyGateAnswers();
+        break;
+      case 'openGate':
+        await this.showGatePage();
         break;
       case 'askAiDecisions':
         await this.askAiDecisions();
@@ -4594,6 +4600,132 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
         : '还没有作答：复制的是缺口清单，先选一项再复制更省事。'
     );
     this.push();
+  }
+
+  /**
+   * 「需要你决定」页：发布策略、构建门禁这类带选项的问题，和授权/决策一样开独立标签，
+   * 在页里逐条选、一次确认，不再让侧栏里「点一下就算作答」。
+   */
+  private async showGatePage(): Promise<void> {
+    const root = this.runner.root();
+    if (!root) {
+      void vscode.window.showInformationMessage('还没有打开项目。');
+      return;
+    }
+    if (!this.gatePanel) {
+      this.gatePanel = vscode.window.createWebviewPanel(
+        'qualityCenterGate',
+        '质量中心 · 需要你决定',
+        vscode.ViewColumn.Active,
+        { enableScripts: true, retainContextWhenHidden: true }
+      );
+      this.gatePanel.onDidDispose(() => {
+        this.gatePanel = undefined;
+      });
+      this.gatePanel.webview.onDidReceiveMessage(
+        (message: {
+          type?: string;
+          answers?: Record<string, { optionId?: string; note?: string }>;
+          copy?: boolean;
+        }) => {
+          void this.handleGatePageMessage(message);
+        }
+      );
+    }
+    this.renderGatePage(root);
+    this.gatePanel.reveal(vscode.ViewColumn.Active, true);
+  }
+
+  /** 这一页只放「有选项、且不需要去授权/决策页」的问题 */
+  private gatePageAsks(root: string): GatePageAsk[] {
+    const run = runSnapshot(root);
+    const final = readFinalSummary(root, run);
+    let next: ReturnType<typeof buildNextAction> | undefined;
+    try {
+      next = fs.existsSync(path.join(root, 'pom.xml')) ? buildNextAction(root, { writeHandoff: false }) : undefined;
+    } catch {
+      next = undefined;
+    }
+    const asks = computeGateAsks(final, next, describeAuthorization(root), root);
+    const answers = pruneAnswers(asks, readGateAnswers(root));
+    return asks
+      .filter((ask) => (ask.options || []).length > 0 && !ask.open)
+      .map((ask) => ({
+        id: ask.id,
+        title: ask.title,
+        hint: ask.hint,
+        options: ask.options.map((option) => ({ id: option.id, label: option.label, detail: option.detail })),
+        allowNote: ask.allowNote,
+        notePlaceholder: ask.notePlaceholder,
+        breakdown: ask.breakdown,
+        answer: answers[ask.id]
+          ? { optionId: answers[ask.id].optionId, note: answers[ask.id].note, at: answers[ask.id].at }
+          : undefined
+      }));
+  }
+
+  private renderGatePage(root: string): void {
+    if (!this.gatePanel) return;
+    const asks = this.gatePageAsks(root);
+    this.gatePanel.title = `质量中心 · 需要你决定（${path.basename(root)}）`;
+    this.gatePanel.webview.html = getGatePageHtml({
+      project: path.basename(root),
+      nonce: createNonce(),
+      cspSource: this.gatePanel.webview.cspSource,
+      signer: os.userInfo().username || 'panel',
+      asks
+    });
+    this.log(`需要你决定页已渲染：${asks.length} 项`);
+  }
+
+  private async handleGatePageMessage(message: {
+    type?: string;
+    answers?: Record<string, { optionId?: string; note?: string }>;
+    copy?: boolean;
+  }): Promise<void> {
+    if (message.type === 'closeGate') {
+      this.gatePanel?.dispose();
+      return;
+    }
+    if (message.type !== 'gatePageSave') return;
+    const root = this.runner.root();
+    if (!root) return;
+    if (this.runLocked()) {
+      void this.gatePanel?.webview.postMessage({
+        type: 'gatePageErrors',
+        errors: ['Trae AI 正在执行质量任务：等它结束或接管后再作答。']
+      });
+      return;
+    }
+    const entries = Object.entries(message.answers || {});
+    if (!entries.length) {
+      void this.gatePanel?.webview.postMessage({
+        type: 'gatePageErrors',
+        errors: ['一个问题都没选：至少选一项（或写一句备注）再保存。']
+      });
+      return;
+    }
+    try {
+      entries.forEach(([askId, answer]) =>
+        writeGateAnswer(root, askId, String(answer.optionId ?? ''), answer.note ? String(answer.note) : undefined)
+      );
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      this.log(`保存需要你决定页失败：${detail}`);
+      void this.gatePanel?.webview.postMessage({ type: 'gatePageErrors', errors: [`保存失败：${detail}`] });
+      return;
+    }
+    this.log(`需要你决定页保存：${entries.map(([id, answer]) => `${id}=${answer.optionId ?? ''}`).join(', ')}`);
+    if (message.copy) {
+      await this.copyGateAnswers();
+    } else {
+      void vscode.window.showInformationMessage(
+        `已保存 ${entries.length} 项选择（.quality-center/gate-answers.json），AI 下一轮会按它执行。`
+      );
+    }
+    this.push();
+    // 重渲染让卡片显示「已定案」；页面顶部说明与构成保持同一份数据
+    this.renderGatePage(root);
   }
 
   private async copyFlowPrompt(): Promise<void> {

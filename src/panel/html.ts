@@ -2224,13 +2224,18 @@ export function getHtml(nonce: string): string {
       nextBlock = '<div class="pipeline-next"><div class="pipeline-gates">' +
         '<div class="pipeline-gates-head">下一步 · ' + openAsks.length + ' 件事等你定' +
         (doneAsks.length ? ' · ' + doneAsks.length + ' 项已定案' : '') + '</div>' +
-        (openAsks.some(function (ask) { return ask.options && ask.options.length > 0; })
-          ? '<div class="pipeline-gates-note">点选项即作答，答案写进 .quality-center/gate-answers.json，之后按项目记住、不再问你；答完点下面「复制答复给 AI」。</div>'
+        (openAsks.length
+          ? '<div class="pipeline-gates-note">这些问题的选项都在编辑器页里：逐条选、一次确认，答案写进 .quality-center/gate-answers.json；保存时可一并复制给 AI。</div>' +
+            (openAsks.some(function (ask) { return (ask.options || []).length > 0 && !ask.open; })
+              ? '<button class="gate-opt gate-open" data-open-gate="1" title="在编辑器新标签页里逐条选、一次确认，答案写到 .quality-center/gate-answers.json">去设置 · 逐条选完确认</button>'
+              : '')
           : '') +
         openAsks.map(function (ask, i) {
           var answer = gateAnswers[ask.id] || {};
-          // 选项竖排、每行等宽左对齐：窄侧栏里胶囊换行会留下孤零零的一颗，看着像错位
-          var options = (ask.options || []).map(function (option) {
+          // 带选项的问题统一去编辑器页作答：侧栏 340px 放不下确认步骤，点一下即写盘又没有回退余地。
+          // 入口在整块顶部只出现一次，每张卡不再各挂一颗一样的「去设置」。
+          var needsPage = (ask.options || []).length > 0 && !ask.open;
+          var options = needsPage ? '' : (ask.options || []).map(function (option) {
             var on = answer.optionId === option.id;
             return '<button class="gate-opt' + (on ? ' on' : '') + '" data-gate-ask="' + esc(ask.id) +
               '" data-gate-opt="' + esc(option.id) + '" title="' + esc(option.detail) + '">' +
@@ -2242,7 +2247,7 @@ export function getHtml(nonce: string): string {
           } else if (ask.open === 'decisions') {
             opener = '<button class="gate-opt gate-open" data-open-decisions="1" title="打开决策页逐张选方案">去决策</button>';
           }
-          var note = ask.allowNote
+          var note = ask.allowNote && !needsPage
             ? '<input class="gate-note" data-gate-note="' + esc(ask.id) + '" value="' + esc(answer.note || '') +
               '" placeholder="' + esc(ask.notePlaceholder || '备注（可选）') + '" />'
             : '';
@@ -2293,6 +2298,10 @@ export function getHtml(nonce: string): string {
       }
       if (target.getAttribute('data-copy-gate')) {
         vscode.postMessage({ type: 'copyGateAnswers' });
+        return;
+      }
+      if (target.getAttribute('data-open-gate')) {
+        vscode.postMessage({ type: 'openGate' });
         return;
       }
       // 点一个选项就是作答：不再要求“选完再点确认”，但备注框里的内容要一起带上

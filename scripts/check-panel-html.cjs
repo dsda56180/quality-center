@@ -15,6 +15,7 @@ const agentPromptSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'agentP
 const decisionsPage = fs.readFileSync(path.join(__dirname, '..', 'src', 'panel', 'decisionsPage.ts'), 'utf8');
 const authPage = fs.readFileSync(path.join(__dirname, '..', 'src', 'panel', 'authorizationPage.ts'), 'utf8');
 const gates = fs.readFileSync(path.join(__dirname, '..', 'src', 'gates.ts'), 'utf8');
+const gatePage = fs.readFileSync(path.join(__dirname, '..', 'src', 'panel', 'gatePage.ts'), 'utf8');
 const zh = fs.readFileSync(path.join(__dirname, '..', 'src', 'zh.ts'), 'utf8');
 let panelScriptOk = true;
 try {
@@ -459,6 +460,15 @@ const checks = {
     provider.includes('gateAnswers') && provider.includes('writeGateAnswer') &&
     h.includes('data-gate-ask') && h.includes('data-gate-opt') && h.includes('data-gate-note') &&
     h.includes('data-copy-gate') && h.includes('gate-opt'),
+  // 「发布策略」这类带选项的问题必须和授权/决策一样走编辑器页：侧栏只留入口，选完在页里一次确认
+  gateAnswersInEditorTab: h.includes('data-open-gate="1"') && h.includes('去设置') &&
+    h.includes('点选项即作答') === false &&
+    gatePage.includes('gatePageSave') && gatePage.includes('保存这些选择') &&
+    gatePage.includes('保存并复制给 AI') && gatePage.includes('data-ask-card') &&
+    provider.includes('showGatePage') && provider.includes('renderGatePage') &&
+    h.includes("type: 'openGate'") && provider.includes("case 'openGate'") &&
+    provider.includes('gatePageSave') &&
+    provider.includes('writeGateAnswer(root, askId'),
   // 没有“只有人能定”的项时必须回落到一句普通下一步，不能留一片空白
   pipelineGatesFallback: h.includes('if (!gateAsks.length)') && h.includes('esc(nextText)'),
   // 作答要真的落盘、真的能被复制出去，AI 提示词也要指向同一份答案文件
