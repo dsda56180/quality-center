@@ -431,6 +431,15 @@ const checks = {
     zh.includes("'文件上传未做校验'") && zh.includes('export function ruleDisplayName'),
   gateTitlePlain: gates.includes('允许遗留') && gates.includes('有条件通过') &&
     gates.includes('允许带着这些已知问题发布'),
+  // 授权只能有四种真实状态：从没签发 / 已用完 / 已过期 / 已失效；不许把“用完了”说成“还没生成”
+  authAskTellsTruth: gates.includes('上一份已用完') && gates.includes('上一份已过期') &&
+    gates.includes("status === 'missing'") && !gates.includes("title: '一次性授权：authorization.json 还没生成'"),
+  // “选过了”和“交给 AI 了”必须在侧栏能分开，且 AI 之后跑过的轮次要写出来，不再催复制
+  gateDeliveryVisible: h.includes('gateDelivered') && h.includes('AI 之后跑过一轮') &&
+    h.includes('再复制一次答复') && h.includes('还没交给 AI'),
+  // AI 的提示词也不能把“上一份用完了”说成“未配置/已存在但失效（consumed）”这种机器话
+  agentPromptPlainAuth: agentPromptSrc.includes('上一份一次性授权') && agentPromptSrc.includes('只对一轮有效') &&
+    !agentPromptSrc.includes('已存在但失效（${loaded.status'),
   manualBreakdownNoDoubleCount: fs.readFileSync(path.join(__dirname, '..', 'src', 'finalize.ts'), 'utf8')
     .includes('reportOnlyTotal - familyCoveredTotal - backlogCount') &&
     fs.readFileSync(path.join(__dirname, '..', 'src', 'finalize.ts'), 'utf8').includes('manualBreakdown,'),

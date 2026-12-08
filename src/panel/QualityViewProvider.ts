@@ -67,7 +67,16 @@ import { getDecisionsHtml } from './decisionsPage';
 import { getAuthorizationHtml, type AuthorizationFamily } from './authorizationPage';
 import { getGatePageHtml, type GatePageAsk } from './gatePage';
 import { buildAuthorizationFamilyCards } from './authorizationFamilies';
-import { buildGateAsks, buildGatePrompt, pruneAnswers, readGateAnswers, writeGateAnswer, type GateAsk } from '../gates';
+import {
+  buildGateAsks,
+  buildGatePrompt,
+  markGateDelivered,
+  pruneAnswers,
+  readGateAnswers,
+  readGateDelivery,
+  writeGateAnswer,
+  type GateAsk
+} from '../gates';
 import { readReleaseGateHistory } from '../releaseGateHistory';
 import { explainReleaseChecks } from '../releaseGateReport';
 import {
@@ -942,7 +951,7 @@ function computeGateAsks(
     releasePolicy?: { maxManualItems?: number };
   } | undefined,
   next: { state?: string; plan?: unknown } | undefined,
-  auth: { active?: boolean } | undefined,
+  auth: { exists?: boolean; active?: boolean; status?: string; authorizationId?: string; expiresAt?: string } | undefined,
   root?: string
 ): GateAsk[] {
   if (!final) {
@@ -4611,10 +4620,12 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
     const answered = asks.filter((ask) => answers[ask.id]);
     const text = buildGatePrompt(asks, answers);
     await vscode.env.clipboard.writeText(text);
+    // 记一笔“已交付”：面板下次打开才能说清是「选过了但没交出去」还是「已经交给 AI、AI 也跑过」
+    markGateDelivered(root, answered.map((ask) => ask.id));
     this.log(`复制下一步答复：已答 ${answered.length}/${asks.filter((ask) => ask.options.length > 0).length}`);
     void vscode.window.showInformationMessage(
       answered.length > 0
-        ? `已复制 ${answered.length} 项作答，贴给 AI 它就会按选择继续。`
+        ? `已复制 ${answered.length} 项作答（同时记为已交付），贴给 AI 它就会按选择继续。`
         : '还没有作答：复制的是缺口清单，先选一项再复制更省事。'
     );
     this.push();
@@ -6129,6 +6140,7 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
     const authInfo = root ? describeAuthorization(root) : undefined;
     const gateAsks = root ? computeGateAsks(final, next, authInfo, root) : [];
     const gateAnswers = root ? pruneAnswers(gateAsks, readGateAnswers(root)) : {};
+    const gateDelivered = root ? readGateDelivery(root) : undefined;
     const snapshot: Snapshot = {
       type: 'state',
       run,
@@ -6136,6 +6148,7 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       auth: authInfo,
       gateAsks,
       gateAnswers,
+      gateDelivered,
       signer: os.userInfo().username || 'panel',
       releaseEditor: root ? readReleaseWaiverEditor(root) : undefined,
       projects: projectSummaries,

@@ -52,13 +52,56 @@ function answersPath(root: string): string {
   return path.join(root, '.quality-center', ANSWERS_FILE);
 }
 
-export function readGateAnswers(root: string): GateAnswerMap {
+/** 「这批答复交付给 AI 了吗」的记账：答完不复制，AI 就不会按它执行，面板得说清这句 */
+export interface GateDelivery {
+  at: string;
+  ids: string[];
+}
+
+interface AnswersFile {
+  schemaVersion?: string;
+  answers?: GateAnswerMap;
+  delivered?: GateDelivery;
+}
+
+function readAnswersFile(root: string): AnswersFile {
   try {
     const raw = fs.readFileSync(answersPath(root), 'utf8');
-    const parsed = JSON.parse(raw) as { answers?: GateAnswerMap };
-    return parsed && parsed.answers ? parsed.answers : {};
+    const parsed = JSON.parse(raw) as AnswersFile;
+    return parsed && typeof parsed === 'object' ? parsed : {};
   } catch {
     return {};
+  }
+}
+
+export function readGateAnswers(root: string): GateAnswerMap {
+  const parsed = readAnswersFile(root);
+  return parsed.answers ?? {};
+}
+
+export function readGateDelivery(root: string): GateDelivery | undefined {
+  const delivered = readAnswersFile(root).delivered;
+  return delivered && typeof delivered.at === 'string' && Array.isArray(delivered.ids) ? delivered : undefined;
+}
+
+/**
+ * 复制给 AI 之后记账。
+ * 记账的意义：用户下次打开面板时，能分清「已经交给 AI、AI 也跑过一轮」和「只在面板上选过、还没交出去」——
+ * 以前两种情况长得一模一样，用户只能怀疑面板没动、或者怀疑 AI 没读。
+ */
+export function markGateDelivered(root: string, ids: string[]): void {
+  const file = answersPath(root);
+  const parsed = readAnswersFile(root);
+  const payload: AnswersFile = {
+    schemaVersion: '1',
+    answers: parsed.answers ?? {},
+    delivered: ids.length ? { at: new Date().toISOString(), ids: [...new Set(ids)].sort() } : undefined
+  };
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
+  } catch {
+    // 记账失败不影响剪贴板本身：只影响面板能不能显示“已交付”，不阻塞用户
   }
 }
 
@@ -72,6 +115,7 @@ export function writeGateAnswer(root: string, askId: string, optionId: string, n
   }
   const file = answersPath(root);
   fs.mkdirSync(path.dirname(file), { recursive: true });
+  // 答案一改，上一次“已交付”就作废：不然面板会拿旧答复当已交付，AI 拿到的还是上一版
   fs.writeFileSync(file, `${JSON.stringify({ schemaVersion: '1', answers }, null, 2)}\n`, 'utf8');
   return answers;
 }
@@ -103,7 +147,8 @@ export function pruneAnswers(asks: GateAsk[], answers: GateAnswerMap): GateAnswe
  */
 export function buildGateAsks(input: {
   readiness?: { blockers?: string[]; conditions?: string[] };
-  auth?: { active?: boolean };
+  /** exists/status 用来区分「从没授权」和「上一份已经用完/过期」，不许一律说成「还没生成」 */
+  auth?: { exists?: boolean; active?: boolean; status?: string; authorizationId?: string; expiresAt?: string };
   planStale?: boolean;
   pendingRisks?: number;
   /** 收尾算出来的“人工判断”账：总数、允许上限、逐类构成 */
@@ -172,10 +217,29 @@ export function buildGateAsks(input: {
 
   const authRequired = lines.some((line) => /待授权|未授权|authorization[.]json|授权范围/.test(String(line)));
   if (authRequired && !input.auth?.active) {
+    // 以前不管文件在不在都写「authorization.json 还没生成」，可它明明已经签发并被这一轮用掉了（status=consumed）。
+    // 用户看到的就是自相矛盾：AI 已经按授权跑完一轮，面板还在让他去生成授权文件。
+    const auth = input.auth;
+    const status = auth?.exists ? String(auth.status ?? '') : 'missing';
+    const id = auth?.authorizationId ? `（${auth.authorizationId}）` : '';
+    const title =
+      status === 'missing'
+        ? '一次性授权：还没有授权'
+        : status === 'consumed'
+          ? '一次性授权：上一份已用完，要继续得重新授权'
+          : status === 'expired'
+            ? '一次性授权：上一份已过期，要重新授权'
+            : '一次性授权：上一份已失效，要重新授权';
+    const hint =
+      status === 'missing'
+        ? '授权后 AI 才能按规则族批量处理；不授权它只能停在闸门或写进报告。'
+        : status === 'consumed'
+          ? `这轮 AI 用的是 ${String(auth?.authorizationId ?? '上一份授权')}，只用一轮，收尾后自动作废。要继续按规则族批量改，得再授权一次；不授权，剩下的项只能写进报告。`
+          : `上一份授权${id}已经不生效${auth?.expiresAt ? `（有效期到 ${String(auth.expiresAt).slice(0, 10)}）` : ''}；要继续按规则族批量改，得重新授权。`;
     asks.push({
       id: 'auth',
-      title: '一次性授权：authorization.json 还没生成',
-      hint: '授权后 AI 才能按规则族批量处理；不授权它只能停在闸门或写进报告。',
+      title,
+      hint,
       allowNote: false,
       options: [
         { id: 'deny', label: '不授权，写进报告', detail: '未授权项保留为条件项，写进终态报告，不声称已修' }

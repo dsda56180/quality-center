@@ -82,9 +82,20 @@ function readAuthorizationSection(root: string): string[] {
     ];
   }
   if (!isAuthorizationActive(loaded) || !loaded.value) {
+    // 以前这里只输出「已存在但失效（consumed）」，AI 转述给用户就变成“授权文件还没生成/去授权”，
+    // 可文件明明在、还是这一轮刚用掉的那份。这里改成人话，并说清“这不等于没有授权”。
+    const id = loaded.value?.authorizationId ? `（${loaded.value.authorizationId}）` : '';
+    const why =
+      loaded.status === 'consumed'
+        ? `上一份一次性授权${id}已经用完——它只对一轮有效，收尾后就作废，这不等于“没有授权”`
+        : loaded.status === 'expired'
+          ? `上一份一次性授权${id}已经过期${loaded.value?.expiresAt ? `（到期 ${String(loaded.value.expiresAt).slice(0, 10)}）` : ''}，要重新签发`
+          : loaded.status === 'revoked'
+            ? `上一份一次性授权${id}已被撤销`
+            : `上一份一次性授权${id}不生效${loaded.fingerprintMismatch ? '（策略文件被别人改过，指纹对不上）' : ''}`;
     return [
       '',
-      `一次性授权：已存在但失效（${loaded.status}${loaded.fingerprintMismatch ? '，策略指纹已变' : ''}）。跨大版本/DM/规则族一律回到人工确认；不得用参数绕过或自行重建授权。`
+      `一次性授权：${why}。跨大版本/DM/规则族目前一律回到人工确认；需要继续批量处理时，要请我重新签发一份。你不得自行重建、改写或伪造授权文件，也不得用参数绕过。`
     ];
   }
   const value = loaded.value;

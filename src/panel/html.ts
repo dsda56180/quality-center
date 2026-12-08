@@ -311,6 +311,8 @@ export interface Snapshot {
   }[];
   /** 已作答的选择（gate-answers.json 的投影） */
   gateAnswers?: Record<string, { optionId: string; note?: string; at: string }>;
+  /** 这批答复是否已经复制给 AI（有 at 就说明交出去了；答案一改就清空） */
+  gateDelivered?: { at: string; ids: string[] };
   deepFix?: { stage: string; startedAt: number; total?: number; done?: number } | null;
   /** 普通扫描后的深度预演结果；只记录可改文件数，不自动应用 */
   deepScan?: { status: 'running' | 'done' | 'empty' | 'failed' | 'unavailable'; files: number; at: number } | null;
@@ -597,6 +599,9 @@ export function getHtml(nonce: string): string {
   .gate-done-text { flex: 1 1 auto; min-width: 0; color: var(--vscode-descriptionForeground); }
   .gate-done-text b { color: var(--vscode-foreground); font-weight: 600; }
   .gate-done-at { display: block; font-size: 10px; opacity: .85; }
+  /* 「已交付」这一行：把“选过了”和“已经交给 AI”分开，并说明 AI 之后有没有跑过 */
+  .gate-delivered { margin-top: 6px; font-size: 10px; line-height: 1.5; opacity: .9; color: var(--vscode-descriptionForeground); }
+  .gate-delivered.stale { color: var(--vscode-editorWarning-foreground, #f0a000); opacity: 1; }
   .gate-redo {
     flex: 0 0 auto; padding: 0 6px; height: 18px; font-size: 10px; line-height: 16px;
     background: transparent; color: var(--vscode-textLink-foreground, #3794ff);
@@ -2152,6 +2157,35 @@ export function getHtml(nonce: string): string {
       return !(ask.options && ask.options.length > 0 && gateAnswers[ask.id]);
     });
 
+    // 「选过了」不等于「交给 AI 了」：以前这两种状态长得一模一样，AI 明明跑了一轮，
+    // 面板还在催「复制答复给 AI」，用户只会以为面板卡住了。
+    function atLabel(iso) {
+      if (!iso) return '';
+      var t = new Date(iso);
+      if (isNaN(t.getTime())) return '';
+      return t.toLocaleString('zh-CN', {
+        hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit'
+      });
+    }
+    var delivered = state.gateDelivered && state.gateDelivered.at ? state.gateDelivered : null;
+    var deliveredIds = delivered ? (delivered.ids || []) : [];
+    var newestAnswerAt = 0;
+    doneAsks.forEach(function (ask) {
+      var at = Date.parse((gateAnswers[ask.id] || {}).at || '');
+      if (at > newestAnswerAt) newestAnswerAt = at;
+    });
+    // 交付记录必须覆盖当前所有已定案的项、且不早于最近一次改答案，否则算“有改动、还没交出去”
+    var deliveredAll = !!(delivered && doneAsks.length > 0 &&
+      Date.parse(delivered.at) >= newestAnswerAt &&
+      doneAsks.every(function (ask) { return deliveredIds.indexOf(ask.id) >= 0; }));
+    var roundAfterDelivery = !!(deliveredAll && run && run.updatedAt &&
+      Date.parse(run.updatedAt) > Date.parse(delivered.at));
+    // 没有交付记录的老项目：用“答案定案时间 vs AI 最近一次运行时间”判断这一轮是不是已经接手过，
+    // 绝不因为没点过复制就断言“AI 没读到”——它可能直接读了 gate-answers.json。
+    var roundAfterAnswers = !!(run && run.updatedAt && newestAnswerAt > 0 &&
+      Date.parse(run.updatedAt) > newestAnswerAt);
+    var handedOver = deliveredAll || roundAfterAnswers;
+
     if (!gateAsks.length) {
       if (hasRisks && undelivered) {
         nextText = '下一步：决策已完成，复制给 AI 继续';
@@ -2176,8 +2210,13 @@ export function getHtml(nonce: string): string {
     if (pageOpenCount > 0) {
       act.push('<button class="secondary wide" data-open-gate="1" title="在编辑器新标签页里逐条选、一次确认，答案写到 .quality-center/gate-answers.json">去设置 · ' + pageOpenCount + ' 项待定</button>');
       if (answeredCount > 0) {
-        act.push('<button class="quiet" data-copy-gate="1" title="把已定的选择拼成一段短指令复制给 AI">复制答复给 AI（' + answeredCount + ' 项）</button>');
+        act.push(handedOver
+          ? '<button class="quiet" data-copy-gate="1" title="这批答复已经交出去过；AI 没按它执行时再复制一次">再复制一次答复（' + answeredCount + ' 项）</button>'
+          : '<button class="quiet" data-copy-gate="1" title="把已定的选择拼成一段短指令复制给 AI">复制答复给 AI（' + answeredCount + ' 项）</button>');
       }
+    } else if (answeredCount > 0 && handedOver) {
+      // 已经交出去、也答完了：主操作不该再是“复制”，那是重复劳动；改成把剩余阻断交给 AI 继续
+      act.push('<button class="secondary wide" data-copy-flow="1" title="答复已交给 AI；这里只把当前阶段和剩余阻断拼成一段话，贴给 AI 让它接着做">复制给 AI 继续</button>');
     } else if (answeredCount > 0) {
       // 都答完了：主操作就是“把答案交给 AI”，不再让人复述一遍
       act.push('<button class="secondary wide" data-copy-gate="1" title="把每条选择拼成一段短指令复制到剪贴板，贴给 AI 它就按选择执行，不再问你第二遍">复制答复给 AI（' + answeredCount + ' 项）</button>');
@@ -2200,6 +2239,12 @@ export function getHtml(nonce: string): string {
     if (auth && auth.active && auth.authorizationId) {
       actions += '<div class="pipeline-alt">一次性授权 ' + esc(auth.authorizationId) +
         ' 生效中' + (auth.expiresAt ? '（' + esc(String(auth.expiresAt).slice(0, 10)) + ' 到期）' : '') + '</div>';
+    } else if (auth && auth.exists && auth.authorizationId) {
+      // 文件在、但已经不生效：写清是“用完了/过期了”，不能含糊成“授权文件不存在”
+      actions += '<div class="pipeline-alt">上一份一次性授权 ' + esc(auth.authorizationId) + ' ' +
+        esc(auth.status === 'consumed' ? '已经用完（只用一轮，收尾后自动作废）'
+          : auth.status === 'expired' ? '已经过期'
+            : auth.status === 'revoked' ? '已被撤销' : '不生效') + '</div>';
     }
 
     var nextBlock;
@@ -2224,7 +2269,21 @@ export function getHtml(nonce: string): string {
             (warn ? ' · ' + esc(warn) : '') + '</span></span>' +
             '<button class="gate-redo" data-gate-ask="' + esc(ask.id) + '" data-gate-opt="" data-gate-clear="1" title="清空这条答案，重新选（改主意用这个）">重选</button>' +
             '</div>';
-        }).join('') + '</div>'
+        }).join('') +
+        // “已定案”之后最要紧的一句话：这批答复到底交出去了没有、AI 有没有接着跑
+        (deliveredAll
+          ? '<div class="gate-delivered">这 ' + doneAsks.length + ' 项答复已于 ' + esc(atLabel(delivered.at)) + ' 复制给 AI' +
+            (roundAfterDelivery
+              ? '；AI 随后跑了一轮（' + esc(atLabel(run.updatedAt)) + '），结果见上面流程'
+              : '；AI 还没接着跑，没反应就再复制一次') + '</div>'
+          : roundAfterAnswers
+            ? '<div class="gate-delivered">这 ' + doneAsks.length + ' 项 ' + esc(atLabel(new Date(newestAnswerAt).toISOString())) + ' 已定案；' +
+              'AI 之后跑过一轮（' + esc(atLabel(run.updatedAt)) + '），结果见上面流程。它没按这些答复走，就再复制一次。</div>'
+            : delivered && doneAsks.length
+              ? '<div class="gate-delivered stale">这批答复在 ' + esc(atLabel(delivered.at)) + ' 交付过，之后又改过答案 —— 需要重新复制给 AI</div>'
+              : doneAsks.length
+                ? '<div class="gate-delivered">这些答案还没交给 AI：下面的按钮复制一段短指令，贴给它才会按你的选择执行。</div>'
+                : '') + '</div>'
         : '';
       nextBlock = '<div class="pipeline-next"><div class="pipeline-gates">' +
         '<div class="pipeline-gates-head">下一步 · ' + openAsks.length + ' 件事等你定' +
@@ -2245,7 +2304,8 @@ export function getHtml(nonce: string): string {
           }).join('');
           var opener = '';
           if (ask.open === 'authorization') {
-            opener = '<button class="gate-opt gate-open" data-authorize-all="1" title="打开授权页逐项勾选，提交即写入 .quality-center/authorization.json；AI 不能代签">去授权</button>';
+            opener = '<button class="gate-opt gate-open" data-authorize-all="1" title="打开授权页逐项勾选，提交即写入 .quality-center/authorization.json；AI 不能代签">' +
+              (auth.exists ? '重新授权' : '去授权') + '</button>';
           } else if (ask.open === 'decisions') {
             opener = '<button class="gate-opt gate-open" data-open-decisions="1" title="打开决策页逐张选方案">去决策</button>';
           }
