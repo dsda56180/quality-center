@@ -4620,7 +4620,13 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
     const answers = pruneAnswers(asks, readGateAnswers(root));
     const answered = asks.filter((ask) => answers[ask.id]);
     // 只有“答了什么”不够：AI 还得知道这份授权放行了哪些族，否则会把“已授权可批量”当成“还要你确认”
-    const authLines = authorizationBriefLines(root, final?.completionItems);
+    let dependencyManagementAllowed = false;
+    try {
+      dependencyManagementAllowed = Boolean(loadPolicy(root).policy.allowDependencyManagement);
+    } catch {
+      dependencyManagementAllowed = false;
+    }
+    const authLines = authorizationBriefLines(root, final?.completionItems, { dependencyManagementAllowed });
     const text = [buildGatePrompt(asks, answers), '', '当前授权范围（决定你能批量改什么）：', ...authLines].join('\n');
     await vscode.env.clipboard.writeText(text);
     // 记一笔“已交付”：面板下次打开才能说清是「选过了但没交出去」还是「已经交给 AI、AI 也跑过」
@@ -4779,9 +4785,12 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
         return '';
       }
       const at = new Date(iso);
-      return isNaN(at.getTime())
-        ? ''
-        : at.toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+      if (isNaN(at.getTime())) {
+        return '';
+      }
+      // 只写 MM-DD HH:mm：`12/07` 容易被读成 7 月 12 日，而且这里只需要“哪一刻定的”
+      const pad = (value: number): string => String(value).padStart(2, '0');
+      return `${pad(at.getMonth() + 1)}-${pad(at.getDate())} ${pad(at.getHours())}:${pad(at.getMinutes())}`;
     };
     const answered = asks
       .filter((ask) => answers[ask.id])
@@ -4811,13 +4820,22 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
           !(decisions[risk.riskId]?.confirmed && decisions[risk.riskId]?.delivered)
       )
       .map((risk) => ({ riskId: risk.riskId, level: risk.level, title: risk.title }));
+    const acceptedRisks = (final?.risks ?? []).filter((risk) => risk.acceptance?.status === 'accepted').length;
+    let dependencyManagementAllowed = false;
+    try {
+      dependencyManagementAllowed = Boolean(loadPolicy(root).policy.allowDependencyManagement);
+    } catch {
+      dependencyManagementAllowed = false;
+    }
     const lines = buildFlowPrompt({
       project: path.basename(root),
+      projectPath: root,
       run: run ? { phase: run.phase, status: run.status, lastTool: run.lastTool } : null,
       blockers: final?.readiness?.blockers ?? [],
       conditions: final?.readiness?.conditions ?? [],
+      acceptedRisks,
       answers: answered,
-      authLines: authorizationBriefLines(root, final?.completionItems),
+      authLines: authorizationBriefLines(root, final?.completionItems, { dependencyManagementAllowed }),
       decided,
       deliveredCount,
       pending

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.32.69
+
+- 复制给 AI 的正文再补四处容易误事的地方：
+  - 带上项目根目录（`D:\Idea_workspace\nfdh-unattended-backend`），开了多个项目时 AI 不会认错
+  - 定案时间改成 `12-07 17:44`（`12/07` 容易被读成 7 月 12 日）
+  - 已接受的风险写明张数，并要求「按风险卡里的缓解措施执行、留验证证据」——不能因为“已接受”就不做缓解
+  - 授权里列了 dependencyManagement 名单时补一句：策略里全局 `allowDependencyManagement` 仍是关的，这些包只许写版本覆盖，不许改结构或打开开关
+- 授权合计数（2178）与收尾里「可执行项」（2245）口径不一致时，正文直接说明这是上一轮授权下算的旧口径、以 `quality_next` 为准，不再让两个数字互相打脸
+- 结尾加一条硬约束：结论按证据写，有阻断就是「未通过」、只剩条件就是「有条件通过」，不许自行升级成「已通过」「可上线」
+- `check-panel-html` 的 `flowPromptSpeaksHuman` 追加 `allowDependencyManagement` 与「有条件通过」断言
+
 ## 0.32.68
 
 - 「复制给 AI 继续」的正文重写：以前是 `secrets = defer` / `threshold = exclude` 这种内部选项 id + 一串没人解释的阻断，AI 只能猜、用户也看不出所以然。现在分五段：

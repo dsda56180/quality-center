@@ -19,9 +19,13 @@ export interface FlowPromptAnswer {
 
 export interface FlowPromptInput {
   project: string;
+  /** 项目根目录：同一台机器上开多个项目时，光有名字 AI 可能认错 */
+  projectPath?: string;
   run?: { phase?: string; status?: string; lastTool?: string } | null;
   blockers: string[];
   conditions: string[];
+  /** 已接受的风险张数：缓解措施要执行，不能只写“已接受” */
+  acceptedRisks?: number;
   answers: FlowPromptAnswer[];
   /** authorizationBriefLines 的输出：授权生效状态 + 放行了哪些族 */
   authLines: string[];
@@ -39,7 +43,8 @@ export interface FlowPromptInput {
  */
 export function authorizationBriefLines(
   root: string,
-  items: { kind?: string; id?: string; count?: number }[] | undefined
+  items: { kind?: string; id?: string; count?: number }[] | undefined,
+  options?: { dependencyManagementAllowed?: boolean }
 ): string[] {
   const labelOf = (familyId: string): string => {
     if (familyId === 'backlog') {
@@ -79,13 +84,15 @@ export function authorizationBriefLines(
   const rejected = value.static?.families.rejected ?? [];
   const manualOnly = value.static?.families.manual ?? [];
   const lines = [
-    `- 一次性授权 ${value.authorizationId} 生效中（到期 ${String(value.expiresAt).slice(0, 10)}，终态 ${value.terminalPolicy}）。`
+    `- 一次性授权 ${value.authorizationId} 生效中（到期 ${String(value.expiresAt).slice(0, 10)}，终态 ${value.terminalPolicy}）；` +
+      '只对这一轮有效，不要拿它当长期许可。'
   ];
   if (accepted.length) {
     const total = accepted.reduce((sum, familyId) => sum + countOf(familyId), 0);
     lines.push(
       `- 可以按规则族批量处理（共 ${accepted.length} 族${total > 0 ? `、${total} 项` : ''}）：` +
-        `${accepted.map(withCount).join('、')}。`
+        `${accepted.map(withCount).join('、')}。` +
+        '（这个合计数和上面「可执行项」的差，是上一轮授权下算的旧口径，以 quality_next 为准。）'
     );
   } else {
     // 这正是上一份授权的真实情况：状态是“已签发”，但 static.families 是空的，
@@ -108,13 +115,23 @@ export function authorizationBriefLines(
       `- 跨大版本只允许：${brief(crossLine.map((item) => `${item.packageName}@${item.to}`))}；` +
         `dependencyManagement 只允许：${brief(dm.map((item) => item.packageName))}（完整名单在授权文件里）。清单外一律不动。`
     );
+    // 授权里列了 DM 名单，不等于打开了全局开关：策略里 allowDependencyManagement 仍是 false 时，
+    // 只许这些包写版本覆盖，改 DM 段结构或打开开关都属于越权。
+    if (dm.length && !options?.dependencyManagementAllowed) {
+      lines.push(
+        '- 注意：策略里全局 `allowDependencyManagement` 仍是关的。这 48 个包只允许写版本覆盖，' +
+          '不要改 dependencyManagement 的结构，也不要把全局开关打开。'
+      );
+    }
   }
   return lines;
 }
 
 export function buildFlowPrompt(input: FlowPromptInput): string[] {
   const lines: string[] = [
-    `继续质量中心这一轮的流程（项目 ${input.project}）。不要重启、不要重装、不要为了「干净」重扫整库。`
+    input.projectPath
+      ? `继续质量中心这一轮的流程（项目 ${input.project}，根目录 ${input.projectPath}）。不要重启、不要重装、不要为了「干净」重扫整库。`
+      : `继续质量中心这一轮的流程（项目 ${input.project}）。不要重启、不要重装、不要为了「干净」重扫整库。`
   ];
   // 段号按实际出现的段落数往下排：没有“已确认的决策”时不会从「三」直接跳到「五」
   const ORDINAL = ['一', '二', '三', '四', '五', '六'];
@@ -139,6 +156,12 @@ export function buildFlowPrompt(input: FlowPromptInput): string[] {
     lines.push(
       `- 另有 ${input.conditions.length} 条已登记的条件（不阻塞）：细节在 .quality-center/final-report.md 的 readiness 里；` +
         '里面若有旧数字，一律以 quality_next 的实时结果为准。'
+    );
+  }
+  if (input.acceptedRisks) {
+    lines.push(
+      `- 已经接受的风险 ${input.acceptedRisks} 张：按风险卡里写的缓解措施执行，验证证据留在报告里；` +
+        '不要再问我要不要接受，也不要因为“已接受”就不做缓解。'
     );
   }
   if (input.answers.length) {
@@ -174,7 +197,8 @@ export function buildFlowPrompt(input: FlowPromptInput): string[] {
     '2) 只处理授权范围内的项，按规则族批量改；每族报「改了多少文件、多少项、还剩多少」，没被授权的族一格都别动。',
     '3) 改完跑 verify 和 quality_finalize，把新的 readiness 摆出来（通过/阻断/条件各几项）。',
     '4) 只有还必须我拍板的事，用带选项的问题直接问我（每条 2-3 个选项，允许一句备注）；不要输出「需要你决定的下一步」这类清单报告。',
-    '5) 不要替我放行未授权项，不要跳过 verify 和收尾，不要把没改过的项说成已修。'
+    '5) 不要替我放行未授权项，不要跳过 verify 和收尾，不要把没改过的项说成已修。',
+    '6) 结论按证据写：还有阻断就是「未通过」，只剩条件就是「有条件通过」，不要自行升级成「已通过」「可上线」。'
   );
   return lines;
 }

@@ -445,6 +445,7 @@ const checks = {
   flowPromptSpeaksHuman: flowPromptSrc.includes('授权范围（决定你能批量改什么）') &&
     flowPromptSrc.includes('请按这个顺序做') && flowPromptSrc.includes('quality_next') &&
     flowPromptSrc.includes('可以按规则族批量处理') &&
+    flowPromptSrc.includes('allowDependencyManagement') && flowPromptSrc.includes('有条件通过') &&
     provider.includes('buildFlowPrompt') && !provider.includes('`- ${askId} = ${item.optionId'),
   manualBreakdownNoDoubleCount: fs.readFileSync(path.join(__dirname, '..', 'src', 'finalize.ts'), 'utf8')
     .includes('reportOnlyTotal - familyCoveredTotal - backlogCount') &&
