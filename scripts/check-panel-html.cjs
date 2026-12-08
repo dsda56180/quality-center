@@ -17,6 +17,7 @@ const authPage = fs.readFileSync(path.join(__dirname, '..', 'src', 'panel', 'aut
 const gates = fs.readFileSync(path.join(__dirname, '..', 'src', 'gates.ts'), 'utf8');
 const gatePage = fs.readFileSync(path.join(__dirname, '..', 'src', 'panel', 'gatePage.ts'), 'utf8');
 const zh = fs.readFileSync(path.join(__dirname, '..', 'src', 'zh.ts'), 'utf8');
+const flowPromptSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'panel', 'flowPrompt.ts'), 'utf8');
 let panelScriptOk = true;
 try {
   const tagStart = h.indexOf('<script nonce="');
@@ -440,6 +441,11 @@ const checks = {
   // AI 的提示词也不能把“上一份用完了”说成“未配置/已存在但失效（consumed）”这种机器话
   agentPromptPlainAuth: agentPromptSrc.includes('上一份一次性授权') && agentPromptSrc.includes('只对一轮有效') &&
     !agentPromptSrc.includes('已存在但失效（${loaded.status'),
+  // 复制给 AI 的正文必须带授权范围、按序执行，不能只丢 `secrets = defer` 这种内部 id
+  flowPromptSpeaksHuman: flowPromptSrc.includes('授权范围（决定你能批量改什么）') &&
+    flowPromptSrc.includes('请按这个顺序做') && flowPromptSrc.includes('quality_next') &&
+    flowPromptSrc.includes('可以按规则族批量处理') &&
+    provider.includes('buildFlowPrompt') && !provider.includes('`- ${askId} = ${item.optionId'),
   manualBreakdownNoDoubleCount: fs.readFileSync(path.join(__dirname, '..', 'src', 'finalize.ts'), 'utf8')
     .includes('reportOnlyTotal - familyCoveredTotal - backlogCount') &&
     fs.readFileSync(path.join(__dirname, '..', 'src', 'finalize.ts'), 'utf8').includes('manualBreakdown,'),

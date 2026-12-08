@@ -22,6 +22,7 @@ import { mavenMirrorArgs } from '../maven';
 import { buildDeepFixPreviewHtml, buildUpgradePreviewHtml, readPatchText, UpgradePreviewEntry, UpgradePreviewSkipped } from './deepFixPanel';
 import { AutoFixPreviewItem, buildAutoFixPreviewHtml } from './autoFixPreview';
 import { buildSkippedPreviewHtml, SkippedPreviewItem } from './skippedPreview';
+import { authorizationBriefLines, buildFlowPrompt } from './flowPrompt';
 import { renderPlanDiffReport } from './planDiffReport';
 import { applyUpgrade, planUpgrades, UpgradeCandidate, UpgradeContext } from '../upgrader';
 import { defaultPolicyDocument, loadPolicy } from '../upgradePolicy';
@@ -4618,7 +4619,9 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
     const asks = computeGateAsks(final, next, describeAuthorization(root), root);
     const answers = pruneAnswers(asks, readGateAnswers(root));
     const answered = asks.filter((ask) => answers[ask.id]);
-    const text = buildGatePrompt(asks, answers);
+    // 只有“答了什么”不够：AI 还得知道这份授权放行了哪些族，否则会把“已授权可批量”当成“还要你确认”
+    const authLines = authorizationBriefLines(root, final?.completionItems);
+    const text = [buildGatePrompt(asks, answers), '', '当前授权范围（决定你能批量改什么）：', ...authLines].join('\n');
     await vscode.env.clipboard.writeText(text);
     // 记一笔“已交付”：面板下次打开才能说清是「选过了但没交出去」还是「已经交给 AI、AI 也跑过」
     markGateDelivered(root, answered.map((ask) => ask.id));
@@ -4757,6 +4760,10 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
     this.renderGatePage(root);
   }
 
+  /**
+   * 「复制给 AI 继续」：面板只负责收集事实，正文由 `flowPrompt.ts` 的纯函数拼，
+   * 这样文案可以直接打印核对，不会出现“面板上这么说、发给 AI 那么说”。
+   */
   private async copyFlowPrompt(): Promise<void> {
     const root = this.runner.root();
     if (!root) {
@@ -4765,61 +4772,56 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
     }
     const run = runSnapshot(root);
     const final = readFinalSummary(root, run);
-    const lines: string[] = [];
-    lines.push(`继续质量中心这一轮的流程（项目 ${path.basename(root)}），不要重启、不要重装。`);
-    if (run) {
-      lines.push(
-        `当前阶段：${run.phase}；运行状态：${run.status}` +
-          (run.lastTool ? `；最近工具：${run.lastTool}` : '') +
-          '。'
-      );
-    }
-    const blockers = final?.readiness?.blockers ?? [];
-    if (blockers.length) {
-      lines.push('', `收尾阻断（${blockers.length} 项）：`);
-      blockers.forEach((item, i) => lines.push(`${i + 1}. ${item}`));
-    }
+    const asks = computeGateAsks(final, undefined, describeAuthorization(root), root);
+    const answers = pruneAnswers(asks, readGateAnswers(root));
+    const stamps = (iso?: string): string => {
+      if (!iso) {
+        return '';
+      }
+      const at = new Date(iso);
+      return isNaN(at.getTime())
+        ? ''
+        : at.toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+    };
+    const answered = asks
+      .filter((ask) => answers[ask.id])
+      .map((ask) => {
+        const answer = answers[ask.id];
+        const option = ask.options.find((item) => item.id === answer.optionId);
+        return {
+          title: ask.title,
+          // 只写了备注的项别显示成“只写了备注”这种半句话：直接把备注内容当答案
+          label: option ? option.label : `备注：${answer.note?.trim() || '（空）'}`,
+          ...(option && answer.note ? { note: answer.note } : {}),
+          ...(stamps(answer.at) ? { at: stamps(answer.at) } : {})
+        };
+      });
     const decisions = markDeliveredDecisions(root, readRiskDecisions(root, run?.runId));
-    const pending = (final?.risks ?? []).filter(
-      (risk) =>
-        risk.acceptance?.status !== 'accepted' &&
-        !(decisions[risk.riskId]?.confirmed && decisions[risk.riskId]?.delivered)
-    );
-    const decided = Object.entries(decisions).filter(
-      ([, item]) => item.confirmed && item.option && !item.delivered
-    );
+    const decided = Object.entries(decisions)
+      .filter(([, item]) => item.confirmed && item.option && !item.delivered)
+      .map(([riskId, item]) => ({
+        riskId,
+        text: `${item.custom ? '其他' : `方案 ${item.option}`} —— ${item.text ?? ''}`
+      }));
     const deliveredCount = Object.values(decisions).filter((item) => item.confirmed && item.delivered).length;
-    if (decided.length) {
-      lines.push('', `我已确认、还没交付执行的决策（${decided.length} 张）：`);
-      decided.forEach(([riskId, item]) =>
-        lines.push(`- ${riskId}：${item.custom ? '其他' : `方案 ${item.option}`} —— ${item.text ?? ''}`)
-      );
-      lines.push('按这些已确认决策执行，不要再改选；前提不成立就停下来列原因。');
-    }
-    if (deliveredCount) {
-      lines.push('', `另有 ${deliveredCount} 张决策已经交付并执行过，不要重复执行。`);
-    }
-    if (pending.length) {
-      lines.push('', `待接受风险卡（${pending.length} 张）：`);
-      pending.forEach((risk) => lines.push(`- ${risk.riskId}（${risk.level}）：${risk.title}`));
-    }
-    // 侧栏答过的「下一步」一起带上：AI 照着执行，不要再来一轮“需要你决定”
-    const answers = readGateAnswers(root);
-    const answerEntries = Object.entries(answers);
-    if (answerEntries.length) {
-      lines.push('', `我对「下一步」的作答（${answerEntries.length} 项，同时写在 .quality-center/gate-answers.json）：`);
-      answerEntries.forEach(([askId, item]) =>
-        lines.push(`- ${askId} = ${item.optionId || '（仅备注）'}${item.note ? `（${item.note}）` : ''}`)
-      );
-    }
-    lines.push(
-      '',
-      (answerEntries.length
-        ? '先读上面的作答并执行，不要再问我一遍；'
-        : '先读 .quality-center/gate-answers.json（可能为空）；') +
-        '仍未答的项请用**带选项的问题**直接问我（每条 2-3 个选项，允许一句备注），不要输出「需要你决定的下一步」这类清单报告。' +
-        '不要替我放行未授权项，也不要跳过 verify 和收尾。'
-    );
+    const pending = (final?.risks ?? [])
+      .filter(
+        (risk) =>
+          risk.acceptance?.status !== 'accepted' &&
+          !(decisions[risk.riskId]?.confirmed && decisions[risk.riskId]?.delivered)
+      )
+      .map((risk) => ({ riskId: risk.riskId, level: risk.level, title: risk.title }));
+    const lines = buildFlowPrompt({
+      project: path.basename(root),
+      run: run ? { phase: run.phase, status: run.status, lastTool: run.lastTool } : null,
+      blockers: final?.readiness?.blockers ?? [],
+      conditions: final?.readiness?.conditions ?? [],
+      answers: answered,
+      authLines: authorizationBriefLines(root, final?.completionItems),
+      decided,
+      deliveredCount,
+      pending
+    });
     await vscode.env.clipboard.writeText(lines.join('\n'));
     void vscode.window.showInformationMessage('已复制到剪贴板，贴到 AI 窗口即可继续这一轮。');
   }
