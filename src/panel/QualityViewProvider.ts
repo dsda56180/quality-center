@@ -4731,7 +4731,9 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
   private renderGatePage(root: string): void {
     if (!this.gatePanel) return;
     const asks = this.gatePageAsks(root);
-    this.gatePanel.title = `质量中心 · 需要你决定（${path.basename(root)}）`;
+    this.gatePanel.title = asks.length
+      ? `质量中心 · 需要你决定（${path.basename(root)}）`
+      : `质量中心 · 已定案的内容（${path.basename(root)}）`;
     this.gatePanel.webview.html = getGatePageHtml({
       project: path.basename(root),
       nonce: createNonce(),

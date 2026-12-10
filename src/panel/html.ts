@@ -2221,8 +2221,10 @@ export function getHtml(nonce: string): string {
     // 以前把「去设置」塞在问题卡中间、又在下半屏留一条「AI 处理」，同一屏两套按钮，主次也说不清。
     var pageOpenCount = openAsks.filter(function (ask) { return (ask.options || []).length > 0 && !ask.open; }).length;
     var act = [];
+    var gateEntryAdded = false;
     if (pageOpenCount > 0) {
       act.push('<button class="secondary wide" data-open-gate="1" title="在编辑器新标签页里逐条选、一次确认，答案写到 .quality-center/gate-answers.json">去设置 · ' + pageOpenCount + ' 项待定</button>');
+      gateEntryAdded = true;
       if (answeredCount > 0) {
         act.push(handedOver
           ? '<button class="quiet" data-copy-gate="1" title="这批答复已经交出去过；AI 没按它执行时再复制一次">再复制一次答复（' + answeredCount + ' 项）</button>'
@@ -2244,6 +2246,11 @@ export function getHtml(nonce: string): string {
       act.push('<button class="secondary wide" data-copy-flow="1" title="把当前阶段、阻断项和下一步拼成一段话，复制到剪贴板后贴给 Trae 的 AI">复制给 AI 继续</button>');
     }
     // 只读入口固定在这一栏的最后一行，不再单独占一条操作栏
+    // 「去设置」必须是常驻入口：那里放着已决定保留清单（可撤销）、待授权范围、已接受风险，
+    // 决策全答完之后入口突然消失，用户就再也进不去那页了
+    if (!gateEntryAdded) {
+      act.push('<button class="quiet" data-open-gate="1" title="看已决定保留的清单与撤销、待授权范围、已接受风险；主面板只报数，详情在这页">去设置</button>');
+    }
     act.push('<button class="quiet" data-open-decisions="1" title="在编辑器查看阻断与风险卡详情">查看阻断</button>');
     // 授权入口：AI 只能用 authorization.json，写它必须由人触发；授权那条问题里已有「去授权」就不重复
     if (authRequired && authMissing && !gateAsks.some(function (ask) { return ask.id === 'auth'; })) {

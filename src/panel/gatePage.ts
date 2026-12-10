@@ -137,7 +137,24 @@ function retainedHtml(input: GatePageInput): string {
 
 export function getGatePageHtml(input: GatePageInput): string {
   const asks = input.asks;
+  const hasAsks = asks.length > 0;
   const cards = asks.map(askHtml).join('');
+  const subText = hasAsks
+    ? `项目 ${esc(input.project)} · 操作人 ${esc(input.signer)}。这些都是只有人能定的项：选完点「保存这些选择」，答案写进 <code>.quality-center/gate-answers.json</code>；点「保存并复制给 AI」会把选择拼成一段指令一并复制，贴给 AI 它就不再问你第二遍。`
+    : `项目 ${esc(input.project)} · 操作人 ${esc(input.signer)}。现在没有需要你决定的项，这里是已经定案的内容（改主意就在下面撤销），关掉本页即可。`;
+  const emptyText = '现在没有需要你决定的事项。'
+    + (input.retained && input.retained.length ? '下面是已定案的保留清单，撤销后下一轮收尾会重新计算。' : '');
+  const foot = hasAsks
+    ? `<div class="foot">
+    <button class="primary" id="save">保存这些选择</button>
+    <button class="secondary" id="save-copy">保存并复制给 AI</button>
+    <button class="secondary" id="close">取消</button>
+    <span class="foot-note" id="state">还没有保存改动</span>
+  </div>`
+    : `<div class="foot">
+    <button class="secondary" id="close">关掉本页</button>
+    <span class="foot-note" id="state">这里只有已定案内容，没有待选项</span>
+  </div>`;
   return `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -210,17 +227,12 @@ export function getGatePageHtml(input: GatePageInput): string {
 </head>
 <body>
 <div class="wrap">
-  <h1>需要你决定</h1>
-  <div class="sub">项目 ${esc(input.project)} · 操作人 ${esc(input.signer)}。这些都是只有人能定的项：选完点「保存这些选择」，答案写进 <code>.quality-center/gate-answers.json</code>；点「保存并复制给 AI」会把选择拼成一段指令一并复制，贴给 AI 它就不再问你第二遍。</div>
+  <h1>${hasAsks ? '需要你决定' : '已定案的内容'}</h1>
+  <div class="sub">${subText}</div>
   <div id="err"></div>
-  ${asks.length ? cards : '<div class="empty">现在没有需要你决定的事项。</div>'}
+  ${hasAsks ? cards : `<div class="empty">${esc(emptyText)}</div>`}
   ${retainedHtml(input)}
-  <div class="foot">
-    <button class="primary" id="save">保存这些选择</button>
-    <button class="secondary" id="save-copy">保存并复制给 AI</button>
-    <button class="secondary" id="close">取消</button>
-    <span class="foot-note" id="state">还没有保存改动</span>
-  </div>
+  ${foot}
 </div>
 <script nonce="${input.nonce}">
   const vscode = acquireVsCodeApi();
@@ -252,8 +264,10 @@ export function getGatePageHtml(input: GatePageInput): string {
     vscode.postMessage({ type: 'gatePageSave', answers: answers, copy: !!copy });
   }
 
-  document.getElementById('save').addEventListener('click', function () { collect(false); });
-  document.getElementById('save-copy').addEventListener('click', function () { collect(true); });
+  var saveBtn = document.getElementById('save');
+  var saveCopyBtn = document.getElementById('save-copy');
+  if (saveBtn) saveBtn.addEventListener('click', function () { collect(false); });
+  if (saveCopyBtn) saveCopyBtn.addEventListener('click', function () { collect(true); });
   document.getElementById('close').addEventListener('click', function () {
     vscode.postMessage({ type: 'closeGate' });
   });
