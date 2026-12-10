@@ -87,6 +87,8 @@ export interface SnapshotNext {
 
 export interface Snapshot {
   type: 'state';
+  /** 扩展版本；页面里烤了一份，两边对不上就在页面顶上直说“界面是旧的” */
+  extensionVersion?: string;
   /** 工作区项目列表；单项目时长度 1，不显示切换器 */
   projects?: SnapshotProject[];
   activeProject?: { id: string; label: string; kind: string };
@@ -405,7 +407,7 @@ export function getPanelErrorHtml(nonce: string, detail: string): string {
 </html>`;
 }
 
-export function getHtml(nonce: string): string {
+export function getHtml(nonce: string, version = ''): string {
   return `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -424,6 +426,14 @@ export function getHtml(nonce: string): string {
     scrollbar-width: thin;
   }
   .head { flex: 0 0 auto; }
+  /* 体检条：面板 HTML 与扩展版本对不上、或脚本报错时才出现，平时完全不存在 */
+  #qc-health {
+    margin: 0 0 8px; padding: 6px 8px; border-radius: 3px; font-size: 11px; line-height: 1.45;
+    border: 1px solid var(--vscode-inputValidation-errorBorder, rgba(220, 60, 60, .6));
+    background: var(--vscode-inputValidation-errorBackground, rgba(220, 60, 60, .08));
+    overflow-wrap: anywhere;
+  }
+  #qc-health[hidden] { display: none; }
   #list { overflow: visible; }
   #list.flash { outline: 2px solid var(--vscode-focusBorder, #3794ff); outline-offset: 3px; border-radius: 3px; }
   .projectbar {
@@ -1394,7 +1404,8 @@ export function getHtml(nonce: string): string {
   .wv-status.bad { color: var(--vscode-errorForeground, #f48771); }
 </style>
 </head>
-<body>
+<body data-qc-version="${version}">
+  <div id="qc-health" hidden></div>
   <div class="head">
   <div id="projectbar" class="projectbar">
     <span class="proj-label">项目</span>
@@ -1507,7 +1518,31 @@ export function getHtml(nonce: string): string {
     </div>
   </div>
 <script nonce="${nonce}">
-  const vscode = acquireVsCodeApi();
+  // 拿不到宿主通道时也别整页崩掉：以前 acquireVsCodeApi 一抛错，整个脚本就死，界面看着“一直在加载”
+  let vscode;
+  try {
+    vscode = acquireVsCodeApi();
+  } catch (error) {
+    vscode = { postMessage: function () {}, getState: function () { return undefined; }, setState: function () {} };
+  }
+  /** 这一份 HTML 是哪个版本渲染出来的；和扩展版本对不上就当场说清楚，别让用户对着旧界面猜 */
+  const QC_VERSION = (document.body && document.body.getAttribute('data-qc-version')) || '';
+  function qcHealth(text) {
+    var box = document.getElementById('qc-health');
+    if (!box) return;
+    box.hidden = false;
+    box.textContent = text;
+  }
+  window.onerror = function (message, source, line) {
+    var detail = String(message) + ' @' + String(line);
+    qcHealth('面板脚本出错：' + detail + '。把这句话发给豆包就能定位，不用重装。');
+    try { vscode.postMessage({ type: 'panelError', detail: detail, version: QC_VERSION }); } catch (e) { /* 通道本身坏了就只能靠页面上的字 */ }
+  };
+  window.addEventListener('unhandledrejection', function (event) {
+    var reason = event && event.reason ? String(event.reason && event.reason.message ? event.reason.message : event.reason) : '未知异常';
+    qcHealth('面板脚本有一个没接住的异常：' + reason);
+    try { vscode.postMessage({ type: 'panelError', detail: reason, version: QC_VERSION }); } catch (e) { /* 同上 */ }
+  });
   const SRC_LABEL = {
     checkstyle: '代码质量',
     gitleaks: '密钥泄露',
@@ -4683,6 +4718,12 @@ export function getHtml(nonce: string): string {
   window.addEventListener('message', function (event) {
     if (event.data && event.data.type === 'state') {
       state = event.data;
+      // 升级完插件但窗口没重新加载时，界面还是旧版 HTML：这类“你和 AI 说的不一样”必须先点明
+      var extVersion = String(event.data.extensionVersion || '');
+      if (extVersion && QC_VERSION && extVersion !== QC_VERSION) {
+        qcHealth('面板还是旧版（v' + QC_VERSION + '），扩展已经是 v' + extVersion +
+          '。执行一次命令面板的「开发者: 重新加载窗口」（Ctrl+Shift+P）就会对齐；在此之前按钮可能点不动。');
+      }
       render();
       return;
     }
@@ -4690,8 +4731,13 @@ export function getHtml(nonce: string): string {
   });
   setInterval(function () {
     if (state.run || state.final) {
-      renderAiStatus();
-      renderPipeline();
+      // 每秒重绘不能因为一次异常就整块停掉（停掉的表现就是“一直像在加载”）
+      try {
+        renderAiStatus();
+        renderPipeline();
+      } catch (error) {
+        qcHealth('面板刷新出错：' + String(error && error.message ? error.message : error));
+      }
     }
     if (state.task || (state.run && ['running', 'blocked', 'needs_confirm'].indexOf(state.run.status) >= 0)) {
       var busy = !!state.scanning || !!state.deepFix || !!state.task ||
@@ -4705,6 +4751,8 @@ export function getHtml(nonce: string): string {
     if (tip) tip.textContent = catTipText();
   }, 1000);
   render();
+  // 告诉扩展“这份 HTML 真的跑起来了，是哪个版本”：扩展侧据此判断面板是否还是旧的
+  vscode.postMessage({ type: 'panelReady', version: QC_VERSION });
 </script>
 </body>
 </html>`;

@@ -508,6 +508,16 @@ const checks = {
     provider.includes('面板渲染失败') && provider.includes('面板数据刷新失败') &&
     provider.includes('private pushNow(') &&
     fs.readFileSync(path.join(__dirname, '..', 'src', 'panel', 'html.ts'), 'utf8').includes('这一页是兜底页'),
+  // 面板自检：HTML 里烤版本号，扩展对不上就在页面顶上直说；脚本异常要露出来，不能整页静默
+  panelSelfCheck: h.includes('data-qc-version="') && h.includes('qc-health') && h.includes("type: 'panelReady'") &&
+    h.includes("type: 'panelError'") && h.includes('window.onerror') && h.includes('unhandledrejection') &&
+    h.includes('let vscode;') && provider.includes('stalePanelWarned') &&
+    provider.includes('面板脚本已就绪') && provider.includes('extensionVersion'),
+  // 打开编辑器页必须落在第一编辑组并真的浮到前面（Active+保留焦点会看着像“点了没反应”）
+  editorPageOpensVisible: (provider.match(/vscode\.ViewColumn\.One,\s*false\)/g) || []).length >= 3 &&
+    !provider.includes('this.gatePanel.reveal(vscode.ViewColumn.Active') &&
+    provider.includes('「需要你决定」页已显示') && provider.includes('打开「需要你决定」页失败') &&
+    provider.includes('openGatePageFromCommand') && extension.includes("'qualityCenter.openGatePage'"),
   // 没有“只有人能定”的项时必须回落到一句普通下一步，不能留一片空白
   pipelineGatesFallback: h.includes('if (!gateAsks.length)') && h.includes('esc(nextText)'),
   // 作答要真的落盘、真的能被复制出去，AI 提示词也要指向同一份答案文件

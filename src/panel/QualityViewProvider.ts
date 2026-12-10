@@ -1041,6 +1041,8 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
   public static readonly viewId = 'qualityCenter.main';
 
   private view?: vscode.WebviewView;
+  /** 面板 HTML 版本和扩展版本对不上的提醒只弹一次，避免每次重绘都跳提示 */
+  private stalePanelWarned = false;
   /** 工作区里的项目列表；单项目时长度 1，面板不显示切换器 */
   private projects: DiscoveredProject[] = [];
   private activeProjectId = '';
@@ -1134,6 +1136,18 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
   }
 
   /** 首次激活时确定当前项目；单项目不会显示选择器，多项目恢复上次选择 */
+  /** 命令面板入口：和侧栏「去设置」打开同一页，用于侧栏点不动时的兜底 */
+  async openGatePageFromCommand(): Promise<void> {
+    await this.showGatePage();
+  }
+
+  /** 这一版扩展的版本号：面板 HTML 里也烤一份，用来发现“界面还是旧的” */
+  extensionVersion(): string {
+    const pkg = (this.context as vscode.ExtensionContext & { extension?: { packageJSON?: { version?: string } } })
+      .extension?.packageJSON;
+    return String(pkg?.version ?? '');
+  }
+
   private initProjects(): void {
     if (this.projects.length > 0 && this.activeProjectId) {
       return;
@@ -1896,8 +1910,8 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
     // 界面上什么都不显示，日志里也看不出是谁抛的。这里兜住：失败就把错误本身画进页面。
     try {
       this.initProjects();
-      view.webview.html = getHtml(createNonce());
-      this.log(`面板已打开（${path.basename(this.runner.root() || '未选项目')}）`);
+      view.webview.html = getHtml(createNonce(), this.extensionVersion());
+      this.log(`面板已打开（${path.basename(this.runner.root() || '未选项目')} · v${this.extensionVersion()}）`);
     } catch (error) {
       const detail = error instanceof Error ? `${error.message}\n\n${error.stack ?? ''}` : String(error);
       this.log(`面板渲染失败：${detail}`);
@@ -1963,7 +1977,7 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       'copyDrivePrompt', 'copyFlowPrompt', 'askAiDecisions', 'openDecisions', 'refreshDecisions',
       'closeDecisions', 'copyAllDecisions', 'copyScope', 'copyScopes', 'copyRemaining', 'copyReportOnly', 'analyzeStalePlan', 'checkMcp', 'openMcpConfig', 'open', 'openLink', 'openReport', 'openPlanDiff', 'saveSettings',
       'pauseScan', 'stopScan', 'cancelTask', 'openReleaseGate', 'previewReleaseWaiver',
-      'gateAnswer', 'copyGateAnswers', 'openGate'
+      'gateAnswer', 'copyGateAnswers', 'openGate', 'panelReady', 'panelError'
     ]);
     if (message.type && !readOnly.has(message.type) && this.runLocked()) {
       void vscode.window.showWarningMessage(
@@ -2107,6 +2121,26 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
         break;
       case 'openGate':
         await this.showGatePage();
+        break;
+      case 'panelReady': {
+        // 面板脚本真的跑起来了：把版本对齐情况记一笔，“界面和 AI 说的不一样”就有据可查
+        const panelVersion = String((message as { version?: string }).version ?? '');
+        const extVersion = this.extensionVersion();
+        if (panelVersion && panelVersion !== extVersion) {
+          this.log(`面板 HTML 仍是 v${panelVersion}，扩展已是 v${extVersion}：界面是旧的，需重新加载窗口`);
+          if (!this.stalePanelWarned) {
+            this.stalePanelWarned = true;
+            void vscode.window.showWarningMessage(
+              `质量中心：侧栏还是旧版界面（v${panelVersion}），扩展已是 v${extVersion}。执行「开发者: 重新加载窗口」即可对齐，按钮点不动也是这个原因。`
+            );
+          }
+        } else {
+          this.log(`面板脚本已就绪（v${panelVersion || extVersion}）`);
+        }
+        break;
+      }
+      case 'panelError':
+        this.log(`面板脚本报错：${String((message as { detail?: string }).detail ?? '未知')}`);
         break;
       case 'askAiDecisions':
         await this.askAiDecisions();
@@ -3824,7 +3858,7 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       this.authorizationPanel = vscode.window.createWebviewPanel(
         'qualityCenterAuthorization',
         '质量中心 · 一次性授权',
-        vscode.ViewColumn.Active,
+        vscode.ViewColumn.One,
         { enableScripts: true, retainContextWhenHidden: true }
       );
       this.authorizationPanel.onDidDispose(() => {
@@ -3872,7 +3906,7 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
         ? { authorizationId: existing.value?.authorizationId, expiresAt: existing.value?.expiresAt }
         : undefined
     });
-    this.authorizationPanel.reveal(vscode.ViewColumn.Active, true);
+    this.authorizationPanel.reveal(vscode.ViewColumn.One, false);
     this.log('授权页已渲染');
   }
 
@@ -4685,28 +4719,40 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       void vscode.window.showInformationMessage('还没有打开项目。');
       return;
     }
-    if (!this.gatePanel) {
-      this.gatePanel = vscode.window.createWebviewPanel(
-        'qualityCenterGate',
-        '质量中心 · 需要你决定',
-        vscode.ViewColumn.Active,
-        { enableScripts: true, retainContextWhenHidden: true }
-      );
-      this.gatePanel.onDidDispose(() => {
-        this.gatePanel = undefined;
-      });
-      this.gatePanel.webview.onDidReceiveMessage(
-        (message: {
-          type?: string;
-          answers?: Record<string, { optionId?: string; note?: string }>;
-          copy?: boolean;
-        }) => {
-          void this.handleGatePageMessage(message);
-        }
-      );
+    // 打开必写在日志里：点“去设置”没反应时，先看是没收到点击、还是页面没造出来
+    this.log(`打开「需要你决定」页：${path.basename(root)}`);
+    try {
+      if (!this.gatePanel) {
+        this.gatePanel = vscode.window.createWebviewPanel(
+          'qualityCenterGate',
+          '质量中心 · 需要你决定',
+          // 固定在第一编辑组：Active 在侧栏有焦点时可能落到看不见的组里，表现就是“点了没新页面”
+          vscode.ViewColumn.One,
+          { enableScripts: true, retainContextWhenHidden: true }
+        );
+        this.gatePanel.onDidDispose(() => {
+          this.gatePanel = undefined;
+        });
+        this.gatePanel.webview.onDidReceiveMessage(
+          (message: {
+            type?: string;
+            answers?: Record<string, { optionId?: string; note?: string }>;
+            copy?: boolean;
+          }) => {
+            void this.handleGatePageMessage(message);
+          }
+        );
+      }
+      this.renderGatePage(root);
+      // 不保留焦点：让新页面真正浮到前面，和“点一下就弹出编辑器标签页”的预期一致
+      this.gatePanel.reveal(vscode.ViewColumn.One, false);
+      this.log('「需要你决定」页已显示');
+    } catch (error) {
+      const detail = error instanceof Error ? `${error.message}\n${error.stack ?? ''}` : String(error);
+      this.log(`打开「需要你决定」页失败：${detail}`);
+      void vscode.window.showErrorMessage(`质量中心：设置页打不开（${detail.split('\n')[0]}），详情见输出 → 质量中心。`);
+      throw error;
     }
-    this.renderGatePage(root);
-    this.gatePanel.reveal(vscode.ViewColumn.Active, true);
   }
 
   /** 这一页只放「有选项、且不需要去授权/决策页」的问题 */
@@ -5102,7 +5148,7 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       this.decisionsPanel = vscode.window.createWebviewPanel(
         'qualityCenterDecisions',
         '质量中心 · 待决策',
-        vscode.ViewColumn.Active,
+        vscode.ViewColumn.One,
         { enableScripts: true, retainContextWhenHidden: true }
       );
       this.decisionsPanel.onDidDispose(() => {
@@ -5143,7 +5189,7 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       next: { blockers: final?.readiness?.blockers },
       plan: planNotice
     });
-    this.decisionsPanel.reveal(vscode.ViewColumn.Active, true);
+    this.decisionsPanel.reveal(vscode.ViewColumn.One, false);
   }
 
   private async handleDecisionsPageMessage(message: {
@@ -6339,6 +6385,7 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
     const gateDelivered = root ? readGateDelivery(root) : undefined;
     const snapshot: Snapshot = {
       type: 'state',
+      extensionVersion: this.extensionVersion(),
       run,
       final,
       auth: authInfo,

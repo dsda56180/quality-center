@@ -110,6 +110,8 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('qualityCenter.openSettings', () =>
       vscode.commands.executeCommand('workbench.action.openSettings', 'qualityCenter')
     ),
+    // 侧栏按钮万一失灵（旧版界面/消息没到），命令面板里还有一条确定能走的路
+    vscode.commands.registerCommand('qualityCenter.openGatePage', () => provider.openGatePageFromCommand()),
     vscode.commands.registerCommand('qualityCenter.toggleReleaseGate', async () => {
       const root = projectRoot();
       if (!root) {
