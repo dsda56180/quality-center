@@ -32,6 +32,7 @@ import { writeCompatEvidence } from '../compatibility';
 import { buildRuleFamilies, familyIdOfIssue, RULE_FAMILY_TABLE } from '../ruleFamilies';
 import { ruleDisplayName } from '../zh';
 import { readRuleFamilyDecisions } from '../ruleFamilyState';
+import { buildLedger, readRetentionDecisions, revokeRetentionDecision, writeLedger } from '../ledger';
 import { buildAgentPrompt, type AgentScope } from '../agentPrompt';
 import { McpStatus, mcpSession, probeMcp } from '../mcpStatus';
 import { beginRun, readRunState, runSnapshot, setRunActor } from '../runState';
@@ -391,6 +392,23 @@ function readFinalSummary(
     const fixLegacyManual = (text: string): string =>
       residualDuplicated ? text.split(String(manualRaw)).join(String(manualCorrected)) : text;
     const readinessRaw = raw.readiness && typeof raw.readiness === 'object' ? raw.readiness : undefined;
+    // 保留决定随时可能被撤销：账本比报告新时，先把「已决定保留」这个数换成账本的真值，
+    // 其余数字仍来自报告——并在卡上写明“待下一次收尾刷新”，不假装全都实时。
+    let ledgerNewer = false;
+    let ledgerRetained: number | undefined;
+    try {
+      const ledgerRaw = JSON.parse(
+        fs.readFileSync(path.join(root, '.quality-center', 'ledger.json'), 'utf8')
+      ) as { at?: string; totals?: { retained?: number } };
+      const ledgerMs = Date.parse(String(ledgerRaw.at ?? ''));
+      const reportMs = fs.statSync(file).mtimeMs;
+      if (Number.isFinite(ledgerMs) && ledgerMs > reportMs + 1000) {
+        ledgerNewer = true;
+        ledgerRetained = Number(ledgerRaw.totals?.retained ?? 0);
+      }
+    } catch {
+      ledgerNewer = false;
+    }
     return {
       baselineTotal: Number(baseline.total ?? 0),
       currentTotal: Number(current.total ?? 0),
@@ -413,9 +431,14 @@ function readFinalSummary(
             eligibleRemaining: Number(raw.completion.eligibleRemaining ?? 0),
             manual: manualCorrected,
             blocked: Number(raw.completion.blocked ?? 0),
-            ...(raw.completion.retained !== undefined ? { retained: Number(raw.completion.retained ?? 0) } : {})
+            ...((ledgerRetained !== undefined
+              ? ledgerRetained
+              : raw.completion.retained) !== undefined
+              ? { retained: Number(ledgerRetained ?? raw.completion.retained ?? 0) }
+              : {})
           }
         : undefined,
+      ...(ledgerNewer ? { ledgerNewer: true } : {}),
       ...(rawCompletionItems
         ? {
             // 旧报告里 static-residual 这一条正是重复计入可执行族的那份，留着会让「934」的构成加起来还是 3131
@@ -4714,18 +4737,135 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       nonce: createNonce(),
       cspSource: this.gatePanel.webview.cspSource,
       signer: os.userInfo().username || 'panel',
-      asks
+      asks,
+      retained: this.retainedRows(root)
     });
     this.log(`需要你决定页已渲染：${asks.length} 项`);
+  }
+
+  /** 「已决定保留」列表：条数取自账本，依据与期限取自保留决定，两边对不上就说对不上 */  private retainedRows(root: string): {
+    id: string;
+    label: string;
+    count: number;
+    reason: string;
+    decidedAt?: string;
+    reviewBy?: string;
+  }[] {
+    const decisions = readRetentionDecisions(root).filter((item) => item.status === 'active');
+    let families: { id?: string; label?: string; retained?: number }[] = [];
+    try {
+      const raw = JSON.parse(fs.readFileSync(path.join(root, '.quality-center', 'ledger.json'), 'utf8')) as {
+        families?: { id?: string; label?: string; retained?: number }[];
+      };
+      families = Array.isArray(raw.families) ? raw.families : [];
+    } catch {
+      families = [];
+    }
+    const rows = decisions.map((decision) => {
+      if (decision.scope === 'family') {
+        const family = families.find((item) => item.id === decision.target);
+        return {
+          id: decision.id,
+          label: family?.label ?? decision.target,
+          count: Number(family?.retained ?? decision.count),
+          reason: decision.reason,
+          decidedAt: decision.decidedAt,
+          reviewBy: decision.reviewBy
+        };
+      }
+      return {
+        id: decision.id,
+        label: (decision.scope === 'rule' ? '规则 ' : '位置 ') + decision.target,
+        count: decision.count,
+        reason: decision.reason,
+        decidedAt: decision.decidedAt,
+        reviewBy: decision.reviewBy
+      };
+    });
+    return rows.filter((row) => row.count > 0);
+  }
+
+  /**
+   * 决策文件比账本新时重算一本账：只写 ledger.json，不碰报告、不消耗授权。
+   * 面板因此能在“撤销保留”后立刻说清新账，而不是等 AI 再跑一次 finalize。
+   */
+  private refreshLedger(root: string): void {
+    try {
+      const dir = path.join(root, '.quality-center');
+      const ledgerFile = path.join(dir, 'ledger.json');
+      const issuesFile = path.join(dir, 'issues.json');
+      const inputs = [issuesFile, path.join(dir, 'retention-decisions.json'), path.join(dir, 'rule-family-decisions.json')];
+      const mtimeOf = (file: string): number => {
+        try {
+          return fs.statSync(file).mtimeMs;
+        } catch {
+          return 0;
+        }
+      };
+      const ledgerMs = mtimeOf(ledgerFile);
+      const newestInput = inputs.reduce((max, file) => Math.max(max, mtimeOf(file)), 0);
+      if (ledgerMs && ledgerMs >= newestInput) {
+        return;
+      }
+      const raw = JSON.parse(fs.readFileSync(issuesFile, 'utf8')) as { issues?: unknown[] };
+      if (!Array.isArray(raw.issues)) {
+        return;
+      }
+      let accepted: string[] = [];
+      let hasAuthorization = false;
+      try {
+        const authRaw = JSON.parse(fs.readFileSync(path.join(dir, 'authorization.json'), 'utf8')) as {
+          static?: { families?: { accepted?: string[] } };
+        };
+        accepted = authRaw.static?.families?.accepted ?? [];
+        hasAuthorization = true;
+      } catch {
+        hasAuthorization = false;
+      }
+      const ledger = buildLedger({
+        issues: raw.issues as Issue[],
+        familyDecisions: readRuleFamilyDecisions(root),
+        retention: readRetentionDecisions(root),
+        authorizedFamilies: accepted,
+        hasAuthorization
+      });
+      writeLedger(root, ledger);
+    } catch {
+      // 刷新账本失败不影响面板展示：下一次 finalize 会重写
+    }
   }
 
   private async handleGatePageMessage(message: {
     type?: string;
     answers?: Record<string, { optionId?: string; note?: string }>;
     copy?: boolean;
+    id?: string;
   }): Promise<void> {
     if (message.type === 'closeGate') {
       this.gatePanel?.dispose();
+      return;
+    }
+    if (message.type === 'retainRevoke') {
+      const root = this.runner.root();
+      if (!root) return;
+      const result = revokeRetentionDecision(root, {
+        id: String(message.id ?? ''),
+        decidedBy: os.userInfo().username || 'panel'
+      });
+      if (!result.ok) {
+        void this.gatePanel?.webview.postMessage({
+          type: 'gatePageErrors',
+          errors: [String(result.error ?? '撤销失败')]
+        });
+        return;
+      }
+      this.log(`已撤销保留决定：${String(message.id ?? '')}`);
+      this.refreshLedger(root);
+      void vscode.window.showInformationMessage(
+        '已撤销这项保留：下一轮质量中心会把它重新算作可执行或待人工，报告数字要等下一次收尾刷新。'
+      );
+      this.renderGatePage(root);
+      this.push();
       return;
     }
     if (message.type !== 'gatePageSave') return;
@@ -6095,6 +6235,7 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
     const root = this.runner.root() ?? '';
     if (root) {
       this.ensureWatchers(root);
+      this.refreshLedger(root);
     }
     const config = vscode.workspace.getConfiguration('qualityCenter');
     const toSnapshot = (issue: Issue, index: number): SnapshotIssue => {

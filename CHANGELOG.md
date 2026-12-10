@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.32.72
+
+- 「去设置 · 需要你决定」页新增**「已决定保留」卡片**：按族列出保留数与依据（定案时间、复核期限），每条带「撤销保留」按钮。以前保留只能靠 AI 或命令行改 JSON，用户看不见、也撤不了。
+- 撤销即刻重算账本：面板 `push` 时若 `retention-decisions.json` / `rule-family-decisions.json` / `issues.json` 比 `ledger.json` 新，就按同一套 `buildLedger` 重写账本（只写 `ledger.json`，不碰报告、不消耗授权）。
+- 侧栏「已决定保留」这个数改为读账本实时值；账本比报告新时明确补一句「保留决定刚改过，其余数字要等下一次收尾才刷新」，不让一个数假装全部实时。
+- 撤销后的提示写清后果：这些项会重新算作可执行或待人工，数字等下一次收尾刷新。
+
+## 0.32.71
+
+- AI 指令（`agentPrompt.ts`）跟随新模型：完成契约第 5 条改为先读 `.quality-center/ledger.json`；用户说“这族剩下的不动 / 只修某类”时调用 `quality_retain` 登记保留，不许悄悄放弃也不许每轮再问。
+- 第 9 条补两条硬约束：`verdict=blocked` 不是工具失败（`executed=true`），按 `nextActions` 处理阻断、禁止原地重试；`quality_retain` 必须写依据，撤销走 `action=revoke`，不许用改源码的方式“让账本好看”。
+
 ## 0.32.70
 
 - **新增「一本账」（`src/ledger.ts`，落盘 `.quality-center/ledger.json`）**：可执行、待授权、人工、已决定保留、信息项只算一次，finalize / 面板 / 复制给 AI 的正文 / 报告都读同一份。以前四处各算一套，任何一处漏了「已决定保留」就会把同样的项重新算成“可执行未处理”——nfdh 那 1010 项反复把项目钉在 blocked，原因就在这里。

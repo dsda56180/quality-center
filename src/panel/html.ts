@@ -166,6 +166,8 @@ export interface Snapshot {
     scopeNotRun?: { label: string; openCount: number }[];
     currentInformational?: number;
     currentEffective?: number;
+    /** 账本比报告新（例如刚撤销了保留）：只覆盖「已决定保留」这一个数，其余待收尾刷新 */
+    ledgerNewer?: boolean;
     counts?: {
       fixed: number;
       eligibleRemaining: number;
@@ -2924,7 +2926,10 @@ export function getHtml(nonce: string): string {
         countsLine = '<div class="wz-result-why">可执行项 ' + f.counts.eligibleRemaining +
           ' · 策略阻塞 ' + f.counts.blockedPolicy + ' · 人工判断 ' + f.counts.manual +
           ' · 已接受风险 ' + f.counts.acceptedRisk +
-          (f.counts.retained ? ' · 已决定保留 ' + f.counts.retained + '（你定过不再改，不算未完成）' : '') + '</div>';
+          (f.counts.retained ? ' · 已决定保留 ' + f.counts.retained + '（你定过不再改，不算未完成）' : '') + '</div>' +
+          (f.ledgerNewer
+            ? '<div class="wz-result-why">保留决定刚改过：这里的「已决定保留」已是账本最新值，其余数字要等下一次收尾才刷新。</div>'
+            : '');
         if (f.scopeNotRun && f.scopeNotRun.length) {
           countsLine += '<div class="wz-result-why">未进阶段：' +
             f.scopeNotRun.map(function (item) { return item.label + ' ' + item.openCount + ' 项'; }).join('；') +

@@ -37,6 +37,15 @@ export interface GatePageInput {
   cspSource: string;
   signer: string;
   asks: GatePageAsk[];
+  /** 已决定保留：不是待办，但必须能在这里看见依据、并一键撤销 */
+  retained?: {
+    id: string;
+    label: string;
+    count: number;
+    reason: string;
+    decidedAt?: string;
+    reviewBy?: string;
+  }[];
 }
 
 function esc(value: unknown): string {
@@ -100,6 +109,32 @@ function askHtml(ask: GatePageAsk, index: number): string {
   </section>`;
 }
 
+function retainedHtml(input: GatePageInput): string {
+  const rows = input.retained || [];
+  if (!rows.length) return '';
+  const total = rows.reduce((sum, row) => sum + row.count, 0);
+  return `<section class="card keep">
+    <div class="card-head">
+      <span class="card-n keep-n">保</span>
+      <h2>已决定保留：${esc(total)} 项</h2>
+      <span class="badge">不计入未完成</span>
+    </div>
+    <div class="card-hint">这些是你定过“不再改”的项，AI 不会再动它们，也不会算进“可执行未处理”。撤销后它们会重新算作可执行或待人工，下一轮收尾才刷新数字。</div>
+    <div class="keeps">${rows
+      .map(
+        (row) => `<div class="keep-row" data-keep="${esc(row.id)}">
+        <div class="keep-top"><b>${esc(row.label)}</b><span class="bd-n">${esc(row.count)} 项</span></div>
+        <div class="bd-why">${esc(row.reason)}</div>
+        <div class="keep-meta">${row.decidedAt ? '定案 ' + esc(String(row.decidedAt).slice(0, 10)) : ''}${
+          row.reviewBy ? ' · 复核 ' + esc(String(row.reviewBy).slice(0, 10)) : ''
+        }</div>
+        <button class="mini" data-retain-revoke="${esc(row.id)}">撤销保留</button>
+      </div>`
+      )
+      .join('')}</div>
+  </section>`;
+}
+
 export function getGatePageHtml(input: GatePageInput): string {
   const asks = input.asks;
   const cards = asks.map(askHtml).join('');
@@ -153,6 +188,16 @@ export function getGatePageHtml(input: GatePageInput): string {
     color: var(--vscode-input-foreground, inherit); background: var(--vscode-input-background, transparent);
     border: 1px solid var(--vscode-input-border, rgba(128,128,128,.45)); border-radius: 3px; }
   .saved { margin-top: 6px; font-size: 11px; color: var(--vscode-testing-iconPassed, #3fa53f); }
+  .keep { border-style: dashed; }
+  .keep-n { background: var(--vscode-descriptionForeground, #888); }
+  .keeps { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+  .keep-row { padding: 8px 10px; border-radius: 4px; background: var(--vscode-textBlockQuote-background, rgba(128,128,128,.1)); }
+  .keep-top { display: flex; align-items: baseline; gap: 8px; }
+  .keep-top b { font-weight: 600; }
+  .keep-meta { margin-top: 4px; font-size: 11px; color: var(--vscode-descriptionForeground); }
+  .mini { margin-top: 6px; padding: 3px 10px; font-size: 11px; border-radius: 3px; cursor: pointer;
+    border: 1px solid var(--vscode-panel-border, rgba(128,128,128,.45));
+    background: var(--vscode-button-secondaryBackground, #3a3d41); color: var(--vscode-button-secondaryForeground, #fff); }
   .foot { margin-top: 18px; padding: 12px 0 4px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
     border-top: 1px solid var(--vscode-panel-border, rgba(128,128,128,.35)); }
   .foot button { flex: 0 0 auto; padding: 6px 16px; border-radius: 3px; font-size: 13px; cursor: pointer; border: 1px solid transparent; white-space: nowrap; }
@@ -169,6 +214,7 @@ export function getGatePageHtml(input: GatePageInput): string {
   <div class="sub">项目 ${esc(input.project)} · 操作人 ${esc(input.signer)}。这些都是只有人能定的项：选完点「保存这些选择」，答案写进 <code>.quality-center/gate-answers.json</code>；点「保存并复制给 AI」会把选择拼成一段指令一并复制，贴给 AI 它就不再问你第二遍。</div>
   <div id="err"></div>
   ${asks.length ? cards : '<div class="empty">现在没有需要你决定的事项。</div>'}
+  ${retainedHtml(input)}
   <div class="foot">
     <button class="primary" id="save">保存这些选择</button>
     <button class="secondary" id="save-copy">保存并复制给 AI</button>
@@ -210,6 +256,16 @@ export function getGatePageHtml(input: GatePageInput): string {
   document.getElementById('save-copy').addEventListener('click', function () { collect(true); });
   document.getElementById('close').addEventListener('click', function () {
     vscode.postMessage({ type: 'closeGate' });
+  });
+
+  // 撤销保留：就地确认一次，别让用户去翻文件
+  document.addEventListener('click', function (event) {
+    const target = event.target;
+    if (!target || !target.getAttribute) return;
+    const id = target.getAttribute('data-retain-revoke');
+    if (!id) return;
+    target.disabled = true;
+    vscode.postMessage({ type: 'retainRevoke', id: id });
   });
 
   // 选中态只在本页高亮，不改动盘上的答案：确认动作统一由底部按钮完成
