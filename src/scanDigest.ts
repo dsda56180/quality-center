@@ -14,6 +14,11 @@ export interface ScanDigest {
   keys: string[];
   /** 生成时的按来源/严重度计数，用于基线/最终对比不靠 AI 自己数 */
   summary?: Record<string, number>;
+  /**
+   * 逐规则计数（`来源:规则` → 条数）。只有 keys+总数时，只能回答“少了 2100 条”，
+   * 答不了“少的是哪几条规则、哪条在涨”，AI 于是只能凭感觉判断修复有没有生效。
+   */
+  rules?: Record<string, number>;
 }
 
 const DIGEST_REL = path.join('.quality-center', 'scan-digest.json');
@@ -21,6 +26,15 @@ const BASELINE_REL = path.join('.quality-center', 'scan-baseline.json');
 
 function issueKey(issue: AgentIssue): string {
   return [issue.source, issue.rule, issue.package ?? '', issue.file ?? '', issue.line ?? 0].join('|');
+}
+
+function ruleCounts(issues: AgentIssue[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const issue of issues) {
+    const key = `${String(issue.source)}:${String(issue.rule ?? '(unknown)')}`;
+    out[key] = (out[key] ?? 0) + 1;
+  }
+  return out;
 }
 
 export function readDigest(root: string): ScanDigest | undefined {
@@ -59,6 +73,7 @@ export function ensureScanBaseline(root: string, payload: AgentPayload): ScanDig
     generatedAt: payload.generatedAt,
     total: payload.issues.length,
     summary: payload.summary,
+    rules: ruleCounts(payload.issues),
     keys: payload.issues.map(issueKey)
   };
   const file = path.join(root, BASELINE_REL);
@@ -77,6 +92,7 @@ function writeDigest(root: string, payload: AgentPayload): void {
         generatedAt: payload.generatedAt,
         total: payload.issues.length,
         summary: payload.summary,
+        rules: ruleCounts(payload.issues),
         keys: payload.issues.map(issueKey)
       },
       null,
@@ -174,6 +190,28 @@ export function digestScan(root: string, payload: AgentPayload, options: DigestO
       addedTop: added.slice(0, 10).map((issue) => brief(issue)),
       removedTop: removedKeys.slice(0, 10)
     };
+    // 逐规则对比：基线优先（同一轮基线固定），没有基线就退回复扫前的上一份 digest。
+    // 旧版基线只有 keys+summary，这时明确说“做不到逐规则”，不许拿总数冒充规则结果。
+    const reference = readScanBaseline(root) ?? previous;
+    const refRules = reference?.rules;
+    const nowRules = ruleCounts(payload.issues);
+    if (refRules) {
+      const rows = Object.keys({ ...refRules, ...nowRules })
+        .map((key) => ({ rule: key, before: refRules[key] ?? 0, now: nowRules[key] ?? 0 }))
+        .map((row) => ({ ...row, delta: row.now - row.before }))
+        .filter((row) => row.delta !== 0)
+        .sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta));
+      (body.delta as Record<string, unknown>).byRule = {
+        reference: reference?.generatedAt ?? null,
+        changedRules: rows.length,
+        top: rows.slice(0, 15)
+      };
+    } else {
+      (body.delta as Record<string, unknown>).byRule = {
+        reference: reference?.generatedAt ?? null,
+        unavailable: '这份基线是旧版本生成的，只存了总数与条目指纹，没有逐规则计数；下一次扫描会自动补上'
+      };
+    }
   }
 
   return { body, total: payload.issues.length, added: added.length, removed: removedKeys.length };

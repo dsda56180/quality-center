@@ -503,4 +503,117 @@ export function retentionFamilyIds(decisions: RetentionDecision[]): string[] {
   return decisions.filter((item) => item.scope === 'family' && item.status === 'active').map((item) => item.target);
 }
 
+/**
+ * 给 AI / 面板用的摘要：一句话说清“还欠多少、欠在哪个族、哪些是你已经定过的”。
+ *
+ * 以前 `quality_next` 只给一句 blockers 文案，AI 只能自己拿 3078 去减，减错的直接后果是
+ * 每轮把已决定保留的 1132 项重新算成“可执行未处理”，项目于是永远 blocked。
+ */
+export interface LedgerBriefFamily {
+  id: string;
+  label: string;
+  count: number;
+  eligible: number;
+  awaiting: number;
+  manual: number;
+  retained: number;
+}
+
+export interface LedgerBrief {
+  at: string;
+  totals: Ledger['totals'];
+  /** 当前授权下能直接动手的条数（= totals.eligible） */
+  actionable: number;
+  /** 还等授权的条数：不是“不能做”，是“没有签字不能做” */
+  awaiting: number;
+  /** 需要人判断的条数 */
+  manual: number;
+  /** 已经决定保留、本轮不再动的条数：必须单独报，不能混进未完成 */
+  retained: number;
+  informational: number;
+  external: number;
+  /** 只列还有可执行/待授权/人工的族，避免把 12 个空族铺给 AI */
+  byFamily: LedgerBriefFamily[];
+  /** 已决定保留的族：给依据和复核期限，方便“改主意就撤销” */
+  retainedFamilies: { id: string; label: string; count: number; reason?: string; reviewBy?: string }[];
+  /** 借书的“超额”部分：还有规则没进规则族表，只能逐条处理 */
+  backlog: { source: string; count: number }[];
+}
+
+export function briefLedger(ledger: Ledger, options: { top?: number; retention?: RetentionDecision[] } = {}): LedgerBrief {
+  const top = Math.max(1, options.top ?? 10);
+  const active = activeRetention(options.retention ?? []);
+  const byFamily = ledger.families
+    .filter((row) => row.eligible + row.awaiting + row.manual > 0)
+    .slice(0, top)
+    .map((row) => ({
+      id: row.id,
+      label: row.label,
+      count: row.count,
+      eligible: row.eligible,
+      awaiting: row.awaiting,
+      manual: row.manual,
+      retained: row.retained
+    }));
+  const retainedFamilies = ledger.families
+    .filter((row) => row.retained > 0)
+    .slice(0, top)
+    .map((row) => {
+      const hit = active.find((item) => item.scope === 'family' && item.target === row.id);
+      return {
+        id: row.id,
+        label: row.label,
+        count: row.retained,
+        ...(row.retainedReason || hit?.reason ? { reason: row.retainedReason ?? hit?.reason } : {}),
+        ...(hit?.reviewBy ? { reviewBy: hit.reviewBy } : {})
+      };
+    });
+  return {
+    at: ledger.at,
+    totals: ledger.totals,
+    actionable: ledger.totals.eligible,
+    awaiting: ledger.totals['awaiting-authorization'],
+    manual: ledger.totals.manual,
+    retained: ledger.totals.retained,
+    informational: ledger.totals.informational,
+    external: ledger.totals.external,
+    byFamily,
+    retainedFamilies,
+    backlog: ledger.backlog.map((item) => ({ source: item.source, count: item.count }))
+  };
+}
+
+/** 读盘上的账本；损坏就当没有，绝不拿半份账本当当前账 */
+export function readLedger(root: string): Ledger | undefined {
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(root, '.quality-center', 'ledger.json'), 'utf8')) as Ledger;
+    return raw && raw.totals && Array.isArray(raw.families) ? raw : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function readLedgerBrief(
+  root: string,
+  options: { top?: number } = {}
+): (LedgerBrief & { stale?: boolean; staleReason?: string }) | undefined {
+  const ledger = readLedger(root);
+  if (!ledger) {
+    return undefined;
+  }
+  let stale: { stale: boolean; reason?: string } | undefined;
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(root, '.quality-center', 'final-report.json'), 'utf8')) as {
+      scanAt?: string;
+    };
+    stale = raw.scanAt ? readLedgerFreshness(root, String(raw.scanAt)) : undefined;
+  } catch {
+    stale = undefined;
+  }
+  return {
+    ...briefLedger(ledger, { top: options.top, retention: readRetentionDecisions(root) }),
+    ...(stale?.stale ? { stale: true, staleReason: stale.reason } : {})
+  };
+}
+
 export const __testing = { selfDecisions, sanitizeRetention };

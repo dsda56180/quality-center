@@ -196,6 +196,8 @@ export interface Snapshot {
         acceptedBy?: string;
         mitigation?: string;
         expiresAt?: string;
+        /** 已接受但缺缓解措施/到期日：状态不回滚，只标记“签字不全” */
+        incomplete?: boolean;
         option?: string;
         optionText?: string;
       };
@@ -589,6 +591,10 @@ export function getHtml(nonce: string, version = ''): string {
   .pipeline-gates { display: grid; gap: 7px; }
   .pipeline-gates-head { font-weight: 600; font-size: 11.5px; }
   .pipeline-gates-note { color: var(--vscode-descriptionForeground); font-size: 10.5px; line-height: 1.4; }
+  /* 只写备注不算作答：单独一条提示，别让用户以为它已经定案 */
+  .gate-noteonly { margin: 2px 0 1px; padding-left: 6px; border-left: 2px solid var(--vscode-editorWarning-foreground, #d7a12b);
+    color: var(--vscode-descriptionForeground); font-size: 10.5px; line-height: 1.45; word-break: break-word; }
+  .gate-noteonly b { font-weight: 600; }
   .pipeline-gates-actions { display: flex; margin-top: 2px; }
   .gate { display: flex; gap: 6px; align-items: flex-start; }
   .gate-n { flex: 0 0 auto; margin-top: 1px; width: 15px; height: 15px; border-radius: 50%; text-align: center;
@@ -2161,8 +2167,10 @@ export function getHtml(nonce: string, version = ''): string {
         return [manualText, keptText].filter(Boolean).join(' · ');
       }
       if (key === 'rescan') {
-        if (f && f.currentTotal !== undefined) return f.currentTotal + ' 项';
-        return run && run.lastScan ? run.lastScan.total + ' 项' : '';
+        // 复扫数里含信息项（如接口清单 834）：不单列，用户会拿它当“还有 3078 项要修”
+        var infoText = f && f.counts && f.counts.informational ? '（信息项 ' + f.counts.informational + ' 不计入）' : '';
+        if (f && f.currentTotal !== undefined) return f.currentTotal + ' 项' + infoText;
+        return run && run.lastScan ? run.lastScan.total + ' 项' + infoText : '';
       }
       if (key === 'finalize') {
         return f ? (f.status === 'blocked' ? '未通过' : '完成') : '';
@@ -2218,19 +2226,28 @@ export function getHtml(nonce: string, version = ''): string {
     // 选一个选项 = 作答，答案落 gate-answers.json，复制出去 AI 直接按它执行。
     var gateAsks = state.gateAsks || [];
     var gateAnswers = state.gateAnswers || {};
+    // 「只写了备注」不是作答：做法没选，AI 没法按它执行。以前把它算成“已定案”，
+    // 结果面板说“都定了”，复制出去的正文里那条却没有任何做法（nfdh 的构建门禁就是这样）。
+    function askDecided(ask) {
+      var answer = gateAnswers[ask.id];
+      if (!answer) return false;
+      if (!(ask.options && ask.options.length)) return !!(answer.note && String(answer.note).trim());
+      return !!(answer.optionId && String(answer.optionId).trim());
+    }
     var answeredCount = gateAsks.filter(function (ask) {
-      return ask.options && ask.options.length > 0 && gateAnswers[ask.id];
+      return ask.options && ask.options.length > 0 && askDecided(ask);
     }).length;
     var answerableCount = gateAsks.filter(function (ask) {
       return ask.options && ask.options.length > 0;
     }).length;
     // 答过的项就是“已定案”：收起来、不再占“等你定”的数字、也不再三番五次问你；
     // 想改主意点「重选」即可（会清空这条答案，重新展开）。
-    var doneAsks = gateAsks.filter(function (ask) {
-      return ask.options && ask.options.length > 0 && gateAnswers[ask.id];
-    });
-    var openAsks = gateAsks.filter(function (ask) {
-      return !(ask.options && ask.options.length > 0 && gateAnswers[ask.id]);
+    var doneAsks = gateAsks.filter(askDecided);
+    var openAsks = gateAsks.filter(function (ask) { return !askDecided(ask); });
+    // 只写了备注的：留在“等你定”里，但把备注显示出来，避免用户以为它已经定案了
+    var noteOnlyAsks = openAsks.filter(function (ask) {
+      var answer = gateAnswers[ask.id] || {};
+      return !String(answer.optionId || '').trim() && String(answer.note || '').trim();
     });
 
     // 「选过了」不等于「交给 AI 了」：以前这两种状态长得一模一样，AI 明明跑了一轮，
@@ -2371,6 +2388,12 @@ export function getHtml(nonce: string, version = ''): string {
       nextBlock = '<div class="pipeline-next"><div class="pipeline-gates">' +
         '<div class="pipeline-gates-head">下一步 · ' + openAsks.length + ' 件事等你定' +
         (doneAsks.length ? ' · ' + doneAsks.length + ' 项已定案' : '') + '</div>' +
+        (noteOnlyAsks.length
+          ? '<div class="gate-noteonly">其中 ' + noteOnlyAsks.length + ' 项只写了备注、做法还没选：' +
+            noteOnlyAsks.map(function (ask) {
+              return '<b>' + esc(ask.title) + '</b>（' + esc(String((gateAnswers[ask.id] || {}).note || '')) + '）';
+            }).join('；') + '。备注会一起带给 AI，但没选做法它不会替你定。</div>'
+          : '') +
         (openAsks.length
           ? '<div class="pipeline-gates-note">这里只列「问你什么」；每条的构成、选项和确认都在编辑器页里，选一次就落盘。</div>'
           : '') +

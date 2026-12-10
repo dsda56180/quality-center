@@ -46,6 +46,11 @@ export interface GatePageInput {
     decidedAt?: string;
     reviewBy?: string;
   }[];
+  /**
+   * 已接受但签字不全的风险：以前只在报告里写一句“补齐即可”，
+   * 用户不知道去哪补、补什么，于是这 14 张卡每轮都被当成“已处理”放着。
+   */
+  incompleteRisks?: { riskId: string; title: string; missing: string[] }[];
 }
 
 function esc(value: unknown): string {
@@ -78,7 +83,9 @@ function breakdownHtml(ask: GatePageAsk): string {
 
 function askHtml(ask: GatePageAsk, index: number): string {
   const answer = ask.answer || {};
-  const saved = Boolean(answer.optionId || answer.note);
+  const saved = Boolean(answer.optionId);
+  // 只写了备注 ≠ 定案：做法还是空的，AI 没法照着执行，不能打「已定案」
+  const noteOnly = !saved && Boolean(String(answer.note || '').trim());
   const options = ask.options
     .map((option) => {
       const on = answer.optionId === option.id;
@@ -94,7 +101,9 @@ function askHtml(ask: GatePageAsk, index: number): string {
     : '';
   const savedLine = saved
     ? `<div class="saved">已定案${answer.at ? '（' + esc(String(answer.at).slice(0, 10)) + '）' : ''}，改主意直接重选再保存</div>`
-    : '';
+    : noteOnly
+      ? '<div class="saved noteonly">只写了备注、做法还没选：备注会一起带给 AI，但它不会替你选一个做法</div>'
+      : '';
   return `<section class="card" data-ask-card="${esc(ask.id)}">
     <div class="card-head">
       <span class="card-n">${index + 1}</span>
@@ -135,8 +144,29 @@ function retainedHtml(input: GatePageInput): string {
   </section>`;
 }
 
-export function getGatePageHtml(input: GatePageInput): string {
-  const asks = input.asks;
+function incompleteRisksHtml(input: GatePageInput): string {
+  const rows = input.incompleteRisks || [];
+  if (!rows.length) return '';
+  return `<section class="card unfinished">
+    <div class="card-head">
+      <span class="card-n keep-n">补</span>
+      <h2>已接受风险：${esc(rows.length)} 张签字信息不全</h2>
+      <span class="badge">不用重新决定</span>
+    </div>
+    <div class="card-hint">这些卡的“接受”是你已经定过的，不会回滚；缺的只是缓解措施或到期日。补齐后它们才算可追溯，报告里也不再提示这一条。</div>
+    <div class="keeps">${rows
+      .map(
+        (row) => `<div class="keep-row">
+        <div class="keep-top"><b>${esc(row.title || row.riskId)}</b><span class="bd-n">${esc(row.riskId)}</span></div>
+        <div class="bd-why">缺：${esc(row.missing.join('、'))}</div>
+      </div>`
+      )
+      .join('')}</div>
+    <button class="mini" data-open-decisions="1">去决策页补齐</button>
+  </section>`;
+}
+
+export function getGatePageHtml(input: GatePageInput): string {  const asks = input.asks;
   const hasAsks = asks.length > 0;
   const cards = asks.map(askHtml).join('');
   const subText = hasAsks
@@ -205,6 +235,8 @@ export function getGatePageHtml(input: GatePageInput): string {
     color: var(--vscode-input-foreground, inherit); background: var(--vscode-input-background, transparent);
     border: 1px solid var(--vscode-input-border, rgba(128,128,128,.45)); border-radius: 3px; }
   .saved { margin-top: 6px; font-size: 11px; color: var(--vscode-testing-iconPassed, #3fa53f); }
+  .saved.noteonly { color: var(--vscode-editorWarning-foreground, #d7a12b); }
+  .unfinished { border-style: dashed; border-color: var(--vscode-editorWarning-foreground, rgba(200,160,0,.6)); }
   .keep { border-style: dashed; }
   .keep-n { background: var(--vscode-descriptionForeground, #888); }
   .keeps { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
@@ -232,6 +264,7 @@ export function getGatePageHtml(input: GatePageInput): string {
   <div id="err"></div>
   ${hasAsks ? cards : `<div class="empty">${esc(emptyText)}</div>`}
   ${retainedHtml(input)}
+  ${incompleteRisksHtml(input)}
   ${foot}
 </div>
 <script nonce="${input.nonce}">
@@ -276,6 +309,10 @@ export function getGatePageHtml(input: GatePageInput): string {
   document.addEventListener('click', function (event) {
     const target = event.target;
     if (!target || !target.getAttribute) return;
+    if (target.getAttribute('data-open-decisions')) {
+      vscode.postMessage({ type: 'openDecisions' });
+      return;
+    }
     const id = target.getAttribute('data-retain-revoke');
     if (!id) return;
     target.disabled = true;

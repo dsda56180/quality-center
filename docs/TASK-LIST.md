@@ -1,13 +1,13 @@
 # Quality Center 任务清单（合并版）
 
-> 快照：2026-12-02
-> 当前插件版本：0.32.23
-> 当前 main：`56acdf9`（v0.32.23）；0.32.22、0.32.21、0.32.20 均已发布
-> 版本与发布：0.32.23 已发布 GitHub Release 与 Open VSX；当前最新 tag `v0.32.23`
-> 验证基线：`npm run verify:all` 通过；`verify:upgrade` 217 通过 0 失败；`verify:release-pass` 20 通过 0 失败；`verify:e2e` ready/incompatible/no-auth 三场景通过
-> 设计源：`docs/OPTIMIZATION-PLAN.md` 第 16 节（生产门禁见 §16.21）；现状源：`docs/PROJECT-STATUS.md`；证据源：`docs/E2E-VERIFICATION-20261201.md`
+> 快照：2026-12-10
+> 当前插件版本：0.32.77
+> 当前 main：本轮 0.32.77 提交（历史 tag 至 `v0.32.23`；0.32.60~0.32.77 为 nfdh 实战修复波）
+> 版本与发布：0.32.77 已装机（Trae 本地 VSIX）；GitHub Release / Open VSX 仍停在 0.32.23 口径，下一批发版时统一补
+> 验证基线：`npm run verify:all` 通过（含 `verify:panel`、`verify:ledger` 新增断言）；`verify:upgrade`、`verify:release-pass`、`verify:e2e` 全绿
+> 设计源：`docs/OPTIMIZATION-PLAN.md` 第 16 节（生产门禁见 §16.21，一本账与面板一致性见 §16.22）；现状源：`docs/PROJECT-STATUS.md`；证据源：`docs/E2E-VERIFICATION-20261201.md`
 
-本文件把 T24–T39 的历史任务与 T40–T48 的新优化合并成一张可执行清单。只记录任务、依赖、验收和状态；设计理由不在此重复。
+本文件把 T24–T39 的历史任务、T40–T67 的门禁与体验波、以及 T68–T80 的 nfdh 实战修复波合并成一张可执行清单。只记录任务、依赖、验收和状态；设计理由不在此重复。
 
 ## 1. 状态口径
 
@@ -148,6 +148,37 @@ T47 用 Maven Resolver 替换 `curl`，支持认证仓库/镜像/离线缓存；
 
 建议顺序：**T62 → T63 → T66 → T64 → T65 → T67**。第 7 波全部收口；T67 已交付结构化表单、证据预览与写前 diff。
 
+### 第 8 波：nfdh 实战修复（0.32.60 → 0.32.77，done）
+
+背景：用真实项目 `nfdh-unattended-backend` 连跑 30 余轮后，暴露的不是单点 bug，而是四条链路各自算数：面板、收尾、`quality_next`、复制给 AI 的正文。结果是同一事实四个数字，用户看到“AI 一直 blocked，我明明定过了”。本波按“一处事实一处口径”重构，设计见 §16.22。
+
+| 任务 | 目标 | 优先级 | 验收 | 状态 |
+| --- | --- | --- | --- | --- |
+| T68 | 收尾分母去重：已授权可执行族不再重复计入人工；`readFinalSummary` 剔除重复计入的 `static-residual` | P0 | nfdh 人工数 3131 → 934，且面板/报告/门禁卡三处同数 | done（0.32.61） |
+| T69 | 说人话：`SPOTBUGS_ZH` 扩到 89 条 + `ruleDisplayName()` + `Issue.risk`/`localizeIssue()`；每条问题写“真实问题 + 风险 + 等级” | P0 | 授权页/决策页样本不再出现“复制给 AI 评估”这类空话；中/高/低徽标齐全 | done（0.32.60） |
+| T70 | 单一操作栏：门禁卡只留标题、`去设置`移到列表下方、`gatePending` 抑制 wizard；「需要你决定」迁到编辑器页 `gatePage.ts` | P0 | 侧栏同屏只有一条 `.pipeline-actions`；选项与确认只在编辑器页 | done（0.32.62~0.32.64） |
+| T71 | 授权状态说真话：`authorization.json` 按 missing/consumed/expired/revoked 四路陈述；`gate-answers.json` 增加 `delivered` 交付记账 | P0 | 已用掉的授权不再显示“还没生成”；交付后主按钮变“复制给 AI 继续” | done（0.32.67） |
+| T72 | 复制给 AI 的正文重写：`flowPrompt.ts` 五段式（上轮状态/我已定的/授权范围/决策/按序执行），带项目根目录、时间、已接受风险条数、`allowDependencyManagement=false` 说明 | P0 | 正文可被 AI 直接执行，不再需要反问“你指哪一轮” | done（0.32.68/0.32.69） |
+| T73 | 一本账 `ledger.ts`：`Disposition` 六档、`resolveDisposition` 唯一分类处、`buildLedger`/`writeLedger`；`retention-decisions.json` + `quality_retain` 工具（依据≥6 字、默认 6 个月复核） | P0 | 每条 issue 必落唯一一档，各档合计等于扫描条数；未知族名拒绝写入 | done（0.32.70/0.32.71） |
+| T74 | finalize 改为读账本派生：`completion.retained`、`counts.retained/informational`、阻断文案带“另有 N 项是你已决定保留的”；新增 `buildStale`（证据过期）；`readAcceptedRisks` 改宽松口径，已接受风险只标 `incomplete` 不回滚 | P0 | nfdh 现场 1168 → 36 可执行 + 1132 保留；14 张已接受风险恢复 accepted；构建阻断改说“证据已过期” | done（0.32.70/0.32.72） |
+| T75 | 同屏一致：`static_fix` 行显示“人工 N · 已保留 M”；有收尾报告时不再重复 drift 警告；复扫数与信息项单列 | P0 | 侧栏任一行都能和账本对上；信息项不混进“还欠着”的数 | done（0.32.73 + 0.32.77） |
+| T76 | 面板自检与兜底：`resolveWebviewView` try/catch + 兜底页（含原始错误）、`push()` 保护、`<body data-qc-version>` + `#qc-health` 红条、`panelReady`/`panelError` 上报、`ViewColumn.One + reveal(One,false)`、命令兜底 `qualityCenter.openGatePage` | P0 | 面板即使崩也显示错误原文而不是一直转圈；“去设置”点一次就能浮出编辑器页 | done（0.32.75/0.32.76） |
+| T77 | 「只写了备注」不算作答：面板 `askDecided()`、`buildGatePrompt`、设置页三处同一判定；面板新增 `gate-noteonly` 提示条 | P0 | nfdh 的 `build-gate`（备注“采用uat环境进行验证”、未选做法）在面板计入“等你定”，复制正文单列“做法还没定” | done（0.32.77） |
+| T78 | `quality_next` / `quality_status` 直接回传账本摘要（`actionable/awaiting/manual/retained/informational` + `byFamily` + `retainedFamilies` + `backlog`），`quality_next` 另带 `gate` 作答快照 | P0 | AI 欠账数只认摘要，不再自己拿扫描总数去减；保留族带依据与复核期限 | done（0.32.77） |
+| T79 | 扫描基线逐规则计数：`scan-digest.json`/`scan-baseline.json` 增加 `rules`；`digestScan(delta)` 输出逐规则 `byRule`（基线优先，旧基线明确说“做不到逐规则”） | P1 | 能回答“少的 2100 条是哪几条规则”，而不是只有总数变化 | done（0.32.77） |
+| T80 | 已接受风险签字不全入口：设置页新增「已接受风险：N 张签字信息不全」卡片（列出缺缓解措施/到期日）+ 「去决策页补齐」 | P1 | 补齐入口只有一处，且不要求用户重新决定“接受与否” | done（0.32.77） |
+| T81 | 文档同步：本节 + `OPTIMIZATION-PLAN.md` §16.22 + `CHANGELOG.md` | P0 | 三份文档同一口径，且都写明“保留≠未完成”“备注≠作答” | done（本提交） |
+
+仍未决（登记为 planned/blocked，等用户拍板，不在本波擅自决定）：
+- `IMPROPER_UNICODE 29` 是否改 Locale/大小写策略（改法会影响业务排序语义）。
+- `bean-property-injection 2`、`null-return 2` 是否继续修。
+- 计划 `up-20261208-104814` 剩余 1 项与 `dependency-management-granted 2` 是否重算计划。
+- 7 处密钥引用方式（本轮已选 `defer`，未轮换事实仍会被安全门禁拦住）。
+- 构建门禁走 UAT 还是本地 `package`（`gate-answers.json` 目前是 noteOnly）。
+- `backlog 732`（`SE_BAD_FIELD 191`、`UPM_UNCALLED_PRIVATE_METHOD 108` 等）是否并入规则族表整族处理。
+- `SPRING_ENDPOINT 834` 已在面板/正文单列为信息项，是否需要干脆不进扫描结果。
+- `auth-20261208-050451` 已被消费，跨版本 8 + DM 14 是否重新签授权。
+
 
 
 ## 5. 本轮已验证的结论
@@ -155,6 +186,14 @@ T47 用 Maven Resolver 替换 `curl`，支持认证仓库/镜像/离线缓存；
 - **r5 严格复测已达成一次到底**：干净 worktree、宽授权、23 个依赖 + 46 个静态项、CLI `package` 构建成功；没有手工改 pom、没有手工降级版本、没有传 `allowPartial`，终态 `completed`、`eligibleRemaining=0`、授权 `consumed`。
 - 终态仍有 `awaitingAuthorization=187`、`manual=394`、`unavailableFix=2`：跨线与未授权规则族没有冒充完成，2 个不可用修复版本单独记账。
 - 根因不是“版本号写错”，而是 advisory 修复版本 ≠ 仓库已发布版本；T40 预检、T43 独立账本、T42 缓存与 T45 诊断把假候选和不可达仓库都转成可解释结论。
+
+第 8 波（2026-12-10）新增结论：
+
+- **“已决定保留”必须进账，否则每轮都会变回欠账**：nfdh 的 1132 项在 30 轮里被反复算成“可执行未处理”，不是判定写错，而是账本里没有“保留”这一档。一本账落盘后，同一份扫描第一次给出稳定分母（36 可执行 / 1132 保留 / 834 信息项 / 937 人工 / 142 外部）。
+- **同一事实只允许一处算**：面板、`final-report`、`quality_next`、复制给 AI 的正文以前各算一遍，任一处漏掉“保留”就对不上。现在全部读 `ledger.json`（`readLedgerBrief`），`verify:ledger` 断言摘要与账本逐项相等。
+- **“只写了备注”不是作答**：`build-gate` 只填了“采用uat环境进行验证”就被当成已定案，面板显示“3 项已定案”，AI 却拿不到做法。现在三处同一判定（面板 `askDecided`、正文 `buildGatePrompt`、设置页），备注会被带过去但明确标“做法还没定”。
+- **面板崩了必须说崩了**：0.32.75/0.32.76 之前，渲染异常让侧栏停在加载条，界面上什么都没有、日志里也什么都没有。现在有兜底页 + 原始错误、`#qc-health` 红条、`panelReady` 上报和命令兜底。
+- **信息项不能进欠账口径**：`SPRING_ENDPOINT 834` 是接口清单，不进分母却混在 3078 总数里；面板复扫行现在直接写“（信息项 834 不计入）”。
 
 ## 6. 变更记录
 
@@ -173,5 +212,6 @@ T47 用 Maven Resolver 替换 `curl`，支持认证仓库/镜像/离线缓存；
 | 2026-12-01 | T57 完成：schema v2 + 四类 evidence；13 项检查（新增 cve-fresh、jdk-blocked）；豁免台账不重复；只扫非 Trivy 判 DENY；面板逐项/编辑入口；`verify:upgrade` 215、`verify:release-pass` 16；版本 0.32.18 |
 | 2026-12-02 | v0.32.19 发版：GitHub Release + Open VSX；VSIX 16,891,026 bytes、sha256 `8f685328…` |
 | 2026-12-02 | T62–T66 登记为 planned：配置生命周期/CI 一体化/豁免 covers/门禁历史/结果面统一；设计见 §16.21.10 |
+| 2026-12-10 | 第 8 波收口（T68–T81）：一本账取代四处各算、面板/正文/工具回传同一份口径、只写备注不算作答、基线逐规则计数、面板自检与兜底；nfdh 现场 1168→36 可执行 + 1132 保留；版本 0.32.77 |
 
 

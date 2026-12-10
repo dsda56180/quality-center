@@ -531,6 +531,12 @@ const checks = {
     h.includes('flex: 1 1 auto; width: 100%') && h.includes('gate-dot') && h.includes('gate-opt-text'),
   // 每个问题的备注框给各自的例子，别统一写“变量名/先修哪个类”
   gateNotePlaceholders: gates.includes('notePlaceholder') && gates.includes('QC_DB_PASSWORD'),
+  // 「只写了备注」不是作答：面板与复制正文都不能把它算成已定案（nfdh 构建门禁就是这样卡住的）
+  gateNoteOnlyNotDecided: h.includes('function askDecided(ask)') &&
+    h.includes('return !!(answer.optionId && String(answer.optionId).trim());') &&
+    h.includes('gate-noteonly') &&
+    gates.includes('只写了备注、做法还没定') &&
+    gatePage.includes('只写了备注、做法还没选'),
   // 答过的问题要收成「已定案」：不占待答数字、写清哪天定的、能重选；且答案跨轮次保留
   gateDecidedCollapsed: h.includes('gate-done-list') && h.includes('项已定案') && h.includes('不再问你') && h.includes('gate-redo'),
   gateDecidedKeepsAnswer: gates.includes("if (!ask || ask.options.length === 0)") && gates.includes('alive[id] = answer;') && agentPromptSrc.includes('项目级长期决定'),

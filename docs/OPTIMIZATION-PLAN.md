@@ -1355,3 +1355,81 @@ T58–T60 之后，门禁的判定语义已稳定：默认关闭、硬检查不�
 - T63 的实测顺序与初版设计相反：Trivy 必须扫描 `build package` 产物，才能形成 `usedBuildArtifacts=true` 的 CVE 证据；因此固定为 **build → scan → finalize → gate**，文档、代码与 CI 模板同步修正。
 - T64 的 `covers` 以“旧单 check waiverId 不变、附加 check 派生 ID”的方式兼容存量台账，避免升级后把所有历史豁免误判为 revoked/granted。
 - T64 面板最初只打开 `release-gate.json` 原文；T67 已改为结构化编辑器：check/covers 多选、reasonCode/control 下拉、owner/approver、expiry、证据预览与写前 diff，保存前由同一 `validateReleaseGateDocument` 拦截非法组合。原始 JSON 入口仍保留给高级排障。
+
+### 16.22 一本账与面板一致性（T68–T81，0.32.60~0.32.77，done）
+
+#### 16.22.1 问题画像：不是一堆 bug，是四个口径
+
+用真实项目 `nfdh-unattended-backend` 连跑 30 余轮后，`.quality-center` 的取证（`events.jsonl` 320 条、`mcp-calls.jsonl` 119 条）指向同一个结构性问题：**同一条扫描结果被四处各算一遍**。
+
+| 位置 | 当时怎么算 | 后果 |
+| --- | --- | --- |
+| `finalize` 的 `counts.manual` | 把“已授权可执行族”和“已接受风险”重复计进人工 | 3131 项人工，用户看不出构成 |
+| 面板 `static_fix` 行 | 只读 `counts.manual`，不读“已保留” | 侧栏与收尾卡数字打架 |
+| `quality_next` | 只回 blockers 文案（“仍有 2245 项”），不回账本 | AI 只能拿扫描总数去减 |
+| 复制给 AI 的正文 | 只列已作答项，答过但没选做法的按“已定”处理 | AI 拿不到做法，只能反问或自己猜 |
+
+叠加两个真实缺陷：① 用户 30 轮里反复“决定保留”的那些项**无处记录**，每轮被重算成“可执行未处理”，于是永远 `blocked`；② `quality_finalize` 把业务上的 `blocked` 报成 `isError`，AI 每轮重试同一调用 30 次（全部 `bad`）。
+
+结论：**要修的不是判定逻辑，是“事实只有一份”这件事。**
+
+#### 16.22.2 四条铁律
+
+1. **一处算，处处读**：分类只在 `resolveDisposition` 做一次，面板/报告/工具/正文一律读结果，不许再写 if/else 补丁。
+2. **“已决定保留”是一等公民**，不是“没做完”：必须带依据、决定人、时间、复核期限，可撤销，到期自动失效。
+3. **备注不等于作答**：做法没选，就不算定案，不许在任何一个界面写成“已定”。
+4. **说崩就说崩**：渲染失败必须显示兜底页 + 原始错误 + 版本自检，不许停在加载态。
+
+#### 16.22.3 一本账（`src/ledger.ts`）
+
+数据模型：
+
+- `Disposition` 六档：`informational` / `retained` / `manual` / `awaiting-authorization` / `eligible` / `external`。
+- 分类优先级（唯一入口 `resolveDisposition`）：信息项 → location/rule/family 保留 → 整族 `rejected`（视为保留）→ 人工族 → 无授权则 `awaiting-authorization` → 否则 `eligible`；非静态来源（gitleaks/trivy…）落 `external`，不进人工分母。
+- `buildLedger` 输出 `totals / families / rules / backlog / retention`，`writeLedger` 落 `.quality-center/ledger.json`；`rules` 保留“部分保留”的规则级明细，`backlog` 保留未进族表的规则。
+- 保留决定落 `.quality-center/retention-decisions.json`：`scope ∈ family|rule|location`、`reason ≥ 6 字`、未知族名拒绝、默认 `reviewBy` 6 个月、到期自动失效、支持撤销；MCP 侧入口 `quality_retain`（add/revoke）。
+
+为什么不用“在 finalize 里加个 if”：nfdh 已经证明补丁式修的代价——每加一处“已保留”的判断，就多一处口径，下一轮又对不上。账本的价值在于**把“欠账”变成可对账的有限集合**，且守恒（各档合计 == 扫描条数，`verify:ledger` 断言）。
+
+#### 16.22.4 口径唯一化（谁读账本、谁不许再算）
+
+| 消费方 | 读什么 | 不许做什么 |
+| --- | --- | --- |
+| `finalize` | `buildLedger` 结果派 `completion.retained`、`counts.retained/informational` | 不许自己再按规则名数人工 |
+| 面板 | `ledger.json`（`readLedgerFreshness` 判新旧）+ `final-report` | 不许用扫描总数当欠账数 |
+| `quality_next` / `quality_status` | `readLedgerBrief()`：`actionable / awaiting / manual / retained / informational` + `byFamily` + `retainedFamilies`（带依据与 `reviewBy`）+ `backlog` | AI 不许拿扫描总数去减；摘要与账本不等就是 bug |
+| 复制给 AI 的正文 | 同一份摘要 + `gate` 作答快照 | 不许只贴 blockers 文案 |
+
+`readLedgerBrief` 会带 `stale/staleReason`：账本早于最新扫描时明确说“等下一次收尾刷新”，绝不用旧数字充当前账。
+
+#### 16.22.5 交互契约（侧栏只留一个操作面）
+
+1. **一个窗口一条操作栏**：门禁卡只留标题，选项/构成/确认都在编辑器页（`gatePage.ts`），侧栏只留 `.pipeline-actions` 一处。
+2. **`去设置` 常驻**：有待定项写“去设置 · N 项待定”，无待定项降为互斥的安静行；它是「已决定保留」清单/撤销、待授权、已接受风险的唯一入口（0.32.74 的教训：答完就消失 = 用户找不到撤销）。
+3. **备注 ≠ 作答**：面板 `askDecided()`、`buildGatePrompt`、设置页三处同一判定；只写备注的项留在“等你定”，并单独提示“备注会带给 AI，但没选做法它不会替你定”。
+4. **信息项单列**：`informational`（如 `SPRING_ENDPOINT 834`）不进分母，面板复扫行直接写“（信息项 834 不计入）”。
+5. **构建证据过期 ≠ 构建失败**：`build.drift` 或构建早于本轮扫描时，阻断文案写“构建证据已过期（构建于 …，之后 pom 或代码又变过）”，避免误导成“代码编译不过”。
+6. **已接受风险不回滚**：`readAcceptedRisks` 宽松读，缺签字只标 `incomplete`，文案“补齐即可，不用重新决定”；设置页给「已接受风险：N 张签字信息不全（缺缓解措施/到期日）」卡片 + 「去决策页补齐」。
+7. **面板自检**：`<body data-qc-version>`、`#qc-health` 红条、`panelReady`/`panelError` 上报、`window.onerror`/`unhandledrejection`、`acquireVsCodeApi` 替身、`ViewColumn.One + reveal(One,false)`、命令兜底 `qualityCenter.openGatePage`。
+
+#### 16.22.6 取证与基线（让“修了没修”可核对）
+
+- `scan-digest.json` / `scan-baseline.json` 增加 `rules: {来源:规则 → 条数}`；`digestScan(delta)` 输出 `delta.byRule`（基线优先），能回答“少的 2100 条是哪几条规则、哪条在涨”。
+- 旧基线只有 `keys + summary` 时明确回 `byRule.unavailable`（“这份基线是旧版本生成的…下一次扫描会自动补上”），不拿总数变化冒充规则结论。
+- `quality_finalize` 的 `isError` 只在 `executed === false` 时为真；业务 `blocked` 附 `gate.meaning`（“blocked 是没通过，不是工具失败，不要重试同一调用”）。
+
+#### 16.22.7 nfdh 现场验证
+
+| 验证 | 事实 | 结果 |
+| --- | --- | --- |
+| 分母 | 1168 可执行未处理 → 36 可执行 + 1132 已保留 | 通过 |
+| 守恒 | `counts`：fixed 2100 / eligible 36 / awaiting 22 / manual 940 / acceptedRisk 14 / secrets 7 / retained 1132 / informational 834；账本各档合计 == 3078 | 通过 |
+| 保留决定 | 3 条族级（expose-internal 1010、log-crlf 77、inner-anon-static 45），`decidedBy=daisd`，`reviewBy≈2026-06-08` | 通过 |
+| 摘要一致 | `quality_next` 回 `actionable=33 / retained=1132 / manual=937 / informational=834`，与 `ledger.json` 相等 | 通过 |
+| 备注语义 | `build-gate`（备注“采用uat环境进行验证”、未选做法）在面板计入“等你定”，正文单列“做法还没定” | 通过 |
+| 面板自检 | 兜底页 + `#qc-health` + `panelReady`；`去设置` 在 0 待定项时仍常驻 | `verify:panel` 通过 |
+
+#### 16.22.8 未决（登记待拍板，不擅自决定）
+
+`IMPROPER_UNICODE 29` 的处理方式（Locale/大小写会影响业务语义）、`bean-property-injection 2` 与 `null-return 2` 是否继续修、计划 `up-20261208-104814` 余项与 `dependency-management-granted 2` 是否重算、7 处密钥引用方式（本轮 `defer`）、构建门禁走 UAT 还是本地 `package`（现为 noteOnly）、`backlog 732` 是否并入规则族表、`SPRING_ENDPOINT 834` 是否干脆不进扫描结果、`auth-20261208-050451` 消费后跨版本 8 + DM 14 是否重新签授权。以上全部只影响“下一步做什么”，不影响账本守恒与口径一致性。
+

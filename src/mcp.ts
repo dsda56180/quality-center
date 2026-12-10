@@ -39,7 +39,7 @@ import { buildNextAction } from './nextAction';
 import { buildAgentFacts, buildAgentPrompt, type AgentScope } from './agentPrompt';
 import { explainBuildFailure } from './explain';
 import { finalizeRun, type CarryoverItem, type RiskItem } from './finalize';
-import { addRetentionDecision, revokeRetentionDecision } from './ledger';
+import { addRetentionDecision, readLedgerBrief, revokeRetentionDecision } from './ledger';
 import {
   dependencyManagementGranted,
   familyGrantFor,
@@ -47,6 +47,7 @@ import {
   loadAuthorization
 } from './authorization';
 import { applyRuleFamilyDecision, type RuleFamilyDecisionStatus } from './ruleFamilyState';
+import { readGateAnswers } from './gates';
 import { ensureWorkQueue, nextBatch, queueSummary, recordBatchResult, type BatchResultInput } from './workQueue';
 import {
   beginRun,
@@ -644,7 +645,11 @@ async function callTool(name: string, params: Record<string, unknown>): Promise<
       if (!fs.existsSync(root)) {
         return asText({ error: `目录不存在：${root}` }, true);
       }
-      return asText(projectStatus(root, { currentInputs: await currentScanInputs(root) }));
+      return asText({
+        ...projectStatus(root, { currentInputs: await currentScanInputs(root) }),
+        // 账本摘要：状态查询里直接给“还欠多少、哪些已验证过是保留”，别再让 AI 自己数
+        ledger: readLedgerBrief(root) ?? null
+      });
     }
     case 'quality_agent_brief': {
       if (!fs.existsSync(root)) {
@@ -681,7 +686,12 @@ async function callTool(name: string, params: Record<string, unknown>): Promise<
       if (!fs.existsSync(root)) {
         return asText({ error: `目录不存在：${root}` }, true);
       }
-      return asText(buildNextAction(root, { writeHandoff: params.writeHandoff !== false }));
+      return asText({
+        ...buildNextAction(root, { writeHandoff: params.writeHandoff !== false }),
+        // 下一步必须能直接回答“还剩多少、按族分在哪、哪些已定保留”，否则 AI 只能自己减，减错就重跑
+        ledger: readLedgerBrief(root) ?? null,
+        gate: readGateAnswers(root)
+      });
     }
     case 'quality_explain': {
       if (!fs.existsSync(root)) {

@@ -506,7 +506,8 @@ function readFinalSummary(
                   status: item.acceptance.status ? String(item.acceptance.status) : undefined,
                   acceptedBy: item.acceptance.acceptedBy ? String(item.acceptance.acceptedBy) : undefined,
                   mitigation: item.acceptance.mitigation ? String(item.acceptance.mitigation) : undefined,
-                  expiresAt: item.acceptance.expiresAt ? String(item.acceptance.expiresAt) : undefined
+                  expiresAt: item.acceptance.expiresAt ? String(item.acceptance.expiresAt) : undefined,
+                  ...(item.acceptance.incomplete ? { incomplete: true } : {})
                 }
               : undefined
           }))
@@ -4795,9 +4796,39 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       cspSource: this.gatePanel.webview.cspSource,
       signer: os.userInfo().username || 'panel',
       asks,
-      retained: this.retainedRows(root)
+      retained: this.retainedRows(root),
+      incompleteRisks: this.incompleteRiskRows(root)
     });
     this.log(`需要你决定页已渲染：${asks.length} 项`);
+  }
+
+  /** 已接受但签字不全的风险：说清缺哪一项，并给一个去决策页补齐的入口 */
+  private incompleteRiskRows(root: string): { riskId: string; title: string; missing: string[] }[] {
+    try {
+      const raw = JSON.parse(fs.readFileSync(path.join(root, '.quality-center', 'final-report.json'), 'utf8')) as {
+        risks?: {
+          riskId?: string;
+          title?: string;
+          acceptance?: { status?: string; incomplete?: boolean; mitigation?: string; expiresAt?: string };
+        }[];
+      };
+      const risks = Array.isArray(raw.risks) ? raw.risks : [];
+      return risks
+        .filter((item) => item.acceptance?.status === 'accepted' && item.acceptance?.incomplete)
+        .map((item) => {
+          const missing: string[] = [];
+          if (!String(item.acceptance?.mitigation ?? '').trim()) missing.push('缓解措施');
+          if (!String(item.acceptance?.expiresAt ?? '').trim()) missing.push('到期日');
+          return {
+            riskId: String(item.riskId ?? ''),
+            title: String(item.title ?? ''),
+            missing: missing.length ? missing : ['签字信息']
+          };
+        })
+        .filter((row) => row.riskId);
+    } catch {
+      return [];
+    }
   }
 
   /** 「已决定保留」列表：条数取自账本，依据与期限取自保留决定，两边对不上就说对不上 */  private retainedRows(root: string): {
@@ -4900,6 +4931,11 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
   }): Promise<void> {
     if (message.type === 'closeGate') {
       this.gatePanel?.dispose();
+      return;
+    }
+    if (message.type === 'openDecisions') {
+      // 补齐签字信息只能在决策页做：本页只负责说清“缺什么”，不重复一遍表单
+      await this.showDecisionsPage();
       return;
     }
     if (message.type === 'retainRevoke') {

@@ -9,6 +9,7 @@ const os = require('os');
 const path = require('path');
 const {
   buildLedger,
+  briefLedger,
   addRetentionDecision,
   revokeRetentionDecision,
   readRetentionDecisions
@@ -128,4 +129,39 @@ const afterExpire = buildLedger({
 assert.strictEqual(afterExpire.totals.retained, 0, '到期的保留必须自动回到可执行');
 
 fs.rmSync(tmp, { recursive: true, force: true });
-console.log('一本账检查通过：保留/撤销/到期/守恒/依据校验');
+
+// 摘要必须与账本逐项对得上：AI 拿到的是这份摘要，它一旦偏离账本，
+// 下一轮又会把“已保留”当成“未处理”，nfdh 那 30 轮 blocked 就是这么来的。
+const briefSource = buildLedger({
+  issues: base,
+  familyDecisions: decisions,
+  retention: [
+    {
+      id: 'ret-family-expose-internal',
+      scope: 'family',
+      target: 'expose-internal',
+      count: 2,
+      reason: '只修安全类型，嵌套 DTO 防御性拷贝会改语义，保留不改',
+      decidedBy: 'user',
+      decidedAt: new Date().toISOString(),
+      status: 'active'
+    }
+  ],
+  authorizedFamilies: ['expose-internal', 'log-crlf', 'inner-anon-static'],
+  hasAuthorization: true
+});
+const brief = briefLedger(briefSource, { retention: [] });
+assert.strictEqual(brief.actionable, briefSource.totals.eligible, '摘要里的可执行数必须等于账本');
+assert.strictEqual(brief.retained, briefSource.totals.retained, '摘要里的保留数必须等于账本');
+assert.strictEqual(brief.awaiting, briefSource.totals['awaiting-authorization'], '摘要里的待授权数必须等于账本');
+assert.strictEqual(brief.manual, briefSource.totals.manual, '摘要里的人工数必须等于账本');
+assert.strictEqual(brief.informational, briefSource.totals.informational, '信息项必须单列，不能混进欠账');
+assert(
+  brief.retainedFamilies.some((row) => row.id === 'expose-internal' && /防御性拷贝/.test(String(row.reason ?? ''))),
+  '保留族必须带依据：只说“已保留”等于没说'
+);
+assert(
+  brief.byFamily.every((row) => row.eligible + row.awaiting + row.manual > 0),
+  '摘要不该把没有欠账的族铺出来'
+);
+console.log('一本账检查通过：保留/撤销/到期/守恒/依据/摘要一致');

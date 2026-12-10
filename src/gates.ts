@@ -303,14 +303,38 @@ export function buildGateAsks(input: {
 
 /** 复制给 AI 的答复：只给选择结果 + 落地文件，不粘整份报告 */
 export function buildGatePrompt(asks: GateAsk[], answers: GateAnswerMap): string {
-  const answered = asks.filter((ask) => answers[ask.id] && (ask.options.length > 0 || (answers[ask.id].note ?? '').trim()));
+  // 「只写了备注」不等于作答：做法没选，AI 无法据此执行。以前把它算进“已答”，
+  // 于是复制出去的正文说“我已定的”，执行的 AI 却只能猜（nfdh 的 build-gate 就是这样卡住的）。
+  const isDecided = (ask: GateAsk): boolean => {
+    const answer = answers[ask.id];
+    if (!answer) {
+      return false;
+    }
+    if (ask.options.length === 0) {
+      return Boolean((answer.note ?? '').trim());
+    }
+    return Boolean((answer.optionId ?? '').trim());
+  };
+  const answered = asks.filter((ask) => isDecided(ask));
+  const noteOnly = asks.filter((ask) => Boolean(answers[ask.id]) && !isDecided(ask));
   const missing = asks.filter((ask) => ask.options.length > 0 && !answers[ask.id]);
   const lines: string[] = [];
-  lines.push(answered.length > 0 ? '已就「下一步」逐条作答，请按选择继续，不要再复述问题：' : '「下一步」还没有作答，先只做只读复盘。');
+  lines.push(
+    answered.length > 0
+      ? '已就「下一步」逐条作答，请按选择继续，不要再复述问题：'
+      : '「下一步」还没有作答，先只做只读复盘。'
+  );
   for (const ask of answered) {
     const answer = answers[ask.id];
     const option = ask.options.find((item) => item.id === answer.optionId);
-    lines.push(`- ${ask.title} → ${option ? option.label : '只写了备注'}${answer.note ? `（${answer.note}）` : ''}`);
+    lines.push(`- ${ask.title} → ${option ? option.label : '已确认'}${answer.note ? `（${answer.note}）` : ''}`);
+  }
+  if (noteOnly.length > 0) {
+    lines.push(
+      `只写了备注、做法还没定（不要当成已定案，也别自己选一个）：${noteOnly
+        .map((ask) => `${ask.title}${(answers[ask.id].note ?? '').trim() ? `（备注：${(answers[ask.id].note ?? '').trim()}）` : ''}`)
+        .join('；')}`
+    );
   }
   if (missing.length > 0) {
     lines.push(`仍未答：${missing.map((ask) => ask.title).join('；')}`);
