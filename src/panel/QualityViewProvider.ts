@@ -64,7 +64,7 @@ import {
   recipeLabel,
   requiredPluginVersion
 } from '../recipes';
-import { getHtml, Snapshot, SnapshotIssue } from './html';
+import { getHtml, getPanelErrorHtml, Snapshot, SnapshotIssue } from './html';
 import { getDecisionsHtml } from './decisionsPage';
 import { getAuthorizationHtml, type AuthorizationFamily } from './authorizationPage';
 import { getGatePageHtml, type GatePageAsk } from './gatePage';
@@ -1890,10 +1890,19 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
   }
 
   resolveWebviewView(view: vscode.WebviewView): void {
-    this.initProjects();
     this.view = view;
     view.webview.options = { enableScripts: true };
-    view.webview.html = getHtml(createNonce());
+    // 面板以前出过“整块空白 + 一直转圈”：一旦 resolve 里抛错，webview.html 就永远没被赋值，
+    // 界面上什么都不显示，日志里也看不出是谁抛的。这里兜住：失败就把错误本身画进页面。
+    try {
+      this.initProjects();
+      view.webview.html = getHtml(createNonce());
+      this.log(`面板已打开（${path.basename(this.runner.root() || '未选项目')}）`);
+    } catch (error) {
+      const detail = error instanceof Error ? `${error.message}\n\n${error.stack ?? ''}` : String(error);
+      this.log(`面板渲染失败：${detail}`);
+      view.webview.html = getPanelErrorHtml(createNonce(), detail);
+    }
     view.webview.onDidReceiveMessage((message: {
       type?: string;
       file?: string;
@@ -6230,6 +6239,16 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
   }
 
   push(override?: { scanning: boolean }): void {
+    // 侧栏数据出错时也不能把面板打空：记一条日志，界面维持上一次的样子
+    try {
+      this.pushNow(override);
+    } catch (error) {
+      const detail = error instanceof Error ? `${error.message}\n${error.stack ?? ''}` : String(error);
+      this.log(`面板数据刷新失败：${detail}`);
+    }
+  }
+
+  private pushNow(override?: { scanning: boolean }): void {
     if (!this.view) {
       return;
     }

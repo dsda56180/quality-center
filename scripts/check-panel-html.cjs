@@ -503,6 +503,11 @@ const checks = {
   gateEntryAlwaysPresent: h.includes('var gateEntryAdded') && h.includes('if (!gateEntryAdded)') &&
     h.includes('>去设置</button>') &&
     gatePage.includes('这里只有已定案内容') && gatePage.includes('已定案的内容'),
+  // 面板渲染失败不能留白：兜底页把原始错误画出来，并写输出日志（以前整块空白、日志里啥也没有）
+  panelErrorFallback: provider.includes('getPanelErrorHtml') &&
+    provider.includes('面板渲染失败') && provider.includes('面板数据刷新失败') &&
+    provider.includes('private pushNow(') &&
+    fs.readFileSync(path.join(__dirname, '..', 'src', 'panel', 'html.ts'), 'utf8').includes('这一页是兜底页'),
   // 没有“只有人能定”的项时必须回落到一句普通下一步，不能留一片空白
   pipelineGatesFallback: h.includes('if (!gateAsks.length)') && h.includes('esc(nextText)'),
   // 作答要真的落盘、真的能被复制出去，AI 提示词也要指向同一份答案文件

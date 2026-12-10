@@ -378,6 +378,33 @@ export interface Snapshot {
   };
 }
 
+/** 面板渲染失败的兜底页：宁可把错误原文露出来，也不要留一块空白让人猜 */
+export function getPanelErrorHtml(nonce: string, detail: string): string {
+  const safe = (detail || '（没有错误信息）').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${nonce}';">
+<title>质量中心 · 面板没渲染出来</title>
+<style nonce="${nonce}">
+  body { margin: 0; padding: 16px; font-family: var(--vscode-font-family); font-size: 12px; line-height: 1.6;
+    color: var(--vscode-foreground); background: var(--vscode-editor-background); }
+  h1 { font-size: 14px; margin: 0 0 8px; }
+  p { margin: 0 0 8px; color: var(--vscode-descriptionForeground); }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: 10px; border-radius: 4px; font-size: 11px;
+    background: var(--vscode-textCodeBlock-background, rgba(128, 128, 128, 0.15));
+    border: 1px solid var(--vscode-panel-border, rgba(128, 128, 128, 0.4)); }
+</style>
+</head>
+<body>
+<h1>面板没渲染出来（这一页是兜底页）</h1>
+<p>下面这段就是插件抛出的原始错误。先试一次「重新加载窗口」；还不行就把这段发给豆包，能直接定位，不用重装。</p>
+<pre>${safe}</pre>
+</body>
+</html>`;
+}
+
 export function getHtml(nonce: string): string {
   return `<!DOCTYPE html>
 <html lang="zh-CN">
