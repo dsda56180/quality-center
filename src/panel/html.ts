@@ -1948,7 +1948,11 @@ export function getHtml(nonce: string): string {
       warnings += '<div class="ai-block">⛔ ' + esc(b.message) + (b.suggestion ? '（' + esc(b.suggestion) + '）' : '') + '</div>';
     });
     if (run.build && run.build.tests === 'skipped') warnings += '<div class="ai-warn">⚠ 最近构建跳过了测试：构建成功不等于测试通过。</div>';
-    if (run.build && run.build.drift) warnings += '<div class="ai-block">⛔ 构建发现 pom 已偏离活动计划，结果不可作为验收证据。</div>';
+    // 同一件事只留一句话：有收尾报告时，构建口径由报告里的 readiness 说，
+    // 这里不再用另一套措辞（“pom 已偏离活动计划”）把同一事实说第二遍
+    if (run.build && run.build.drift && !(state.final && !state.final.stale)) {
+      warnings += '<div class="ai-block">⛔ 构建发现 pom 已偏离活动计划，结果不可作为验收证据。</div>';
+    }
     if (done) {
       var last = run.lastScan;
       var final = state.final;
@@ -2088,7 +2092,11 @@ export function getHtml(nonce: string): string {
         return f && f.planTotal ? '已落盘 ' + (f.planApplied ?? 0) + '/' + f.planTotal : '';
       }
       if (key === 'static_fix') {
-        return f && f.counts && f.counts.manual ? '人工 ' + f.counts.manual : '';
+        if (!(f && f.counts)) return '';
+        var manualText = f.counts.manual ? '人工 ' + f.counts.manual : '';
+        // 已决定保留不是“没做完”：同一行里说清，省得用户看到 3078/940 以为还全是欠账
+        var keptText = f.counts.retained ? '已保留 ' + f.counts.retained : '';
+        return [manualText, keptText].filter(Boolean).join(' · ');
       }
       if (key === 'rescan') {
         if (f && f.currentTotal !== undefined) return f.currentTotal + ' 项';
