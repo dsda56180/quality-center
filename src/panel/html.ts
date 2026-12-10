@@ -148,6 +148,8 @@ export interface Snapshot {
       eligibleRemaining: number;
       manual: number;
       blocked: number;
+      /** 已决定保留：不是未完成，面板要和可执行项分开说 */
+      retained?: number;
     };
     /** 报告里的人工项账本与构成：面板要能摊开“这 N 项是什么”，不能只剩一个数字 */
     completionItems?: { kind?: string; id?: string; count?: number; status?: string; reason?: string }[];
@@ -170,6 +172,8 @@ export interface Snapshot {
       blockedPolicy: number;
       manual: number;
       acceptedRisk: number;
+      retained?: number;
+      informational?: number;
     };
     risks?: {
       riskId: string;
@@ -2919,7 +2923,8 @@ export function getHtml(nonce: string): string {
       if (f.counts) {
         countsLine = '<div class="wz-result-why">可执行项 ' + f.counts.eligibleRemaining +
           ' · 策略阻塞 ' + f.counts.blockedPolicy + ' · 人工判断 ' + f.counts.manual +
-          ' · 已接受风险 ' + f.counts.acceptedRisk + '</div>';
+          ' · 已接受风险 ' + f.counts.acceptedRisk +
+          (f.counts.retained ? ' · 已决定保留 ' + f.counts.retained + '（你定过不再改，不算未完成）' : '') + '</div>';
         if (f.scopeNotRun && f.scopeNotRun.length) {
           countsLine += '<div class="wz-result-why">未进阶段：' +
             f.scopeNotRun.map(function (item) { return item.label + ' ' + item.openCount + ' 项'; }).join('；') +

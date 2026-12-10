@@ -42,6 +42,8 @@ export interface GateAnswer {
   optionId: string;
   note?: string;
   at: string;
+  /** 只写了备注、没选做法：不能当成已定案，否则 finalize 读不到做法又假装已经答了 */
+  noteOnly?: boolean;
 }
 
 export type GateAnswerMap = Record<string, GateAnswer>;
@@ -110,6 +112,9 @@ export function writeGateAnswer(root: string, askId: string, optionId: string, n
   const trimmed = (note ?? '').trim();
   if (!optionId && !trimmed) {
     delete answers[askId];
+  } else if (!optionId) {
+    // 只有备注不算“选了做法”，但也不能丢：面板要能提示“你只写了备注，没选做法”
+    answers[askId] = { optionId: '', at: new Date().toISOString(), note: trimmed, noteOnly: true };
   } else {
     answers[askId] = { optionId, at: new Date().toISOString(), ...(trimmed ? { note: trimmed } : {}) };
   }
@@ -204,10 +209,11 @@ export function buildGateAsks(input: {
     asks.push({
       id: 'build-gate',
       title: '构建门禁：' + String(buildLine),
-      hint: 'AI 不会自己归因，选哪条它就走哪条；备注里可以点名先修哪个测试类。',
+      hint: 'AI 不会自己归因，选哪条它就走哪条；备注里可以点名先修哪个测试类。只写备注不选做法，等于没定。',
       allowNote: true,
       notePlaceholder: '先修哪个测试类，例如 InvalidTestClass',
       options: [
+        { id: 'uat', label: '改到 UAT 环境验证', detail: '本地不追 package 通过；由 UAT 出具构建+冒烟记录，报告里注明这个口径' },
         { id: 'ci', label: '归为 CI/环境差异', detail: '本地 package 不含测试，测试其实在 CI 跑；报告里注明这个口径' },
         { id: 'fix', label: '逐个定位真实缺陷', detail: '按失败用例逐个修到 package 通过；备注写优先修的类名' },
         { id: 'defer', label: '不修，只记录', detail: '构建失败写进报告，不允许出“可上线”结论' }

@@ -33,6 +33,8 @@ export interface FlowPromptInput {
   decided: { riskId: string; text: string }[];
   /** 已经交付执行过的决策张数 */
   deliveredCount: number;
+  /** 已决定保留的族：不写这段，AI 下一轮又会把它们当“未完成”重做一遍 */
+  retained?: { id?: string; label?: string; count: number; reason?: string; at?: string }[];
   /** 还没拍板的风险卡 */
   pending: { riskId: string; level?: string; title: string }[];
 }
@@ -174,6 +176,24 @@ export function buildFlowPrompt(input: FlowPromptInput): string[] {
       );
     });
   }
+  if (input.retained && input.retained.length) {
+    const total = input.retained.reduce((sum, item) => sum + item.count, 0);
+    lines.push(
+      '',
+      head('已经决定保留、不要再改的（这是定案，不是漏项）'),
+      `- 合计 ${total} 项：` +
+        input.retained
+          .map((item) => {
+            const family = item.id ? RULE_FAMILY_TABLE.find((candidate) => candidate.id === item.id) : undefined;
+            const label = item.label || family?.label || item.id || '未命名';
+            return `${label} ${item.count} 项${item.at ? `（${item.at} 定案）` : ''}`;
+          })
+          .join('、') +
+        '。',
+      '- 依据与撤销入口在 .quality-center/retention-decisions.json；不要把它们算进“可执行未处理”，也不要为了把数字清零而重做。',
+      '- 只有我明确撤销某一族之后，才重新按新授权处理。'
+    );
+  }
   if (input.authLines.length) {
     lines.push('', head('授权范围（决定你能批量改什么）'), ...input.authLines);
   }
@@ -194,8 +214,8 @@ export function buildFlowPrompt(input: FlowPromptInput): string[] {
     '',
     head('请按这个顺序做'),
     '1) 先调 quality_next 拿当前阶段、可执行项和策略，核对上面的数字有没有变；变了以工具为准，不要在回答里沿用旧数字。',
-    '2) 只处理授权范围内的项，按规则族批量改；每族报「改了多少文件、多少项、还剩多少」，没被授权的族一格都别动。',
-    '3) 改完跑 verify 和 quality_finalize，把新的 readiness 摆出来（通过/阻断/条件各几项）。',
+    '2) 只处理授权范围内的项，按规则族批量改；每族报「改了多少文件、多少项、还剩多少」，没被授权的族一格都别动。已决定保留的项跳过。',
+    '3) 改完跑 verify 和 quality_finalize，把新的 readiness 摆出来（通过/阻断/条件各几项），账本看 .quality-center/ledger.json。',
     '4) 只有还必须我拍板的事，用带选项的问题直接问我（每条 2-3 个选项，允许一句备注）；不要输出「需要你决定的下一步」这类清单报告。',
     '5) 不要替我放行未授权项，不要跳过 verify 和收尾，不要把没改过的项说成已修。',
     '6) 结论按证据写：还有阻断就是「未通过」，只剩条件就是「有条件通过」，不要自行升级成「已通过」「可上线」。'

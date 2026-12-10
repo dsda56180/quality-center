@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.32.70
+
+- **新增「一本账」（`src/ledger.ts`，落盘 `.quality-center/ledger.json`）**：可执行、待授权、人工、已决定保留、信息项只算一次，finalize / 面板 / 复制给 AI 的正文 / 报告都读同一份。以前四处各算一套，任何一处漏了「已决定保留」就会把同样的项重新算成“可执行未处理”——nfdh 那 1010 项反复把项目钉在 blocked，原因就在这里。
+- **「决定保留」升为一等公民**（不再只有 accepted / manual / rejected 三档）：
+  - 新增 MCP 工具 `quality_retain`（scope = family / rule / location），写入 `.quality-center/retention-decisions.json`；拒绝空泛依据（少于 6 个字），未知族名不落盘
+  - 保留带依据、定案人、时间和复核期限（默认 6 个月）；到期自动回到可执行，保留不会变成永久豁免；`action=revoke` 可撤销
+  - `rejected`（整族不做）不再被算成“人工判断”，改为保留——它本来就不是待办
+  - 报告新增「已决定保留」一栏：按族列保留数 + 依据 + 定案时间，并写明“不计入未完成”
+- **结论与调用成败分开**：`quality_finalize` 以前把“本轮 blocked”当 `isError` 返回，AI 以为工具挂了，nfdh 上重试了 30 次。现在返回 `executed` / `verdict` / `gate.meaning`，只有“没扫描、扫完又改了代码、队列没清”这类没产出结论的情况才算失败；文案明确写「blocked 是没通过，不是工具失败，不要重试同一调用」
+- **证据有效期**：构建早于本轮扫描或 pom 已变时，阻断从「构建未通过」改成「构建证据已过期（构建于 ⋯，之后又变过）」，并给出重新 `quality_build` 的动作，不再拿旧日志当本轮结论
+- **决策必须落地**：`gate-answers.json` 以前允许只写备注（`optionId` 为空），finalize 读不到做法又假装已经答了（nfdh 的 `build-gate` 就是这样丢了「采用 UAT 验证」这个决定）。现在只写备注会标 `noteOnly`；`build-gate` 增加一等选项「改到 UAT 环境验证」，选中后构建阻断降级为条件「本机没有构建证据，上线前必须补 UAT 的通过记录」
+- **已接受风险不会被悄悄回滚**：读 `accepted-risks.json` 时以前会重新走严格校验，缺到期日就退回 `pending`，于是 14 张已签字的风险每轮都显示“待接受”，P0 阻断永远消不掉。现在历史记录按宽松口径读：仍是已接受，只标 `incomplete`，条件是「补齐缓解/到期日即可，不用重新决定」
+- 面板收尾卡增加「已决定保留 N 项（你定过不再改，不算未完成）」；复制给 AI 的正文新增一段「已经决定保留、不要再改的」，并让第 2、3 步指向 `ledger.json`
+- 新增 `scripts/check-ledger.cjs`（`npm run verify:ledger`，已并入 `verify:all`）：守恒（各档合计 = 扫描条数）、保留抑制可执行、撤销回到可执行、到期自动失效、空依据被拒、未知族名被拒
+
 ## 0.32.69
 
 - 复制给 AI 的正文再补四处容易误事的地方：

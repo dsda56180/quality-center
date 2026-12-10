@@ -412,7 +412,8 @@ function readFinalSummary(
         ? {
             eligibleRemaining: Number(raw.completion.eligibleRemaining ?? 0),
             manual: manualCorrected,
-            blocked: Number(raw.completion.blocked ?? 0)
+            blocked: Number(raw.completion.blocked ?? 0),
+            ...(raw.completion.retained !== undefined ? { retained: Number(raw.completion.retained ?? 0) } : {})
           }
         : undefined,
       ...(rawCompletionItems
@@ -460,7 +461,9 @@ function readFinalSummary(
             eligibleRemaining: Number(countsRaw.eligibleRemaining ?? 0),
             blockedPolicy: Number(countsRaw.blockedPolicy ?? 0),
             manual: residualDuplicated ? manualCorrected : Number(countsRaw.manual ?? 0),
-            acceptedRisk: Number(countsRaw.acceptedRisk ?? 0)
+            acceptedRisk: Number(countsRaw.acceptedRisk ?? 0),
+            ...(countsRaw.retained !== undefined ? { retained: Number(countsRaw.retained ?? 0) } : {}),
+            ...(countsRaw.informational !== undefined ? { informational: Number(countsRaw.informational ?? 0) } : {})
           }
         : undefined,
       risks: Array.isArray(raw.risks)
@@ -4821,6 +4824,16 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       )
       .map((risk) => ({ riskId: risk.riskId, level: risk.level, title: risk.title }));
     const acceptedRisks = (final?.risks ?? []).filter((risk) => risk.acceptance?.status === 'accepted').length;
+    // 已决定保留的族：不抄给 AI，它下一轮又会把这几千项当“可执行未处理”
+    const retained = (final?.completionItems ?? [])
+      .filter((item) => item.status === 'retained' || item.kind === 'retained')
+      .map((item) => ({
+        id: item.id,
+        count: Number(item.count ?? 0),
+        reason: String(item.reason ?? '').replace(/^已决定(不修|保留)：/, ''),
+        at: (String(item.reason ?? '').match(/（(\d{4}-\d{2}-\d{2}) 由/) ?? [])[1]
+      }))
+      .filter((item) => item.count > 0);
     let dependencyManagementAllowed = false;
     try {
       dependencyManagementAllowed = Boolean(loadPolicy(root).policy.allowDependencyManagement);
@@ -4838,6 +4851,7 @@ export class QualityViewProvider implements vscode.WebviewViewProvider, vscode.D
       authLines: authorizationBriefLines(root, final?.completionItems, { dependencyManagementAllowed }),
       decided,
       deliveredCount,
+      retained,
       pending
     });
     await vscode.env.clipboard.writeText(lines.join('\n'));

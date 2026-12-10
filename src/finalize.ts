@@ -19,6 +19,8 @@ import {
   type RuleFamilySummary
 } from './ruleFamilies';
 import { readRuleFamilyDecisions } from './ruleFamilyState';
+import { buildLedger, readRetentionDecisions, writeLedger, type Ledger } from './ledger';
+import { readGateAnswers } from './gates';
 import {
   consumeAuthorization,
   crossLineGranted,
@@ -59,6 +61,8 @@ export interface RiskAcceptance {
   mitigation?: string;
   verification?: string;
   expiresAt?: string;
+  /** 已有接受记录但字段不全（缺缓解/到期/签字）：仍是“已接受”，只是要补齐，不是“未接受” */
+  incomplete?: boolean;
 }
 
 /** 高风险改动必须随收尾一起登记；没有这张卡，AI 只给一句“上线前清理缓存”不足以做决策 */
@@ -162,6 +166,10 @@ export interface FinalizeResult {
     acceptedRisk: number;
     /** gitleaks 密钥数，独立于是否生成升级计划 */
     secrets?: number;
+    /** 已决定保留：不参与可执行/人工，但必须在报告里说清多少项、依据是什么 */
+    retained?: number;
+    /** 端点标记等信息项：展示用，不进分母 */
+    informational?: number;
   };
   /** 授权审计：终态报告引用事件序号，避免只看最后一个状态 */
   authorizationAudit?: {
@@ -200,6 +208,8 @@ export interface FinalizeResult {
     awaitingAuthorization?: number;
     manual: number;
     blocked: number;
+    /** 已决定保留：不是未完成、也不是人工待办 */
+    retained?: number;
     items: {
       kind:
         | 'plan'
@@ -209,10 +219,11 @@ export interface FinalizeResult {
         | 'policy'
         | 'unavailable-fix'
         | 'manual'
+        | 'retained'
         | 'authorization';
       id: string;
       count: number;
-      status: 'eligible' | 'manual' | 'blocked' | 'awaiting-authorization';
+      status: 'eligible' | 'manual' | 'blocked' | 'awaiting-authorization' | 'retained';
       reason: string;
     }[];
   };
@@ -250,6 +261,14 @@ export interface FinalizeResult {
   evidence?: string[];
   reportFile?: string;
   markdownFile?: string;
+  /**
+   * 结论与调用成败分开：ok=false 只代表“没能产出结论”（例如没扫描、扫完又改了源码）。
+   * 结论是 blocked 时 ok 仍为 true，避免 AI 把“本轮没通过”误读成“工具挂了”反复重试。
+   */
+  verdict?: 'ready' | 'conditional' | 'blocked' | 'not-ready';
+  executed?: boolean;
+  /** 一本账：每族/每条规则现在处在哪一档，面板与正文都只读它 */
+  ledger?: Ledger;
 }
 
 export type CarryoverKind = 'failed' | 'quarantined' | 'unfinished' | 'manual';
@@ -332,7 +351,7 @@ function cleanList(value: unknown, maxItems: number, maxLength: number): string[
     .slice(0, maxItems);
 }
 
-function sanitizeAcceptance(input: unknown): RiskAcceptance {
+function sanitizeAcceptance(input: unknown, options: { lenient?: boolean } = {}): RiskAcceptance {
   const raw = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
   const requested = RISK_ACCEPTANCE_STATUS.includes(raw.status as RiskAcceptanceStatus)
     ? (raw.status as RiskAcceptanceStatus)
@@ -343,7 +362,20 @@ function sanitizeAcceptance(input: unknown): RiskAcceptance {
   const verification = cleanText(raw.verification, 600);
   const expiresAt = cleanText(raw.expiresAt, 20);
   // P0 接受必须有签字人、时间、缓解措施与到期日；缺一项就退回 pending，不能让“接受”变成一句口头禅
-  const complete = acceptedBy && acceptedAt && mitigation && expiresAt;
+  const complete = Boolean(acceptedBy && acceptedAt && mitigation && expiresAt);
+  // 已落盘的接受记录不能因为少个到期日就被回滚成“未接受”：那会让用户每轮都被同一张卡问一遍。
+  // 这里保留接受状态，只标 incomplete，由条件项要求补齐，不改变既有事实。
+  if (options.lenient) {
+    return {
+      status: requested,
+      acceptedBy: acceptedBy || undefined,
+      acceptedAt: acceptedAt || undefined,
+      mitigation: mitigation || undefined,
+      verification: verification || undefined,
+      expiresAt: expiresAt || undefined,
+      ...(requested === 'accepted' && !complete ? { incomplete: true } : {})
+    };
+  }
   return {
     status: requested === 'accepted' && !complete ? 'pending' : requested,
     acceptedBy: acceptedBy || undefined,
@@ -354,7 +386,7 @@ function sanitizeAcceptance(input: unknown): RiskAcceptance {
   };
 }
 
-function sanitizeRisk(input: unknown): RiskItem | undefined {
+function sanitizeRisk(input: unknown, options: { lenient?: boolean } = {}): RiskItem | undefined {
   if (!input || typeof input !== 'object') {
     return undefined;
   }
@@ -378,7 +410,7 @@ function sanitizeRisk(input: unknown): RiskItem | undefined {
     recommended: cleanText(raw.recommended, 600) || undefined,
     rollback: cleanText(raw.rollback, 600) || undefined,
     verification: cleanList(raw.verification, 20, 300),
-    acceptance: sanitizeAcceptance(raw.acceptance)
+    acceptance: sanitizeAcceptance(raw.acceptance, options)
   };
 }
 
@@ -388,7 +420,10 @@ function readAcceptedRisks(root: string): RiskItem[] {
   if (!raw || !Array.isArray(raw.risks)) {
     return [];
   }
-  return raw.risks.map(sanitizeRisk).filter((item): item is RiskItem => Boolean(item));
+  // 历史记录按宽松口径读：接受是既成事实，不能因为字段不全被“回滚”
+  return raw.risks
+    .map((item) => sanitizeRisk(item, { lenient: true }))
+    .filter((item): item is RiskItem => Boolean(item));
 }
 
 /**
@@ -591,7 +626,7 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
     scanMeta?: ScanMeta;
   }>(issuesFile);
   if (!currentRaw || !Array.isArray(currentRaw.issues)) {
-    return { ok: false, reason: '还没有当前扫描结果：先执行 quality_scan 复扫' };
+    return { ok: false, reason: '还没有当前扫描结果：先执行 quality_scan 复扫', executed: false, verdict: 'not-ready' };
   }
   const current: NonNullable<FinalizeResult['current']> = {
     at: currentRaw.generatedAt ?? '',
@@ -623,6 +658,8 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
   if (latestChange && currentMs + 2000 < latestChange) {
     return {
       ok: false,
+      executed: false,
+      verdict: 'not-ready',
       reason:
         `当前扫描结果早于源码/依赖变更（扫描 ${new Date(currentMs).toISOString()}，` +
         `最新变更 ${new Date(latestChange).toISOString()}）：先完成改动，再 quality_scan 复扫，最后 quality_finalize。`
@@ -647,6 +684,8 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
       if (queueStats.remainingBatches > 0 && !options.allowPartial) {
         return {
           ok: false,
+          executed: false,
+          verdict: 'not-ready',
           reason:
             `授权工作队列还有 ${queueStats.remainingBatches} 个批次 / ${queueStats.remaining} 项未验证：` +
             '先按 quality_work_queue 的 batchId 执行并写回证据，队列清空后再 finalize。'
@@ -856,26 +895,64 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
   const policyEligible = authValue ? policyGranted : 0;
   const acceptedRisk = risks.filter((item) => item.acceptance.status === 'accepted').length;
   const familyDecisions = readRuleFamilyDecisions(root);
+  // 「决定保留」也必须进账：以前只认 accepted/manual，用户说“这族剩下的不动”无处可写，
+  // 于是每轮 finalize 都把它重新算成可执行，项目永远 blocked。
+  const retention = readRetentionDecisions(root);
   const ruleFamilies = buildRuleFamilies(currentRaw.issues as Issue[], familyDecisions);
   const ruleFamilyBacklog = buildRuleFamilyBacklog(currentRaw.issues as Issue[]);
   const backlogCount = ruleFamilyBacklog.reduce((sum, item) => sum + item.count, 0);
-  const familyBuckets = ruleFamilies
-    .filter((family) => family.action !== 'informational' && family.count > 0)
-    .map((family) => {
-      const grant = authValue ? familyGrantFor(authValue, family.id) : undefined;
-      const manualDecision =
-        family.action === 'manual' ||
-        family.decision?.status === 'manual' ||
-        family.decision?.status === 'rejected' ||
-        grant === 'manual' ||
-        grant === 'rejected';
-      const status: 'eligible' | 'manual' | 'awaiting-authorization' = manualDecision
-        ? 'manual'
-        : authValue && !grant && family.decision?.status !== 'accepted'
-          ? 'awaiting-authorization'
-          : 'eligible';
-      return { family, status, grant };
-    });
+  const authorizedFamilies = ruleFamilies
+    .filter((family) => (authValue ? familyGrantFor(authValue, family.id) === 'accepted' : false))
+    .map((family) => family.id);
+  const ledger = buildLedger({
+    issues: currentRaw.issues as Issue[],
+    familyDecisions,
+    retention,
+    authorizedFamilies,
+    hasAuthorization: Boolean(authValue)
+  });
+  const familyBuckets: {
+    family: { id: string; label: string; count: number; reason: string };
+    status: 'eligible' | 'retained' | 'manual' | 'awaiting-authorization';
+    retainedReason?: string;
+    retainedAt?: string;
+    retainedBy?: string;
+  }[] = [];
+  for (const row of ledger.families) {
+    const reason = row.why;
+    if (row.eligible > 0) {
+      familyBuckets.push({
+        family: { id: row.id, label: row.label, count: row.eligible, reason },
+        status: 'eligible'
+      });
+    }
+    if (row.retained > 0) {
+      familyBuckets.push({
+        family: {
+          id: row.id,
+          label: row.label,
+          count: row.retained,
+          reason: row.retainedReason ?? '已决定保留'
+        },
+        status: 'retained',
+        retainedReason: row.retainedReason,
+        retainedAt: row.retainedAt,
+        retainedBy: row.retainedBy
+      });
+    }
+    if (row.manual > 0) {
+      familyBuckets.push({
+        family: { id: row.id, label: row.label, count: row.manual, reason },
+        status: 'manual'
+      });
+    }
+    if (row.awaiting > 0) {
+      familyBuckets.push({
+        family: { id: row.id, label: row.label, count: row.awaiting, reason },
+        status: 'awaiting-authorization'
+      });
+    }
+  }
   // 每个规则族内部按规则计数：族名对用户没意义，得能说出“这 76 项里 41 项是 REC_CATCH_EXCEPTION”
   const ruleCountByFamily = new Map<string, { rule: string; count: number }[]>();
   {
@@ -902,6 +979,9 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
     .reduce((sum, item) => sum + item.family.count, 0);
   const familyManual = familyBuckets
     .filter((item) => item.status === 'manual')
+    .reduce((sum, item) => sum + item.family.count, 0);
+  const familyRetained = familyBuckets
+    .filter((item) => item.status === 'retained')
     .reduce((sum, item) => sum + item.family.count, 0);
   const familyAwaiting = familyBuckets
     .filter((item) => item.status === 'awaiting-authorization')
@@ -968,8 +1048,8 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
     } else if (scope === 'static') {
       executableOpen = familyEligible;
       awaitingCount = familyAwaiting;
-      // 手工项 = 静态总开项 - 授权可执行 - 待授权，避免把 backlog 与族人工重复相加
-      manualCount = Math.max(0, staticCount - executableOpen - awaitingCount);
+      // 手工项 = 静态总开项 - 授权可执行 - 待授权 - 已决定保留，避免把保留/backlog 当成“人工待办”
+      manualCount = Math.max(0, staticCount - executableOpen - awaitingCount - familyRetained);
       openCount = staticCount;
       phaseEntered = staticPhaseRecorded;
     } else if (scope === 'code') {
@@ -1044,7 +1124,19 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
       reason: '计划里的间接依赖不在本轮授权快照内；等新授权后重新生成计划，不得沿用旧授权写穿'
     });
   }
-  for (const { family, status } of familyBuckets) {
+  for (const { family, status, retainedReason, retainedAt, retainedBy } of familyBuckets) {
+    if (status === 'retained') {
+      completionItems.push({
+        kind: 'retained',
+        id: family.id,
+        count: family.count,
+        status,
+        reason:
+          `已决定不修：${retainedReason ?? family.reason}` +
+          (retainedAt ? `（${String(retainedAt).slice(0, 10)} 由 ${retainedBy ?? '用户'} 定案）` : '')
+      });
+      continue;
+    }
     completionItems.push({
       kind: 'rule-family',
       id: family.id,
@@ -1162,6 +1254,10 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
     blocked: completionItems
       .filter((item) => item.status === 'blocked')
       .reduce((sum, item) => sum + item.count, 0),
+    // 已决定保留：不是未完成，也不是人工待办；单列一档，报告和面板都只读这个数
+    retained: completionItems
+      .filter((item) => item.status === 'retained')
+      .reduce((sum, item) => sum + item.count, 0),
     items: completionItems
   };
   // 把「人工判断 N 项」摊成可核对的构成：类别 + 条数 + 为什么人工 + 具体规则
@@ -1205,15 +1301,52 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
       };
     });
   if (completion.eligibleRemaining > 0) {
-    readiness.blockers.push(`仍有 ${completion.eligibleRemaining} 个当前策略下可执行项未处理`);
+    readiness.blockers.push(
+      `仍有 ${completion.eligibleRemaining} 个当前策略下可执行项未处理` +
+        (completion.retained > 0 ? `（另有 ${completion.retained} 项是你已决定保留的，不再计入）` : '')
+    );
+  }
+  const retainedLines =
+    completion.retained > 0
+      ? ledger.families
+          .filter((row) => row.retained > 0)
+          .slice(0, 4)
+          .map(
+            (row) =>
+              `${row.label} ${row.retained} 项${row.retainedReason ? `（${row.retainedReason.slice(0, 60)}）` : ''}`
+          )
+      : [];
+  if (completion.retained > 0) {
+    readiness.conditions.push(
+      `已决定保留 ${completion.retained} 项，不计入未完成：${retainedLines.join('；')}；` +
+        '要改回来先在「去设置 · 已决定保留」里撤销，或直接跟我说撤销哪一族'
+    );
   }
   if (pendingP0Reason) {
     readiness.blockers.push(pendingP0Reason);
   }
-  if (!build || build.ok !== true) {
+  // 构建结论必须带证据有效期：pom 变过、构建早于本轮扫描，旧结果不能当作“本轮构建失败”
+  const gateAnswers = readGateAnswers(root);
+  const buildGateChoice = String(gateAnswers['build-gate']?.optionId ?? '');
+  const buildVerification = buildGateChoice === 'uat' || buildGateChoice === 'ci' ? buildGateChoice : '';
+  const buildAtMs = Date.parse(String(build?.at ?? ''));
+  const buildStale = Boolean(
+    build &&
+      build.ok !== true &&
+      (build.drift === true || (Number.isFinite(buildAtMs) && buildAtMs < (Date.parse(current.at) || 0)))
+  );
+  if (buildVerification) {
+    readiness.conditions.push(
+      `构建按你的决定改在${buildVerification === 'uat' ? ' UAT 环境' : ' CI'}验证；本机没有构建证据，` +
+        '上线前必须补那份通过记录，报告里不得写成“本机构建通过”'
+    );
+  } else if (!build || build.ok !== true) {
     readiness.blockers.push(
       build
-        ? `构建未通过（${String(build.gate ?? 'build')}），不能作为可上线结论`
+        ? buildStale
+          ? `构建证据已过期（构建于 ${String(build.at ?? '').slice(0, 16).replace('T', ' ')}，之后 pom 或代码又变过），` +
+            '需重新 quality_build 才能判断，不能沿用旧结论'
+          : `构建未通过（${String(build.gate ?? 'build')}），不能作为可上线结论`
         : '缺少 build-result.json：先完成 quality_build，再收尾'
     );
   }
@@ -1229,6 +1362,18 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
   }
   if (acceptedRisk > 0) {
     readiness.conditions.push(`已接受 ${acceptedRisk} 个风险，必须按风险卡的缓解与验证执行`);
+  }
+  const incompleteAcceptances = risks.filter(
+    (item) => item.acceptance.status === 'accepted' && item.acceptance.incomplete
+  );
+  if (incompleteAcceptances.length > 0) {
+    readiness.conditions.push(
+      `有 ${incompleteAcceptances.length} 个已接受风险的签字信息不全（缺缓解措施或到期日）：` +
+        `${incompleteAcceptances.map((item) => item.riskId).slice(0, 4).join('、')}；补齐即可，不用重新决定接受与否`
+    );
+    readiness.nextActions.push(
+      '给上面几张风险卡补 mitigation / expiresAt（acceptance 保持 accepted），补完重新 finalize 即可'
+    );
   }
   const { expiring } = riskExpiry(risks);
   if (expiring.length > 0) {
@@ -1287,8 +1432,21 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
   if (pendingP0Reason) {
     readiness.nextActions.push('补齐 P0 风险卡的影响面/失败表现/回滚/验证，并由用户明确接受或拒绝');
   }
-  if (!build || build.ok !== true) {
-    readiness.nextActions.push('先运行 quality_build，构建通过后重新 finalize；构建失败不得用报告代替');
+  if (completion.retained > 0) {
+    readiness.nextActions.push(
+      `已决定保留的 ${completion.retained} 项不要再动；要改回就撤销对应保留决定，再按新授权重跑`
+    );
+  }
+  if (buildVerification) {
+    readiness.nextActions.push(
+      `按决定在${buildVerification === 'uat' ? ' UAT 环境' : ' CI'}构建并把通过记录补进 build-result.json，不要在本地重复试跑`
+    );
+  } else if (!build || build.ok !== true) {
+    readiness.nextActions.push(
+      buildStale
+        ? '构建证据已过期：重新 quality_build 后再 finalize；不要把旧日志当本轮结论'
+        : '先运行 quality_build，构建通过后重新 finalize；构建失败不得用报告代替'
+    );
   }
   if (secretCount > 0) {
     readiness.nextActions.push(
@@ -1468,7 +1626,9 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
       unavailableFix: unavailableFix.length,
       manual: completion.manual,
       acceptedRisk,
-      secrets: secretCount
+      secrets: secretCount,
+      retained: completion.retained,
+      informational
     },
     batchLedger,
     authorizationAudit,
@@ -1490,6 +1650,9 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
     releasePolicy,
     risks,
     readiness,
+    verdict: readiness.level === 'ready' ? 'ready' : readiness.level === 'blocked' ? 'blocked' : 'conditional',
+    executed: true,
+    ledger,
     ...(release ? { release } : {}),
     evidence: [
       '.quality-center/issues.json',
@@ -1501,6 +1664,8 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
       '.quality-center/mcp-calls.jsonl',
       '.quality-center/fix-result.json',
       '.quality-center/rule-family-decisions.json',
+      '.quality-center/retention-decisions.json',
+      '.quality-center/ledger.json',
       '.quality-center/release-policy.json',
       ...(releaseGateConfig.value.enabled ? ['.quality-center/release-gate.json', RELEASE_WAIVER_LEDGER] : []),
       ...(authorization.exists ? ['.quality-center/authorization.json', '.quality-center/authorization-events.jsonl'] : []),
@@ -1515,6 +1680,12 @@ export function finalizeRun(root: string, options: FinalizeOptions = {}): Finali
 
   const reportFile = path.join(root, '.quality-center', 'final-report.json');
   const markdownFile = path.join(root, '.quality-center', 'final-report.md');
+  // 一本账先落盘：面板、正文、下一轮 AI 都读它，避免各自再算一套数字
+  try {
+    writeLedger(root, ledger);
+  } catch {
+    // 账本写失败不阻断报告；报告里已内嵌同一份 ledger
+  }
   fs.writeFileSync(reportFile, `${JSON.stringify(result, null, 2)}\n`, 'utf8');
   fs.writeFileSync(markdownFile, renderMarkdown(result), 'utf8');
   result.reportFile = path.relative(root, reportFile).split(path.sep).join('/');
@@ -1637,9 +1808,23 @@ function renderMarkdown(result: FinalizeResult): string {
       `| 待授权 | ${result.counts.awaitingAuthorization ?? 0} | 未进授权清单的跨版本/族/DM；写终态报告，不由 AI 扩权 |`,
       `| 策略阻塞 | ${result.counts.blockedPolicy} | 待授权间接依赖 / 跨大版本，需用户决策 |`,
       `| 人工判断 | ${result.counts.manual} | 静态、安全、配置等需人工或分族处理 |`,
+      `| 已决定保留 | ${result.counts.retained ?? 0} | 你定的“不再修”，不计入未完成，也不算人工待办 |`,
       `| 已接受风险 | ${result.counts.acceptedRisk} | 已签字接受的高风险变更 |`,
       ''
     );
+  }
+  if (result.ledger && (result.completion?.retained ?? 0) > 0) {
+    const kept = result.ledger.families.filter((row) => row.retained > 0);
+    lines.push('', '## 已决定保留（不计入未完成）', '');
+    lines.push('> 这一部分不是遗漏：是你定过“不再改”的项。报告只记账，不再要求 AI 重做；撤销入口在「去设置 · 已决定保留」。');
+    lines.push('');
+    lines.push('| 规则族 | 保留数 | 依据 | 定案时间 |', '| --- | ---: | --- | --- |');
+    for (const row of kept) {
+      lines.push(
+        `| ${row.label} | ${row.retained} | ${row.retainedReason ?? '已决定保留'} | ${(row.retainedAt ?? '').slice(0, 10) || '—'} |`
+      );
+    }
+    lines.push('');
   }
   if (result.completion) {
     lines.push('## 可执行项账本', '');

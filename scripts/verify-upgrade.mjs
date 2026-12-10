@@ -864,10 +864,11 @@ async function main() {
   });
   const familyRejected = JSON.parse(familyRejectedCall.result?.content?.[0]?.text ?? '{}');
   check(
-    '规则族拒绝后转人工，可收尾但只能 conditional',
+    '规则族拒绝=决定不做：记成保留、不算人工，可收尾但只能 conditional',
     familyRejected.status === 'completed' && familyRejected.readiness?.level === 'conditional' &&
       familyRejected.counts?.eligibleRemaining === 0 &&
-      familyRejected.completion?.manual === 2 &&
+      (familyRejected.completion?.manual ?? 0) === 0 &&
+      familyRejected.completion?.retained === 2 &&
       fs.existsSync(path.join(familyDir, '.quality-center', 'rule-family-decisions.json')),
     JSON.stringify({ status: familyRejected.status, readiness: familyRejected.readiness, completion: familyRejected.completion })
   );

@@ -39,6 +39,7 @@ import { buildNextAction } from './nextAction';
 import { buildAgentFacts, buildAgentPrompt, type AgentScope } from './agentPrompt';
 import { explainBuildFailure } from './explain';
 import { finalizeRun, type CarryoverItem, type RiskItem } from './finalize';
+import { addRetentionDecision, revokeRetentionDecision } from './ledger';
 import {
   dependencyManagementGranted,
   familyGrantFor,
@@ -528,9 +529,32 @@ const TOOLS: ToolDef[] = [
     }
   },
   {
+    name: 'quality_retain',
+    description:
+      '登记“这一类不再修”的保留决定（一等公民，不是放弃）：scope=family（整族）/rule（单条规则）/location（单个位置）。必须写清依据，写入 .quality-center/retention-decisions.json；finalize 会把命中项记成「已决定保留」，不再算作可执行未处理。撤销用 action=revoke。保留有复核期限（默认 6 个月），到期自动回到可执行。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: PATH_PROP,
+        action: { type: 'string', enum: ['add', 'revoke'], description: '默认 add' },
+        scope: { type: 'string', enum: ['family', 'rule', 'location'] },
+        target: {
+          type: 'string',
+          description: 'family=规则族 id；rule=规则代码（如 EI_EXPOSE_REP2）；location=source|rule|文件|行号'
+        },
+        count: { type: 'integer', minimum: 0, description: '登记时该对象还有多少条（对账用）' },
+        reason: { type: 'string', description: '保留依据：为什么这一类不再修、边界是什么，至少 6 个字' },
+        decidedBy: { type: 'string', description: '谁定的，默认 user' },
+        reviewBy: { type: 'string', description: '复核期限 ISO 时间；默认 6 个月后' },
+        id: { type: 'string', description: '撤销时可直接给 id（add 返回）' }
+      },
+      required: ['scope']
+    }
+  },
+  {
     name: 'quality_finalize',
     description:
-      '收尾验收：插件从固定的基线快照、当前 issues.json、计划 steps、build-result 计算修复前/后与按来源变化，写入 .quality-center/final-report.json / final-report.md。AI 直接转述，不要自己数。完成契约：eligibleRemaining 必须为 0；P0 风险未接受时 status=blocked；构建失败或密钥未清理时也 blocked。收尾时把本轮失败/隔离/未完成/人工项通过 carryover 登记，把高风险改动通过 risks 登记，下一轮会先复盘。',
+      '收尾验收：插件从固定的基线快照、当前 issues.json、计划 steps、build-result 计算修复前/后与按来源变化，写入 .quality-center/final-report.json / final-report.md，并落一本账 .quality-center/ledger.json（可执行/待授权/人工/已决定保留/信息项各多少）。AI 直接转述，不要自己数。完成契约：eligibleRemaining 必须为 0；P0 风险未接受时 status=blocked；构建证据过期或密钥未清理时也 blocked。返回里 executed=true 表示工具正常给出了结论——verdict=blocked 是“本轮没通过”，不是工具失败，不要重试同一调用。收尾时把本轮失败/隔离/未完成项通过 carryover 登记，把高风险改动通过 risks 登记，下一轮会先复盘。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1366,6 +1390,49 @@ async function callTool(name: string, params: Record<string, unknown>): Promise<
               : '该族不再处理；finalize 会把它列为人工/已拒绝'
       });
     }
+    case 'quality_retain': {
+      const action = String(params.action ?? 'add');
+      const scope = String(params.scope ?? '') as 'family' | 'rule' | 'location';
+      if (action === 'revoke') {
+        const revoked = revokeRetentionDecision(root, {
+          id: typeof params.id === 'string' ? params.id : undefined,
+          scope,
+          target: typeof params.target === 'string' ? params.target : undefined,
+          decidedBy: String(params.decidedBy ?? 'user')
+        });
+        if (!revoked.ok) {
+          return asText({ ok: false, error: revoked.error, retention: revoked.decisions }, false);
+        }
+        return asText(
+          {
+            ok: true,
+            revoked: true,
+            nextStep: '撤销后这些项重新算作可执行或待人工；先重跑 quality_finalize 看新的账本，再按授权处理'
+          },
+          false
+        );
+      }
+      const added = addRetentionDecision(root, {
+        scope,
+        target: String(params.target ?? ''),
+        count: typeof params.count === 'number' ? Number(params.count) : undefined,
+        reason: String(params.reason ?? ''),
+        decidedBy: String(params.decidedBy ?? 'user'),
+        reviewBy: typeof params.reviewBy === 'string' ? params.reviewBy : undefined
+      });
+      if (!added.ok) {
+        return asText({ ok: false, error: added.error, decisions: added.decisions }, false);
+      }
+      return asText(
+        {
+          ok: true,
+          decision: added.decision,
+          nextStep:
+            '已登记保留；重跑 quality_finalize 后，这部分会从“可执行未处理”移到“已决定保留”，报告和面板都只读这一份账'
+        },
+        false
+      );
+    }
     case 'quality_finalize': {
       const result = finalizeRun(root, {
         carryover: params.carryover as CarryoverItem[] | undefined,
@@ -1391,7 +1458,19 @@ async function callTool(name: string, params: Record<string, unknown>): Promise<
                   : '查看 final-report.json 的 whyNotPass；逐项修复或登记 v2 豁免后重新 finalize'
             }
           : { status: 'disabled' };
-      return asText({ ...result, releaseGate }, !result.ok);
+      const gateSummary =
+        result.verdict === 'blocked'
+          ? {
+              verdict: 'blocked',
+              meaning: '本轮收尾没通过：工具正常执行，不要重试同一调用；按 nextActions 处理阻断项'
+            }
+          : result.verdict === 'conditional'
+            ? { verdict: 'conditional', meaning: '可以收尾但不能声称“已通过”，条件项必须写进报告' }
+            : result.verdict === 'ready'
+              ? { verdict: 'ready', meaning: '满足发布就绪条件；最后一次提交后需再 finalize 一次' }
+              : { verdict: 'not-ready', meaning: String(result.reason ?? '还没到能收尾的状态') };
+      // executed=false 才是真失败（没扫描、扫完又改了代码、队列没清）；结论 blocked 不算失败
+      return asText({ ...result, releaseGate, gate: gateSummary }, result.executed === false);
     }
     default:
       return asText({ error: `未知工具：${name}` }, true);
